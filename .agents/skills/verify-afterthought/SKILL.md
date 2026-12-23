@@ -60,6 +60,9 @@ The [driver](explore.mjs) extracts the ZIP and launches its sandboxed window wit
 | `scrub <from%> <to%>` | After choosing a calculated move, drag between confidence marks, for example `scrub 100% 0%`. Use 0%, 25%, 50%, 75% or 100%. |
 | `key <key>` | Send a Playwright key such as Tab, ArrowRight or Escape. |
 | `reasoning` or `note <text>` | Toggle the disclosure or fill the open text box. |
+| `source <name>` | On Import Games, choose Chess.com, Lichess or PGN files. |
+| `username <text>` | Fill the username. **Start import** then contacts the live site, so use it only when the task asks for a live check. |
+| `pgn <full path>` | Answer the native file picker with one synthetic file and start the import. |
 | `engine on` or `engine off` | Copy or remove only the temporary engine beside the extracted executable. |
 | `reopen` | Close and relaunch with this profile and engine configuration. |
 | `quit` | Close the window and end the session. |
@@ -78,13 +81,13 @@ npm.cmd run verify
 if ($LASTEXITCODE) { throw 'Verification failed' }
 ```
 
-The [window test](features/window.md) launches the development app and then the extracted executable. Both run from directories named `Afterthought [1] ~`. Each scenario uses a temporary profile and loopback debugging ports. The recovery test reopens the same profile.
+The [window test](features/window.md) launches the development app and then the extracted executable. Both run from directories named `Afterthought [1] ~`. Each scenario uses a temporary profile and loopback debugging ports. The recovery and import tests reopen the same profile. Import checks use synthetic PGN files and loopback servers. They block TLS in the import worker, so a routing mistake fails instead of reaching a live site.
 
 ### Evidence
 
-Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Inspect the six opening captures and the playthrough screenshots for readable, unclipped content. For both `window-development-*.png` and `window-packaged-*.png`, check startup, laptop, desktop, storage-retry, restored and desktop-failed. The live run also captures laptop-best, analysis-storage-error and recovered. Keep them with `source.txt`, a redacted UTF-8 command log, and the local ZIP in the proof directory.
+Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Inspect the six opening captures and the playthrough screenshots for readable, unclipped content. For both `window-development-*.png` and `window-packaged-*.png`, check startup, laptop, desktop, storage-retry, restored and desktop-failed. The import captures are import-empty, import-missing-player, import-partial, import-complete, import-running, import-small, import-background, import-interrupted and import-storage-error. The live run also captures laptop-best, analysis-storage-error and recovered. Keep them with `source.txt`, a redacted UTF-8 command log, and the local ZIP in the proof directory.
 
-Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles, preload, piece sprite, HTML, and CSS.
+Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles including the import worker, preload, piece sprite, HTML, and CSS.
 
 ```powershell
 tar.exe -tf dist/Afterthought-win32-x64.zip

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { constants, copyFile, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { access, constants, copyFile, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -355,4 +356,200 @@ async function recover(t, profile, preferred, expired) {
     assert.ok(await page.locator('#engineError').isVisible())
   }
   await recovery.close()
+}
+
+const syntheticGame = (white, tags = '', movetext = '1. f3 e5 2. g4 Qh4# 0-1') =>
+  `[Event "Synthetic"]\n[White "${white}"]\n[Black "Bo"]\n[Date "2020.01.01"]\n[Result "0-1"]\n${tags}\n${movetext}\n\n`
+
+async function restrictWorkerToLoopback(app, port) {
+  await app.evaluate((_electron, port) => {
+    const threads = process.getBuiltinModule('node:worker_threads')
+    const { Worker } = threads
+    threads.Worker = class extends Worker {
+      static routed = false
+      constructor(file, options) {
+        super(`require('node:tls').connect = () => { throw Error('Live traffic blocked') }
+          const send = globalThis.fetch
+          globalThis.fetch = (url, init) => {
+            const { host, pathname, search } = new URL(url)
+            return send('http://127.0.0.1:${port}/' + host + pathname + search, init)
+          }
+          require(${JSON.stringify(file)})`, { ...options, eval: true })
+        threads.Worker.routed = true
+      }
+    }
+  }, port)
+}
+async function confirmRouting(app) {
+  assert.equal(await app.evaluate(() => process.getBuiltinModule('node:worker_threads').Worker.routed), true)
+}
+const pickFiles = (app, filePaths) => app.evaluate(({ dialog }, filePaths) => {
+  dialog.showOpenDialog = async () => ({ canceled: !filePaths.length, filePaths })
+}, filePaths)
+
+async function listRows(page, id) {
+  return Object.fromEntries(await page.locator(`#${id} > div`).evaluateAll(rows =>
+    rows.map(({ children: [term, detail] }) => [term.textContent, detail.textContent])))
+}
+const totals = page => Promise.all(['found', 'added', 'skipped', 'libraryCount'].map(id => page.locator('#' + id).innerText()))
+
+test('imports on request, keeps the drill playable and resumes only on retry', { timeout: 120000 }, async t => {
+  const profile = await mkdtemp(join(tmpdir(), 'afterthought-games-'))
+  const requests = []
+  let held = true
+  const server = createServer(({ url }, response) => {
+    requests.push(url)
+    if (!url.startsWith('/lichess.org/')) return response.writeHead(404, { 'Content-Type': 'application/json' }).end('{}')
+    response.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+    const line = (id, white) => JSON.stringify({
+      id, variant: 'standard', status: 'mate', winner: 'black', pgn: syntheticGame(white, `[Site "https://lichess.org/${id}"]\n`)
+    }) + '\n'
+    response.write(line('aaaaaaaa', 'Ada') + line('bbbbbbbb', 'Streamed'))
+    if (!held) response.end(line('cccccccc', 'Last'))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const first = await launch(t, profile)
+    await importFiles(first, profile, server.address().port, requests)
+    await importWhilePlaying(first, requests)
+    await first.close()
+    held = false
+    await reopenAndRetry(t, profile, server.address().port, requests)
+  } finally {
+    server.closeAllConnections()
+    server.close()
+    t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 8 }))
+  }
+})
+
+async function importFiles({ app, window, page }, profile, port, requests) {
+  await restrictWorkerToLoopback(app, port)
+  await resize(window, page, [1366, 768])
+  const header = page.getByRole('button', { name: 'Import Games', exact: true })
+  await page.getByRole('button', { name: 'Start', exact: true }).waitFor()
+  await assert.rejects(access(join(profile, 'games.sqlite')), 'Nothing is created before the player asks')
+  await header.click()
+  await page.getByRole('heading', { name: 'Import Games', exact: true }).waitFor()
+  await page.getByText('0 games', { exact: true }).waitFor()
+  await confirmRouting(app)
+  assert.ok(await page.getByText('not affiliated with or endorsed by Chess.com').isVisible())
+  assert.ok(await page.locator('main').isHidden())
+  await shot(page, 'import-empty')
+
+  await page.getByRole('radio', { name: 'Chess.com' }).focus()
+  await page.getByRole('textbox', { name: 'Chess.com username' }).fill('no/such player')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.locator('#username:invalid').count(), 1)
+  await page.getByRole('textbox', { name: 'Chess.com username' }).fill('nobody')
+  await page.keyboard.press('Enter')
+  await page.getByText('Chess.com has no player named nobody. Check the spelling.').waitFor()
+  assert.deepEqual(requests, ['/api.chess.com/pub/player/nobody/games/archives'])
+  await shot(page, 'import-missing-player')
+
+  await page.getByRole('radio', { name: 'Chess.com' }).focus()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  assert.ok(await page.getByRole('radio', { name: 'PGN files' }).isChecked())
+  assert.ok(await page.locator('#username').isHidden())
+  const choose = page.getByRole('button', { name: 'Choose PGN files…' })
+  await pickFiles(app, [])
+  await choose.click()
+  await page.locator('#startImport:enabled').waitFor()
+  assert.equal(await page.locator('#latestTitle').innerText(), 'Import incomplete')
+
+  const files = [join(profile, 'club.pgn'), join(profile, 'more.pgn')]
+  await writeFile(files[0], Array.from({ length: 1500 }, (_, i) => syntheticGame('Player ' + i)).join('')
+    + syntheticGame('Fischer', '[Variant "Chess960"]\n') + syntheticGame('Odds', '[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/8/4K2R w K - 0 1"]\n')
+    + syntheticGame('Wrong', '', '1. e4 e5 2. Ke3 0-1') + syntheticGame('Clash', '', '1. e4 e5 1-0'))
+  await writeFile(files[1], syntheticGame('Ada', '[Link "https://www.chess.com/game/live/1"]\n') + syntheticGame('Player 7') + syntheticGame('Cut', '', '1. e4 e5'))
+  await pickFiles(app, files)
+  await choose.click()
+  await page.getByRole('heading', { name: 'Import incomplete' }).waitFor({ timeout: 30000 })
+  await page.locator('#startImport:enabled').waitFor()
+  assert.deepEqual(await totals(page), ['1,507', '1,501', '6', '1,501 games'])
+  assert.deepEqual(await listRows(page, 'reasons'), {
+    'Already in your library': '1', 'Conflicting results': '1', 'Chess variants': '1',
+    'Custom starting positions': '1', 'Moves end without a result': '1', 'Illegal moves': '1'
+  })
+  assert.deepEqual(await listRows(page, 'problems'), { 'Ended mid-game': 'more.pgn' })
+  assert.ok(!(await page.evaluate(() => window.imports.send({ kind: 'status' }).then(JSON.stringify))).includes('afterthought-games-'))
+  await shot(page, 'import-partial')
+
+  await writeFile(files[1], syntheticGame('Ada') + syntheticGame('Cut'))
+  await page.getByRole('button', { name: 'Retry import' }).click()
+  await page.getByRole('heading', { name: 'Import complete' }).waitFor({ timeout: 30000 })
+  assert.deepEqual(await totals(page), ['1,506', '1', '1,505', '1,502 games'])
+  await shot(page, 'import-complete')
+  assert.equal(requests.length, 1)
+}
+
+async function importWhilePlaying({ window, page }, requests) {
+  await page.getByRole('radio', { name: 'Lichess' }).check()
+  await page.getByRole('textbox', { name: 'Lichess username' }).fill(' ada ')
+  await page.getByRole('button', { name: 'Start import' }).click()
+  await page.getByRole('heading', { name: 'Importing…' }).waitFor()
+  await page.getByText('1,504 games', { exact: true }).waitFor()
+  assert.equal(requests.at(-1), '/lichess.org/api/games/user/ada?pgnInJson=true&ongoing=false&finished=true')
+  await shot(page, 'import-running')
+  await resize(window, page, [940, 560])
+  await shot(page, 'import-small')
+  await page.getByRole('button', { name: 'Back to drill' }).click()
+  assert.ok(await page.getByRole('button', { name: 'Import Games', exact: true }).evaluate(el => el === document.activeElement))
+  await resize(window, page, [1366, 768])
+  assert.equal((await page.locator('#surface').boundingBox()).width, 576)
+  assert.ok(await page.getByText('Importing', { exact: true }).isVisible())
+
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await page.locator('.pieces [data-square="f6"]').waitFor()
+  assert.ok(await page.locator('#openImports').isHidden())
+  const board = await page.locator('#surface').boundingBox()
+  const click = (x, y) => page.mouse.click(board.x + board.width * (x + .5) / 8, board.y + board.height * (y + .5) / 8)
+  await click(2, 5)
+  await click(3, 3)
+  await page.locator('#calculate').waitFor()
+  assert.equal((await page.evaluate(() => window.drill.send({ kind: 'load' }))).timedOut, false)
+  await page.getByRole('button', { name: 'Import Games', exact: true }).click()
+  await page.getByRole('heading', { name: 'Importing…' }).waitFor()
+  await page.getByRole('button', { name: 'Back to drill' }).click()
+  await page.getByText('What would you play?').waitFor()
+  await shot(page, 'import-background')
+}
+
+async function reopenAndRetry(t, profile, port, requests) {
+  const second = await launch(t, profile)
+  const { app, page } = second
+  const before = requests.length
+  await restrictWorkerToLoopback(app, port)
+  await page.getByText('Offline', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Import Games', exact: true }).click()
+  await page.getByRole('heading', { name: 'Import stopped' }).waitFor()
+  await confirmRouting(app)
+  assert.deepEqual(await totals(page), ['2', '2', '0', '1,504 games'])
+  assert.deepEqual(await listRows(page, 'problems'), { 'Not finished': 'Game export' })
+  assert.equal(await page.getByRole('textbox', { name: 'Lichess username' }).inputValue(), 'ada')
+  await shot(page, 'import-interrupted')
+  assert.equal(requests.length, before)
+  await page.getByRole('button', { name: 'Retry import' }).click()
+  await page.getByRole('heading', { name: 'Import complete' }).waitFor()
+  assert.deepEqual(await totals(page), ['3', '1', '2', '1,505 games'])
+  assert.equal(requests.length, before + 1)
+
+  const db = new DatabaseSync(join(profile, 'games.sqlite'))
+  try {
+    assert.deepEqual({ ...db.prepare("SELECT source, provider_id, moves FROM game WHERE white = 'Last'").get() },
+      { source: 'lichess', provider_id: 'lichess:cccccccc', moves: 'f3 e5 g4 Qh4' })
+    db.exec('BEGIN IMMEDIATE')
+    await page.getByRole('button', { name: 'Start import' }).click()
+    await page.getByRole('alert').filter({ hasText: 'Could not open your game library.' }).waitFor()
+    await shot(page, 'import-storage-error')
+  } finally {
+    db.close()
+  }
+  await page.getByRole('button', { name: 'Start import' }).click()
+  await page.getByText('There was nothing new to add.').waitFor()
+  assert.ok(await page.locator('#importError').isHidden())
+  await page.getByRole('button', { name: 'Back to drill' }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).waitFor()
+  await second.close()
 }

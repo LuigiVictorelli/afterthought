@@ -26,6 +26,12 @@
 !/src/
 !/src/preload.ts
 !/src/storage.ts
+!/src/import.ts
+!/src/import-view.js
+!/src/import-worker.ts
+!/src/importer.ts
+!/src/library.ts
+!/src/pgn.ts
 !/src/position.ts
 !/src/engine.ts
 !/src/drill.ts
@@ -35,6 +41,7 @@
 !/src/renderer.js
 !/test/
 !/test/drill.test.mjs
+!/test/import.test.mjs
 !/test/window.test.mjs
 !/scripts/
 !/scripts/build.mjs

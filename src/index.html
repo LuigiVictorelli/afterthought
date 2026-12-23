@@ -43,6 +43,7 @@
         </div>
         <span class="spacer"></span>
         <span id="offline">Offline</span>
+        <button id="openImports" class="subtle" aria-expanded="false" aria-controls="imports"><i data-icon="import"></i>Import Games</button>
         <button id="restart" hidden class="subtle"><i data-icon="undo"></i>Retry</button>
         <button id="rightToggle" class="iconbtn" aria-label="Toggle decision panel" aria-expanded="true" aria-controls="panel"><i data-icon="right"></i></button>
       </header>
@@ -107,6 +108,58 @@
           </section>
         </aside>
       </main>
+      <section id="imports" aria-labelledby="importsTitle" hidden>
+        <div class="page">
+          <button id="closeImports" class="subtle"><i data-icon="back"></i>Back to drill</button>
+          <div class="intro">
+            <div>
+              <h2 id="importsTitle" tabindex="-1">Import Games</h2>
+              <p>Save your finished standard games in a library on this PC.</p>
+            </div>
+            <p class="library"><span class="label">Library</span><b id="libraryCount"></b></p>
+          </div>
+          <p id="importError" role="alert" hidden>Could not open your game library. Check disk space and access, then try again.</p>
+          <div class="columns">
+            <form id="importForm" class="card">
+              <fieldset>
+                <legend class="label">Source</legend>
+                <div id="sources">
+                  <label class="option"><input type="radio" name="source" value="chesscom" checked>Chess.com</label>
+                  <label class="option"><input type="radio" name="source" value="lichess">Lichess</label>
+                  <label class="option"><input type="radio" name="source" value="pgn">PGN files</label>
+                </div>
+              </fieldset>
+              <div id="account">
+                <label id="usernameLabel" class="label" for="username"></label>
+                <input id="username" required pattern="[A-Za-z0-9_\-]{2,30}" maxlength="40" title="Use 2 to 30 letters, digits, hyphens or underscores." autocomplete="off" autocapitalize="off" spellcheck="false">
+              </div>
+              <p id="sourceNote"></p>
+              <button id="startImport" class="primary"></button>
+              <p class="legal">Afterthought is not affiliated with or endorsed by Chess.com or Lichess.</p>
+            </form>
+            <section id="latest" class="card" aria-label="Latest import" hidden>
+              <div id="latestSource" class="label"></div>
+              <div role="status">
+                <h3 id="latestTitle"></h3>
+                <p id="latestNote"></p>
+              </div>
+              <div id="progress">
+                <progress id="importProgress" aria-label="Import progress"></progress>
+                <span id="progressText" class="mono"></span>
+              </div>
+              <dl class="totals">
+                <div><dt class="label">Found</dt><dd id="found"></dd></div>
+                <div><dt class="label">Added</dt><dd id="added"></dd></div>
+                <div><dt class="label">Skipped</dt><dd id="skipped"></dd></div>
+              </dl>
+              <button id="stopImport" class="primary secondary">Stop import</button>
+              <button id="retryImport" class="primary">Retry import</button>
+              <div id="skippedBlock" class="block"><h4 class="label">Why games were skipped</h4><dl id="reasons" class="list"></dl></div>
+              <div id="problemsBlock" class="block"><h4 class="label">What did not finish</h4><dl id="problems" class="list"></dl></div>
+            </section>
+          </div>
+        </div>
+      </section>
     </div>
   </body>
 </html>
