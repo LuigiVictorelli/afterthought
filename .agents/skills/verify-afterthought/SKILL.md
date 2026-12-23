@@ -87,7 +87,7 @@ The [window test](features/window.md) launches the development app and then the 
 
 Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Inspect the six opening captures and the playthrough screenshots for readable, unclipped content. For both `window-development-*.png` and `window-packaged-*.png`, check startup, laptop, desktop, storage-retry, restored and desktop-failed. The import captures are import-empty, import-missing-player, import-partial, import-complete, import-running, import-small, import-background, import-interrupted and import-storage-error. The live run also captures laptop-best, analysis-storage-error and recovered. Keep them with `source.txt`, a redacted UTF-8 command log, and the local ZIP in the proof directory.
 
-Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles including the import worker, preload, piece sprite, HTML, and CSS.
+Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles including the import worker, preload, HTML with the embedded piece sprite, and CSS.
 
 ```powershell
 tar.exe -tf dist/Afterthought-win32-x64.zip

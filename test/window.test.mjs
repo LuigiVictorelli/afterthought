@@ -160,6 +160,78 @@ async function shot(page, name) {
   await page.screenshot({ path: join(dir, `${base}-${target}-${name}.png`), animations: 'disabled' })
 }
 
+function squarePoint(board, square) {
+  return [
+    board.x + board.width / 8 * ('hgfedcba'.indexOf(square[0]) + 0.5),
+    board.y + board.height / 8 * (Number(square[1]) - 0.5)
+  ]
+}
+
+for (const input of ['click', 'drag']) {
+  test(`accepted timed ${input} holds the capture before a clean reset`, async t => {
+    const profile = await mkdtemp(join(tmpdir(), 'afterthought-landing-'))
+    const { window, page, close } = await launch(t, profile)
+    t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 8 }))
+    await resize(window, page, [1366, 768])
+    await page.locator('#start').click()
+    await page.locator('#ring').waitFor()
+    const surface = page.locator('#surface')
+    const board = await surface.boundingBox()
+    const point = square => squarePoint(board, square)
+    const position = () => page.locator('.pieces [data-square]').evaluateAll(pieces =>
+      pieces.map(p => p.dataset.square + p.dataset.piece).sort())
+    const root = await position()
+    await shot(page, input + '-before')
+    const knight = page.locator('.pieces [data-piece="bn"][data-square="e4"]')
+    const visibility = await page.evaluateHandle(() => {
+      const result = { blank: false }
+      function checkFrame() {
+        const piece = document.querySelector('.pieces [data-square="e4"]')
+        if (!piece?.getBoundingClientRect().width) result.blank = true
+        if (document.getElementById('calculate').hidden) requestAnimationFrame(checkFrame)
+      }
+      checkFrame()
+      return result
+    })
+    if (input === 'click') {
+      await page.mouse.click(...point('f6'))
+      await page.mouse.click(...point('e4'))
+    } else {
+      await page.mouse.move(...point('f6'))
+      await page.mouse.down()
+      await page.mouse.move(...point('e4'), { steps: 5 })
+      await page.mouse.up()
+    }
+    const calculate = page.locator('#calculate')
+    await knight.or(calculate).first().waitFor()
+    assert.ok(await knight.isVisible(), 'The black knight must land on e4 before Calculate')
+    await knight.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)))
+    const landed = await page.evaluate(() => performance.now())
+    const clock = () => page.locator('#remaining').evaluate(el => getComputedStyle(el).strokeDashoffset)
+    const stopped = await clock()
+    assert.deepEqual(await position(), root.filter(p => p !== 'f6bn' && p !== 'e4wp').concat('e4bn').sort())
+    assert.equal(await page.locator('.held').count(), 0)
+    assert.deepEqual(await surface.boundingBox(), board)
+    await page.mouse.click(...point('c5'))
+    assert.equal(await page.locator('.mark.focus').count(), 0)
+    await page.mouse.click(...point('c4'))
+    await shot(page, input + '-landed')
+    await page.waitForFunction(start => performance.now() - start >= 375, landed)
+    assert.ok(await knight.isVisible())
+    assert.ok(await calculate.isHidden())
+    assert.equal(await clock(), stopped)
+    assert.deepEqual(await surface.boundingBox(), board)
+    await calculate.waitFor()
+    assert.equal((await visibility.jsonValue()).blank, false, 'The pieces must stay visible through the reset')
+    assert.deepEqual(await position(), root)
+    assert.deepEqual(await surface.boundingBox(), board)
+    assert.equal(await page.locator('.mark, .held').count(), 0)
+    assert.ok(await page.locator('#choice').isHidden())
+    assert.equal(await page.locator('#pieces').evaluate(el => el.getAnimations({ subtree: true }).length), 0)
+    await close()
+  })
+}
+
 async function play({ window, page, profile }, timeout) {
   const screen = timeout ? 'desktop' : 'laptop'
   await resize(window, page, timeout ? [1920, 1080] : [1366, 768])
@@ -179,10 +251,7 @@ async function play({ window, page, profile }, timeout) {
     assert.ok((await box()).width > before.width + 20)
   }
   const board = await box()
-  const point = square => [
-    board.x + board.width / 8 * ('hgfedcba'.indexOf(square[0]) + 0.5),
-    board.y + board.height / 8 * (Number(square[1]) - 0.5)
-  ]
+  const point = square => squarePoint(board, square)
   const click = square => page.mouse.click(...point(square))
   const checkBoard = async () => assert.deepEqual(await box(), board)
   const load = () => page.evaluate(() => window.drill.send({ kind: 'load' }))

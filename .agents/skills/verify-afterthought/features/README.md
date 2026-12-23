@@ -5,7 +5,7 @@ Use the [skill](../SKILL.md) to explore one synthetic position as Black. Look up
 | What you see | Choices and consequences |
 | --- | --- |
 | **Position hidden** | Choose 5, 8 (default), 12 or 20 seconds. **Start** reveals the position and starts the ring. Before starting, drag **Resize board** or focus it and use arrow keys. The preferred size survives reopening. |
-| Ring around the board | Tap a piece and a marked target, or drag. Tap the piece again or press Escape to cancel. Illegal moves leave the clock running. The first legal move received before expiry locks. A late release counts as no move. |
+| Ring around the board | Tap a piece and a marked target, or drag. Tap the piece again or press Escape to cancel. Illegal moves leave the clock running. The first legal move received before expiry stops the clock. The piece lands and the position stays on screen for half a second with input locked. A late release counts as no move and skips the pause. |
 | **Calculated** | The same position returns without the first choice. A timeout leaves a message. Play without a clock. **Change** clears the provisional move and rating but keeps your optional **Reasoning**. |
 | **How sure are you?** | Click or scrub the confidence scale. A move and a rating, including 0%, enable **Compare**. It saves the choices before analysis. Wait while the controls are busy. |
 | **Review** | Replay available rows from the starting position. **Intuitive** is disabled after timeout. **Game** is synthetic. Completed analysis adds Black's scores and **Best**, which reveals a line. **Reset board** only ends replay. Expand **Reasoning** to read a saved note. |

@@ -26,7 +26,7 @@ const compact = matchMedia('(max-width:870px)')
 const reduce = matchMedia('(prefers-reduced-motion:reduce)')
 const slideTime = () => reduce.matches ? 0 : 235
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
-function paintEmptyBoard() {
+function afterPaint() {
   return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 }
 
@@ -175,8 +175,7 @@ for (const square of squares) {
 
 const board = new Chessboard($('pieces'), {
   orientation: COLOR.black,
-  assetsCache: false,
-  style: { showCoordinates: false, pieces: { file: '/pieces.svg' } }
+  style: { showCoordinates: false }
 })
 const pieceOn = square => $('pieces').querySelector(`.pieces [data-square="${square}"]`)
 
@@ -211,12 +210,15 @@ function highlight() {
     }
   }
 }
-function show(move, dropped) {
-  const before = board.state.position.clone()
+function place(move) {
   draw(move?.fen ?? root)
   shown = move
   selected = null
   highlight()
+}
+function show(move, dropped) {
+  const before = board.state.position.clone()
+  place(move)
   const changed = squares.filter(square => before.getPiece(square) !== board.getPiece(square))
   for (const square of changed) {
     const piece = board.getPiece(square)
@@ -285,8 +287,9 @@ men.onpointerup = e => {
   const move = moves.get(from + square)
   gesture = null
   if (move && (own || down === square)) {
-    if (phase === 'timed') lock(move.uci)
-    else choose(move, drag ? at : undefined)
+    const dropped = drag ? at : undefined
+    if (phase === 'timed') lock(move, dropped)
+    else choose(move, dropped)
     return
   }
   if (drag) {
@@ -303,7 +306,7 @@ men.oncontextmenu = e => e.preventDefault()
 
 window.addEventListener('resize', () => {
   cancelInput()
-  if (phase === 'timed') shapeRing()
+  if ($('ring').classList.contains('live')) shapeRing()
 })
 window.addEventListener('blur', cancelInput)
 document.addEventListener('visibilitychange', cancelInput)
@@ -328,12 +331,21 @@ function count() {
   $('remaining').style.strokeDashoffset = (deadline - performance.now()) / (seconds * 1000) - 1
   tick = requestAnimationFrame(count)
 }
-function lock(uci) {
+async function lock(move, dropped) {
   cancelAnimationFrame(tick)
   clearTimeout(alarm)
-  send({ kind: 'lock', uci })
+  hold()
+  const reply = window.drill.send({ kind: 'lock', uci: move?.uci ?? null })
   release()
-  draw(root)
+  const state = await reply
+  if (move && !state.timedOut) {
+    show(move, dropped)
+    await Promise.allSettled($('pieces').getAnimations({ subtree: true }).map(motion => motion.finished))
+    await pause(500)
+    place(null)
+    await afterPaint()
+  }
+  enter(state)
 }
 $('start').onclick = async () => {
   if (phase !== 'ready') return
@@ -343,7 +355,7 @@ $('start').onclick = async () => {
   body.classList.add('focusMode')
   const fading = [body, ...surroundings, $('conceal'), document.querySelector('figcaption')]
   await Promise.allSettled(fading.flatMap(el => el.getAnimations().map(motion => motion.finished)))
-  await paintEmptyBoard()
+  await afterPaint()
   send({ kind: 'start', seconds })
 }
 
@@ -539,6 +551,9 @@ async function send(command) {
     $('panel').scrollTop = 0
     return
   }
+  enter(state)
+}
+function enter(state) {
   release()
   phase = state.kind
   root = state.root ?? FEN.empty
