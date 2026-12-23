@@ -8,12 +8,7 @@
     <script src="/renderer.js" defer></script>
   </head>
   <body>
-    <svg class="sprite" aria-hidden="true">
-      <use href="/pieces.svg#wk"/><use href="/pieces.svg#wq"/><use href="/pieces.svg#wr"/>
-      <use href="/pieces.svg#wb"/><use href="/pieces.svg#wn"/><use href="/pieces.svg#wp"/>
-      <use href="/pieces.svg#bk"/><use href="/pieces.svg#bq"/><use href="/pieces.svg#br"/>
-      <use href="/pieces.svg#bb"/><use href="/pieces.svg#bn"/><use href="/pieces.svg#bp"/>
-    </svg>
+    <div id="cm-chessboard-sprite" hidden>{{pieces.svg}}</div>
     <div id="app">
       <button id="shade" aria-label="Close study sidebar"></button>
       <aside id="rail">

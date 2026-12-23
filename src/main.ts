@@ -10,10 +10,9 @@ import { openStore } from './storage'
 
 const home = 'afterthought://app/'
 const assets = new Map([
-  [home, { file: 'src/index.html', type: 'text/html' }],
+  [home, { file: 'build/index.html', type: 'text/html' }],
   [home + 'style.css', { file: 'src/style.css', type: 'text/css' }],
-  [home + 'renderer.js', { file: 'build/renderer.js', type: 'text/javascript' }],
-  [home + 'pieces.svg', { file: 'build/pieces.svg', type: 'image/svg+xml' }]
+  [home + 'renderer.js', { file: 'build/renderer.js', type: 'text/javascript' }]
 ])
 
 function localAsset(url: string) {

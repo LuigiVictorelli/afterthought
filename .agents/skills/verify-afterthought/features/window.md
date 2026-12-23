@@ -20,6 +20,8 @@ The page must stay at `afterthought://app/` with its stylesheet loaded and no No
 
 ## Play and recover
 
+Try the timed capture from f6 to e4 by clicking, then by dragging in a fresh drill. The knight should land on e4 and stay there for about half a second. Check that the clock stops and a second move has no effect. The board should stay in place. When the question appears, the knight should be back on f6 and the white pawn on e4, with no marks or motion.
+
 On the laptop, the test selects **12s**, tries an illegal move and drags a legal one. Check that the calculation view gives no hint of the first move. Pick a second move and **100%**, then choose **Change**. The move and rating clear and **Compare** becomes disabled. Play again, select **0%** and add a note. The test blocks saving once. Check that the move, rating and note survive, then compare again.
 
 - Without an engine, expect saved choices and **Analyze again**. Reopening keeps that prompt.

@@ -21,10 +21,9 @@ const files = new Map([
   ['resources/app/build/import-worker.js', 'build/import-worker.js'],
   ['resources/app/build/preload.js', 'build/preload.js'],
   ['resources/app/build/renderer.js', 'build/renderer.js'],
-  ['resources/app/build/pieces.svg', 'build/pieces.svg'],
+  ['resources/app/build/index.html', 'build/index.html'],
   ['resources/app/LICENSE-chess.js.txt', 'node_modules/chess.js/LICENSE'],
   ['resources/app/LICENSE-cm-chessboard.txt', 'node_modules/cm-chessboard/LICENSE'],
-  ['resources/app/src/index.html', 'src/index.html'],
   ['resources/app/src/style.css', 'src/style.css']
 ])
 for (const file of [

@@ -1,6 +1,6 @@
 # Architecture
 
-The Electron main process owns one Windows x64 window and a local profile. Only the HTML, stylesheet, renderer bundle and piece sprite are served at the private origin. A sandboxed preload exposes one request method for the drill and one for imports. The renderer has no Node, network, filesystem or database access. The main process accepts requests only from its window's main frame. It denies navigation, popups and permissions.
+The Electron main process owns one Windows x64 window and a local profile. The private origin serves the HTML, stylesheet and renderer bundle. The build embeds the piece sprite in the HTML so a redraw can paint every piece in the same frame. A sandboxed preload exposes one request method for the drill and one for imports. The renderer has no Node, network, filesystem or database access. The main process accepts requests only from its window's main frame. It denies navigation, popups and permissions.
 
 ## Decisions
 
