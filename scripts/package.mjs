@@ -18,6 +18,7 @@ const files = new Map([
   ['resources/app/package.json', manifest],
   ['resources/app/LICENSE', 'LICENSE'],
   ['resources/app/build/main.js', 'build/main.js'],
+  ['resources/app/build/import-worker.js', 'build/import-worker.js'],
   ['resources/app/build/preload.js', 'build/preload.js'],
   ['resources/app/build/renderer.js', 'build/renderer.js'],
   ['resources/app/build/pieces.svg', 'build/pieces.svg'],

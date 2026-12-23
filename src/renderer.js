@@ -1,4 +1,5 @@
 import { Chessboard, COLOR, FEN } from 'cm-chessboard/src/Chessboard.js'
+import './import-view.js'
 
 const $ = id => document.getElementById(id)
 const body = document.body
@@ -14,7 +15,9 @@ const icons = {
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   hidden: '<path d="M2 8q10 12 20 0M5.5 11.5l-3 3.4M10 14l-1 4m5-4 1 4m3.5-6.5 3 3.4"/>',
   play: '<path d="m7 4 12 8-12 8z"/>',
-  repeat: '<path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/>'
+  repeat: '<path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/>',
+  import: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
+  back: '<path d="M20 12H4m6-6-6 6 6 6"/>'
 }
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`
 for (const slot of document.querySelectorAll('[data-icon]')) slot.outerHTML = icon(slot.dataset.icon)

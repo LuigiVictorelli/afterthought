@@ -1,8 +1,8 @@
 import { copyFileSync } from 'node:fs'
 import { build } from 'esbuild'
 
-await build({
-  entryPoints: ['src/main.ts'], outfile: 'build/main.js', bundle: true,
+for (const name of ['main', 'import-worker']) await build({
+  entryPoints: [`src/${name}.ts`], outfile: `build/${name}.js`, bundle: true,
   platform: 'node', target: 'node24', external: ['electron']
 })
 await build({

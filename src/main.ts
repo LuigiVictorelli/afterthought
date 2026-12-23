@@ -1,8 +1,10 @@
-import { app, BrowserWindow, ipcMain, Menu, protocol, screen, session } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, type IpcMainInvokeEvent } from 'electron'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { advance, present } from './drill'
 import { analyze } from './engine'
+import { parseRequest, type Command, type Status } from './import'
 import { game, moves, root } from './position'
 import { openStore } from './storage'
 
@@ -23,6 +25,10 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'afterthought', privileges: { standard: true, secure: true } }
 ])
 
+function fromPage(window: BrowserWindow, { sender, senderFrame }: IpcMainInvokeEvent) {
+  return sender === window.webContents && senderFrame === window.webContents.mainFrame && senderFrame.url === home
+}
+
 function connectDrill(window: BrowserWindow) {
   const engine = join(dirname(process.execPath), 'stockfish-windows-x86-64-universal.exe')
   const store = openStore(join(app.getPath('userData'), 'drill.sqlite'))
@@ -36,8 +42,7 @@ function connectDrill(window: BrowserWindow) {
   })
 
   ipcMain.handle('drill', async (event, command: unknown) => {
-    if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame
-      || event.senderFrame.url !== home || analyzing) throw Error('Unavailable')
+    if (!fromPage(window, event) || analyzing) throw Error('Unavailable')
     if (command && typeof command === 'object' && 'kind' in command && command.kind === 'load') {
       return present(state, root, moves, game)
     }
@@ -77,6 +82,59 @@ function connectDrill(window: BrowserWindow) {
   })
 }
 
+function connectImports(window: BrowserWindow) {
+  let worker: Worker | null = null
+  let lastId = 0
+  const waiting = new Map<number, (status: Status | null) => void>()
+
+  function startWorker() {
+    const started = new Worker(join(__dirname, 'import-worker.js'), { workerData: {
+      file: join(app.getPath('userData'), 'games.sqlite'),
+      userAgent: `Afterthought/${app.getVersion()} (desktop chess trainer; player-requested game import)`
+    } })
+    started.on('message', ({ id, status }: { id: number; status: Status | null }) => {
+      waiting.get(id)?.(status)
+      waiting.delete(id)
+    })
+    started.on('error', () => {})
+    started.on('exit', () => {
+      worker = null
+      for (const settle of waiting.values()) settle(null)
+      waiting.clear()
+    })
+    return started
+  }
+  function ask(command: Command) {
+    return new Promise<Status | null>(resolve => {
+      waiting.set(++lastId, resolve)
+      worker ??= startWorker()
+      worker.postMessage({ id: lastId, command })
+    })
+  }
+  async function toCommand(value: unknown): Promise<Command> {
+    const request = parseRequest(value)
+    if (request.kind !== 'start') return request
+    const { source } = request
+    if (source.kind !== 'pgn') return { kind: 'start', source }
+    const { filePaths } = await dialog.showOpenDialog(window, {
+      title: 'Choose PGN files', properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'PGN games', extensions: ['pgn'] }]
+    })
+    return filePaths.length ? { kind: 'start', source: { kind: 'pgn', files: filePaths } } : { kind: 'status' }
+  }
+
+  ipcMain.handle('imports', async (event, value: unknown) => {
+    if (!fromPage(window, event)) throw Error('Unavailable')
+    const command = await toCommand(value)
+    if (window.isDestroyed()) return
+    return await ask(command) ?? { kind: 'unavailable' }
+  })
+  window.once('closed', () => {
+    ipcMain.removeHandler('imports')
+    void worker?.terminate()
+  })
+}
+
 async function openWindow() {
   Menu.setApplicationMenu(null)
   const local = session.defaultSession
@@ -110,6 +168,7 @@ async function openWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   connectDrill(window)
+  connectImports(window)
   await window.loadURL(home)
   window.show()
 }

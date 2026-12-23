@@ -33,7 +33,7 @@ async function observe(page, action) {
   console.log(snapshot, '\n' + file + '.png')
 }
 
-async function act(page, line) {
+async function act(app, page, line) {
   const [verb, ...args] = line.split(' ')
   const name = args.join(' ')
   switch (verb) {
@@ -48,6 +48,13 @@ async function act(page, line) {
     }
     case 'reasoning': return page.locator('summary:visible').click()
     case 'note': return page.getByRole('textbox', { name: 'Reasoning' }).fill(name)
+    case 'source': return page.getByRole('radio', { name, exact: true }).check()
+    case 'username': return page.getByRole('textbox', { name: /username$/ }).fill(name)
+    case 'pgn':
+      await app.evaluate(({ dialog }, file) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+      }, name)
+      return page.getByRole('button', { name: 'Choose PGN files…' }).click()
     case 'key': return page.keyboard.press(name)
     case 'engine':
       if (name === 'off') return unlink(engine)
@@ -73,7 +80,7 @@ async function act(page, line) {
       }
       return
     }
-    default: throw Error('Choose look, click, scrub, reasoning, note, key, tap, drag, engine, reopen or quit')
+    default: throw Error('Choose look, click, scrub, reasoning, note, source, username, pgn, key, tap, drag, engine, reopen or quit')
   }
 }
 
@@ -105,7 +112,7 @@ async function session() {
       if (action === 'reopen') return true
       if (action !== 'look') {
         try {
-          await act(page, action)
+          await act(app, page, action)
           await pause(350)
         } catch (error) {
           console.error(error.message)

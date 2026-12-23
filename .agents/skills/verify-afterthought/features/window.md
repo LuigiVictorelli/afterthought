@@ -1,10 +1,10 @@
 # Scripted offline window checks
 
-The player opens Afterthought, plays one synthetic drill, compares both moves and reopens the saved review.
+The player opens Afterthought, plays one synthetic drill, compares both moves, reopens the saved review and imports games.
 
 ## Sub-features
 
-One offline window, a timed move, untimed reconsideration, saved choices, engine recovery and clean shutdown.
+One offline window, a timed move, untimed reconsideration, saved choices, engine recovery, game imports and clean shutdown.
 
 ## How to get to it (user POV)
 
@@ -28,6 +28,14 @@ On the laptop, the test selects **12s**, tries an illegal move and drags a legal
 In both runs, choose **Retry** to clear that attempt. On desktop, resize with the keyboard and by dragging. Select **5s** before **Start**. Hold a piece over a legal target until calculation appears, then release. Expect **No timed move** after comparing without the engine. Reopen and check the board size and saved choices.
 
 The live run restores Stockfish for this last launch. Choose **Analyze again** to keep the attempt. The test blocks saving the result once. Check the storage error, then choose **Analyze again** and expect scores with **Intuitive** still disabled. **Retry** would delete the attempt.
+
+## Import games
+
+The test opens **Import Games** in a new profile and checks that `games.sqlite` did not exist before. It rejects a malformed username, reports a missing player, and cancels the file picker once. Then it imports two synthetic files with 1,507 records. Check the totals, the six skip reasons and the file that ended mid-game. It repairs that file and chooses **Retry import**. Expect one new game and the rest counted as already saved.
+
+A Lichess fixture then sends two games and stays open. The test returns to the drill, locks a timed move and checks that the import still runs. It closes the window during the import and expects exit code zero. After reopening, expect **Import stopped** and no request until **Retry import**. The test also locks the library once. Check the storage error, then a successful import.
+
+The test replaces only the native picker and wraps the worker to send requests to loopback. The app has no setting for either. `test/import.test.mjs` covers provider routes, pauses after 429, damaged responses, idle timeouts, record limits, rematches and a crash during a batch.
 
 ## Gotchas
 
