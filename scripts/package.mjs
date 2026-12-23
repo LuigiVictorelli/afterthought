@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import pkg from '../package.json' with { type: 'json' }
+import { runTests } from './test.mjs'
 
 assert.equal(process.platform, 'win32')
 assert.equal(process.arch, 'x64')
@@ -56,12 +57,7 @@ async function verify(dir) {
     assert.ok(readFileSync(join(dir, file)).equals(expected), `Unexpected bytes in ${file}`)
   }
   console.log(`Verified ${files.size} ZIP entries. Launching extracted Afterthought.exe`)
-  const result = spawnSync(process.execPath, ['--test', 'test/window.test.mjs'], {
-    env: { ...process.env, AFTERTHOUGHT_EXE: join(dir, 'Afterthought.exe') },
-    stdio: 'inherit'
-  })
-  if (result.error) throw result.error
-  process.exitCode = result.status ?? 1
+  await runTests(join(dir, 'Afterthought.exe'))
 }
 
 const root = mkdtempSync(join(tmpdir(), 'afterthought-zip-'))
