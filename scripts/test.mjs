@@ -1,0 +1,71 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// Allow about three times a live run, reserving the last 10 seconds for shutdown.
+const limit = 150_000
+const cleanup = 10_000
+const testArgs = ['--test', '--import', './scripts/test-progress.mjs']
+
+function stopTree(child) {
+  const taskkill = join(process.env.SystemRoot, 'System32', 'taskkill.exe')
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = spawnSync(taskkill, ['/pid', String(child.pid), '/t', '/f'], {
+      timeout: 2500, windowsHide: true, encoding: 'utf8'
+    })
+    if (result.status === 0) return
+    console.error(result.error ?? result.stderr)
+  }
+  console.error(`Could not stop the tree for PID ${child.pid}. Child processes may remain.`)
+  child.kill()
+}
+
+export async function runTests(executable) {
+  const deadline = performance.now() + limit - cleanup
+  const root = mkdtempSync(join(tmpdir(), 'afterthought-tests-'))
+  const env = { ...process.env, TEMP: root, TMP: root }
+
+  async function run(label, args) {
+    const child = spawn(process.execPath, args, { env, stdio: 'inherit' })
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      console.error(`Afterthought ${label} timed out (${limit / 1000}s overall limit including cleanup).`)
+      stopTree(child)
+    }, deadline - performance.now())
+    try {
+      const [code] = await once(child, 'exit')
+      process.exitCode = timedOut ? 1 : code ?? 1
+      if (timedOut) {
+        for (const file of readdirSync(root)) {
+          if (/^running-\d+$/.test(file)) console.error('Timed out during', readFileSync(join(root, file), 'utf8'))
+        }
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  try {
+    if (executable) {
+      env.AFTERTHOUGHT_EXE = executable
+      await run('extracted-app window tests', [...testArgs, 'test/window.test.mjs'])
+    } else {
+      delete env.AFTERTHOUGHT_EXE
+      await run('source build', [process.env.npm_execpath, 'run', 'build'])
+      if (process.exitCode) return
+      if (env.AFTERTHOUGHT_VERIFY_ENGINE) {
+        // A forced stop can interrupt the test while its engine is beside Electron.
+        env.ELECTRON_OVERRIDE_DIST_PATH = join(root, 'Afterthought [1] ~')
+        cpSync('node_modules/electron/dist', env.ELECTRON_OVERRIDE_DIST_PATH, { recursive: true })
+      }
+      await run('source tests', [...testArgs, 'test/drill.test.mjs', 'test/import.test.mjs', 'test/window.test.mjs'])
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 8 })
+  }
+}
+
+if (import.meta.main) await runTests()

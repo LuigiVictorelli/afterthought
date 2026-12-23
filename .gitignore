@@ -46,3 +46,5 @@
 !/scripts/
 !/scripts/build.mjs
 !/scripts/package.mjs
+!/scripts/test.mjs
+!/scripts/test-progress.mjs

@@ -15,7 +15,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc && node scripts/build.mjs",
     "start": "npm run build && set \"ELECTRON_RUN_AS_NODE=\" && electron .",
-    "test": "npm run build && node --test test/drill.test.mjs test/import.test.mjs test/window.test.mjs",
+    "test": "node scripts/test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "verify:zip": "node scripts/package.mjs --verify",
     "verify": "npm run typecheck && npm test && npm run package && npm run verify:zip"
