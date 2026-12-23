@@ -1,0 +1,32 @@
+{
+  "name": "afterthought",
+  "productName": "Afterthought",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "main": "build/main.js",
+  "engines": {
+    "node": "24.24.0",
+    "npm": "11.21.3"
+  },
+  "packageManager": "npm@11.21.3",
+  "scripts": {
+    "setup": "install-electron",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc && node scripts/build.mjs",
+    "start": "npm run build && set \"ELECTRON_RUN_AS_NODE=\" && electron .",
+    "test": "npm run build && node --test test/drill.test.mjs test/window.test.mjs",
+    "package": "npm run build && node scripts/package.mjs",
+    "verify:zip": "node scripts/package.mjs --verify",
+    "verify": "npm run typecheck && npm test && npm run package && npm run verify:zip"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "chess.js": "1.4.0",
+    "cm-chessboard": "8.15.8",
+    "electron": "45.8.2",
+    "esbuild": "0.27.7",
+    "playwright-core": "1.66.1",
+    "typescript": "6.0.3"
+  }
+}

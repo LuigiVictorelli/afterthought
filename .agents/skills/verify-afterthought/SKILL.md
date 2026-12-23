@@ -1,0 +1,104 @@
+---
+name: verify-afterthought
+description: Explore the packaged Afterthought chess drill interactively with Playwright or verify the Windows x64 Electron window, offline isolation, source inventory and ZIP.
+---
+
+# Verify Afterthought
+
+Choose **Explore** for a playtest or **Scripted checks** for regression evidence. Both start with Doctor and Launch. For a blind run, use the [play map](features/README.md) only as needed. Leave fixtures, test routes and previous captures closed.
+
+## Doctor
+
+Run from the playable repository root in PowerShell. Check Node 24.24.0, npm 11.21.3 and Windows tar. Review the exact nonignored paths locally. Stop on unexpected files. For scripted verification, review their contents too. Keep all evidence outside the tree.
+
+```powershell
+node --version
+npm.cmd --version
+tar.exe --version
+git ls-files --cached --others --exclude-standard
+git ls-files --others --ignored --exclude-standard -- src scripts test docs .github .agents
+```
+
+The last command must print nothing. Use synthetic data only.
+
+## Launch
+
+Create a fresh proof directory. The helper compares the literal file list in `.gitignore` with both Git and the filesystem. It excludes only root Git metadata, dependencies and build outputs. It uses a disposable index and object directory to check out current source, including reviewed working changes. It never commits.
+
+```powershell
+$proof = node .agents/skills/verify-afterthought/clean-copy.mjs
+if ($LASTEXITCODE) { throw 'Source check failed' }
+Push-Location -LiteralPath (Join-Path $proof 'Afterthought [1] ~')
+$PWD.Path
+npm.cmd ci
+if ($LASTEXITCODE) { throw 'Install failed' }
+npm.cmd run setup
+if ($LASTEXITCODE) { throw 'Setup failed' }
+```
+
+Stop on any failure. Use one proof directory per run. The proof directory is local and disposable. Keep the evidence you need before clearing temporary storage.
+
+## Explore
+
+In the prepared copy, build a local ZIP. For optional live analysis, first set `AFTERTHOUGHT_VERIFY_ENGINE` to the full external path verified against the [README](../../../README.md). The session starts without an engine.
+
+```powershell
+npm.cmd run package
+if ($LASTEXITCODE) { throw 'Package failed' }
+node .agents/skills/verify-afterthought/explore.mjs
+```
+
+Keep the driver terminal alive. With Codex, use `exec_command` with `tty: true` and a short yield. In a new PowerShell session, start from a plain directory and run `Set-Location -LiteralPath '<printed copy path>'` before launching the driver. Passing the bracketed path as `workdir` alone can leave PowerShell in its installation directory. Check `node -p "process.cwd()"` and set any engine variable in that same session. Send one line ending in `\r` through `write_stdin` on the returned session. If output is incomplete, poll with empty input.
+
+The [driver](explore.mjs) extracts the ZIP and launches its sandboxed window with a fresh profile. Inspect the numbered PNG and accessibility snapshot before choosing each action. Use the image for pieces and highlights. The real clock keeps running between observations. Never queue moves, read hidden state, inject actions through IPC or edit storage.
+
+| Input | Effect |
+| --- | --- |
+| `look` | Capture again without input, including after a transition or timeout. |
+| `click <name>` | Copy the full button name from the snapshot without quotes. Use the numbered text file if the terminal wraps it. |
+| `tap <square>` or `drag <from> <to>` | Use lowercase coordinates. Files run h to a from the left. Ranks run 1 to 8 from the top. |
+| `scrub <from%> <to%>` | After choosing a calculated move, drag between confidence marks, for example `scrub 100% 0%`. Use 0%, 25%, 50%, 75% or 100%. |
+| `key <key>` | Send a Playwright key such as Tab, ArrowRight or Escape. |
+| `reasoning` or `note <text>` | Toggle the disclosure or fill the open text box. |
+| `engine on` or `engine off` | Copy or remove only the temporary engine beside the extracted executable. |
+| `reopen` | Close and relaunch with this profile and engine configuration. |
+| `quit` | Close the window and end the session. |
+
+For pointer resizing, a piece held past expiry or simulated save failures, use the [scripted window checks](features/window.md#play-and-recover).
+
+Finish with `quit` even after a failed action. Check for exit 0 and removal of the profile and runtime. Never kill processes by name. Keep the numbered action records, images and `session.txt` private in the printed temporary directory. Record surprises with the preceding action and frame. Distinguish driver failures from app behavior. Report only what you tried. Clear `AFTERTHOUGHT_VERIFY_ENGINE` in the shell where you set it and run `Pop-Location` in the original shell.
+
+## Scripted checks
+
+For the first run, clear any inherited engine setting with `Remove-Item Env:AFTERTHOUGHT_VERIFY_ENGINE -ErrorAction SilentlyContinue`. For the second run, repeat Doctor and Launch in a fresh copy and set `AFTERTHOUGHT_VERIFY_ENGINE` to the full external executable path verified against the [README](../../../README.md). Leave both executable directories free of manual engine copies. The driver places and removes its own copies and strips engine variables from the app environment.
+
+```powershell
+$env:AFTERTHOUGHT_SCREENSHOT = Join-Path $proof 'window.png'
+npm.cmd run verify
+if ($LASTEXITCODE) { throw 'Verification failed' }
+```
+
+The [window test](features/window.md) launches the development app and then the extracted executable. Both run from directories named `Afterthought [1] ~`. Each scenario uses a temporary profile and loopback debugging ports. The recovery test reopens the same profile.
+
+### Evidence
+
+Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Inspect the six opening captures and the playthrough screenshots for readable, unclipped content. For both `window-development-*.png` and `window-packaged-*.png`, check startup, laptop, desktop, storage-retry, restored and desktop-failed. The live run also captures laptop-best, analysis-storage-error and recovered. Keep them with `source.txt`, a redacted UTF-8 command log, and the local ZIP in the proof directory.
+
+Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles, preload, piece sprite, HTML, and CSS.
+
+```powershell
+tar.exe -tf dist/Afterthought-win32-x64.zip
+Get-FileHash -LiteralPath (Join-Path $PWD.Path 'dist/Afterthought-win32-x64.zip')
+```
+
+### Cleanup
+
+The test closes its own window, checks exit code zero and removes its temporary profile. The packaging script removes its staging and extraction directories. Never terminate processes by name. On failure record the failed step and rerun with a fresh directory.
+
+```powershell
+Remove-Item Env:AFTERTHOUGHT_SCREENSHOT, Env:AFTERTHOUGHT_VERIFY_ENGINE -ErrorAction SilentlyContinue
+Pop-Location
+Get-ChildItem -LiteralPath $proof -Filter 'window-*.png'
+```
+
+Keep proof local. A source export cannot prove a remote checkout or a hosted CI run.

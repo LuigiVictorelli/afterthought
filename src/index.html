@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Afterthought</title>
+    <link rel="stylesheet" href="/style.css">
+    <script src="/renderer.js" defer></script>
+  </head>
+  <body>
+    <svg class="sprite" aria-hidden="true">
+      <use href="/pieces.svg#wk"/><use href="/pieces.svg#wq"/><use href="/pieces.svg#wr"/>
+      <use href="/pieces.svg#wb"/><use href="/pieces.svg#wn"/><use href="/pieces.svg#wp"/>
+      <use href="/pieces.svg#bk"/><use href="/pieces.svg#bq"/><use href="/pieces.svg#br"/>
+      <use href="/pieces.svg#bb"/><use href="/pieces.svg#bn"/><use href="/pieces.svg#bp"/>
+    </svg>
+    <div id="app">
+      <button id="shade" aria-label="Close study sidebar"></button>
+      <aside id="rail">
+        <div class="brand">
+          <svg viewBox="0 0 28 28" fill="none" stroke="#f2f1ef" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 23.5h18l-1.7-4.2H5zM6 19c1.2-3 6.2-3.3 6.4-8.3L7 13.4 3 10 11 3l1.7 3.1c5 .5 7.4 5.2 6.5 13M8.4 8.2l.4-.3"/>
+            <circle cx="22.5" cy="5" r="2.5" fill="#efc359" stroke="none"/>
+          </svg>
+          Decision study
+        </div>
+        <div class="stages">
+          <div class="label">Study stages</div>
+          <div class="step"><i data-icon="bolt"></i>Intuitive</div>
+          <div class="step"><i data-icon="calc"></i>Calculated</div>
+          <div class="step"><i data-icon="compare"></i>Review</div>
+        </div>
+        <div id="themes">
+          <div class="flex"><span class="label">Board</span><span id="themeName"></span></div>
+          <div id="swatches" role="group" aria-label="Board theme"></div>
+        </div>
+      </aside>
+      <header>
+        <button id="leftToggle" class="iconbtn" aria-label="Toggle study sidebar" aria-controls="rail"><i data-icon="left"></i></button>
+        <div class="title">
+          <h1>Afterthought</h1>
+          <p class="tagline">Chess decision trainer</p>
+        </div>
+        <span class="spacer"></span>
+        <span id="offline">Offline</span>
+        <button id="restart" hidden class="subtle"><i data-icon="undo"></i>Retry</button>
+        <button id="rightToggle" class="iconbtn" aria-label="Toggle decision panel" aria-expanded="true" aria-controls="panel"><i data-icon="right"></i></button>
+      </header>
+      <main>
+        <figure>
+          <figcaption><span id="turn">Black to move</span><span id="tempo" class="mono"></span></figcaption>
+          <div id="surface">
+            <div id="board"></div>
+            <div id="men" role="group" aria-label="Chessboard"><div id="pieces" aria-hidden="true"></div></div>
+            <div id="conceal"><i data-icon="hidden"></i><span>Position hidden</span></div>
+            <svg id="ring" aria-hidden="true"><path/><path id="remaining" pathLength="1"/></svg>
+          </div>
+          <button id="grip" aria-label="Resize board" title="Drag to resize, or use the arrow keys">
+            <span>Drag to resize</span>
+            <svg viewBox="0 0 20 20" class="icon" aria-hidden="true"><path d="m4 16 12-12m-5 12 5-5"/></svg>
+          </button>
+        </figure>
+        <aside id="panel">
+          <p id="writeError" role="alert" hidden></p>
+          <section id="ready">
+            <div class="label kicker"><i data-icon="bolt"></i>Intuitive</div>
+            <h2>What’s your first move?</h2>
+            <p>Your first legal move locks in. Then you’ll have unlimited time to reconsider.</p>
+            <div class="block">
+              <div class="label">Time to move</div>
+              <div id="times" role="group" aria-label="Time to move"></div>
+            </div>
+            <button id="start" class="primary">Start <i data-icon="arrow"></i></button>
+          </section>
+          <section id="calculate" hidden>
+            <div class="label kicker"><i data-icon="calc"></i>Calculated · No time limit</div>
+            <h2 id="question"></h2>
+            <p id="initial"></p>
+            <div class="choice flex" id="choice" hidden>
+              <span>Calculated <b id="chosen"></b></span>
+              <button class="subtle" id="change"><i data-icon="undo"></i>Change</button>
+            </div>
+            <div id="confidence" class="block">
+              <div class="flex"><span class="label">Confidence</span><b id="percent" class="mono"></b></div>
+              <div id="scale" role="group" aria-label="Confidence in calculated move"></div>
+            </div>
+            <details id="thoughts">
+              <summary class="label">Reasoning</summary>
+              <textarea id="reason" rows="2" placeholder="What reply did you check?" aria-label="Reasoning" maxlength="1500"></textarea>
+            </details>
+            <button class="primary" id="compare" disabled><span>Compare</span> <i data-icon="arrow"></i></button>
+          </section>
+          <section id="review" hidden>
+            <div class="label kicker"><i data-icon="compare"></i>Review</div>
+            <h2 id="outcome"></h2>
+            <p id="instruction"><span>Select a move to replay it from the start.</span> <span id="perspective">Scores are from Black’s side.</span></p>
+            <div id="rows"></div>
+            <button id="reset" class="subtle"><i data-icon="undo"></i>Reset board</button>
+            <p id="explain" hidden><span class="label">Best line</span><span id="line"></span></p>
+            <div id="failure" hidden>
+              <p id="engineError">Your moves are saved. Choose Analyze again to finish. If analysis is unavailable, check that Stockfish 19’s <code>stockfish-windows-x86-64-universal.exe</code> is beside <code>Afterthought.exe</code>.</p>
+              <p id="saveError" role="alert" hidden>Your moves are saved, but the analysis could not be stored. Check free disk space and try again.</p>
+              <button id="analyze" class="primary">Analyze again</button>
+            </div>
+            <details id="saved" hidden><summary class="label">Reasoning</summary><p id="note"></p></details>
+            <button id="retry" class="primary">Retry <i data-icon="undo"></i></button>
+          </section>
+        </aside>
+      </main>
+    </div>
+  </body>
+</html>
