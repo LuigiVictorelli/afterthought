@@ -198,14 +198,15 @@ function replay(moves: string[]) {
   const text = moves.join(' ')
   try {
     chess.loadPgn(text, { strict: true })
+    return { chess, moves: text.replace(/=/g, '').replace(/([a-h][18])([QRBN])(?=\s|$)/g, '$1=$2') }
   } catch {
     try {
       chess.loadPgn(text)
     } catch {
       return null
     }
+    return { chess, moves: chess.history().join(' ').replace(/[+#]/g, '') }
   }
-  return { chess, moves: chess.history().join(' ').replace(/[+#]/g, '') }
 }
 
 export function providerId(url: string | undefined) {

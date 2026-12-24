@@ -7,10 +7,11 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Chess } from 'chess.js'
 import { parseRequest } from '../build/import.js'
 import { createImporter } from '../build/importer.js'
 import { openLibrary } from '../build/library.js'
-import { readLines, splitGames } from '../build/pgn.js'
+import { readGame, readLines, splitGames } from '../build/pgn.js'
 
 const mate = '1. f3 e5 2. g4 Qh4#'
 function pgn(tags = {}, movetext = mate + ' 0-1') {
@@ -488,4 +489,87 @@ test('a blocked library reports a storage failure and recovers', async t => {
   importer.close()
   const recovered = await open(t, dir, { fetch: db2.fetch }).run({ kind: 'lichess', username: 'ada' })
   assert.deepEqual([recovered.run.state, recovered.games], ['done', 1])
+})
+
+test('strict and sloppy PGN moves normalize and deduplicate identically', async t => {
+  const cases = [
+    [
+      '1. a4 h5 2. a5 h4 3. a6 h3 4. axb7 hxg2 5. bxa8=Q 0-1',
+      '1. a4 h5 2. a5 h4 3. a6 h3 4. axb7 hxg2 5. bxa8Q 0-1',
+      'a4 h5 a5 h4 a6 h3 axb7 hxg2 bxa8=Q'
+    ],
+    [
+      '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O 0-1',
+      '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. 0-0 0-1',
+      'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O'
+    ],
+    [
+      '1. d4 d5 2. Nc3 Nc6 3. Bf4 Bf5 4. Qd2 Qd7 5. O-O-O 0-1',
+      '1. d4 d5 2. Nc3 Nc6 3. Bf4 Bf5 4. Qd2 Qd7 5. 0-0-0 0-1',
+      'd4 d5 Nc3 Nc6 Bf4 Bf5 Qd2 Qd7 O-O-O'
+    ],
+    [
+      '1. e4 d5 2. exd5 0-1',
+      '1. e4 d5 2. ed5 0-1',
+      'e4 d5 exd5'
+    ]
+  ]
+  for (const [canonical, variant, expectedMoves] of cases) {
+    const a = readGame(pgn({}, canonical))
+    const b = readGame(pgn({}, variant))
+    assert.equal(typeof a, 'object')
+    assert.equal(typeof b, 'object')
+    assert.equal(a.moves, expectedMoves)
+    assert.equal(b.moves, expectedMoves)
+    assert.equal(a.fingerprint, b.fingerprint)
+  }
+
+  const dir = await profile(t)
+  const records = cases.flatMap(([canonical, variant], i) => [
+    { variant: 'standard', status: 'resign', winner: 'black', pgn: pgn({ Site: '?', White: `Norm ${i}` }, canonical) },
+    { variant: 'standard', status: 'resign', winner: 'black', pgn: pgn({ Site: '?', White: `Norm ${i}` }, variant) }
+  ])
+  const site = await provider(t, ({ stream }) => stream().end(ndjson(...records)))
+  const importer = open(t, dir, { fetch: site.fetch })
+  const { games, run } = await importer.run({ kind: 'lichess', username: 'ada' })
+  importer.close()
+  assert.deepEqual([run.state, games, reasons(run.skipped)], ['done', cases.length, { duplicate: cases.length }])
+  const db = new DatabaseSync(join(dir, 'games.sqlite'))
+  try {
+    const saved = db.prepare('SELECT moves FROM game ORDER BY id').all().map(({ moves }) => moves)
+    assert.deepEqual(saved, cases.map(([, , expectedMoves]) => expectedMoves))
+  } finally { db.close() }
+})
+
+test('strict readGame skips Chess.prototype.history on standard PGN games', t => {
+  const original = Chess.prototype.history
+  let calls = 0
+  Chess.prototype.history = function (...args) {
+    calls++
+    return original.apply(this, args)
+  }
+  t.after(() => { Chess.prototype.history = original })
+
+  const strictGames = [
+    [pgn(), 'f3 e5 g4 Qh4'],
+    [pgn({}, '1. a4 h5 2. a5 h4 3. a6 h3 4. axb7 hxg2 5. bxa8=Q 0-1'), 'a4 h5 a5 h4 a6 h3 axb7 hxg2 bxa8=Q'],
+    [pgn({}, '1. a4 h5 2. a5 h4 3. a6 h3 4. axb7 hxg2 5. bxa8Q 0-1'), 'a4 h5 a5 h4 a6 h3 axb7 hxg2 bxa8=Q']
+  ]
+  for (const [text, expected] of strictGames) {
+    const game = readGame(text)
+    assert.equal(typeof game, 'object')
+    assert.equal(game.moves, expected)
+  }
+  assert.equal(calls, 0)
+
+  const sloppyGames = [
+    [pgn({}, '1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Ba4 Nf6 5. 0-0 0-1'), 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O'],
+    [pgn({}, '1. e4 d5 2. ed5 0-1'), 'e4 d5 exd5']
+  ]
+  for (const [text, expected] of sloppyGames) {
+    const game = readGame(text)
+    assert.equal(typeof game, 'object')
+    assert.equal(game.moves, expected)
+  }
+  assert.equal(calls, sloppyGames.length)
 })
