@@ -628,12 +628,17 @@ test('early positions span every year and speed whichever way the games were imp
   }
 })
 
-test('equal shuffle ranks, priorities and plies favor the lowest game ID in sparse and dense queues', async t => {
-  t.mock.method(Math, 'random', () => 0.5)
-  for (const count of [16, 17]) {
-    const { db } = memory(t)
-    await scanGames(db, 'M'.repeat(count))
-    assert.equal(db.practice.claim({}).gameId, 1, `${count} mistakes`)
+test('equal shuffle ranks, priorities and plies favor the lowest game ID in sparse and dense queues', t => {
+  for (const count of [1024, 1025]) {
+    const library = reopenable(t)
+    library.reopen(`
+      WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < ${count + 32})
+      INSERT INTO game(id, source, fingerprint, white, black, result, moves, pgn, user_sides, scanned)
+        SELECT n, 'pgn', 'game' || n, 'Ada', 'Bo', '0-1', 'f3 e5 g4', '', 1, 1 FROM ids;
+      INSERT INTO shuffle SELECT CASE WHEN id <= 32 THEN 0.1 ELSE 0.5 END, id FROM game;
+      INSERT INTO practice SELECT id, 3, 'position' || id, 'mistake', 10, '{}' FROM game WHERE id > 32;
+    `)
+    assert.equal(library.store.claim({}).gameId, 33, `${count} mistakes`)
   }
 })
 

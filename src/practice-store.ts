@@ -117,8 +117,9 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       )
       AND NOT EXISTS (SELECT 1 FROM claimed WHERE position = p.position)
   `
-  // For a handful of picks, sort at most 16 rows instead of walking the whole shuffle for a missing match.
-  const useShuffle = db.prepare('SELECT 1 FROM practice WHERE outcome = ? LIMIT 1 OFFSET 16')
+  // Try the first 16 games before sorting up to 1024 candidates for an unbounded search.
+  const prefix = db.prepare('SELECT rank FROM shuffle WHERE rank >= 0 ORDER BY rank LIMIT 1 OFFSET 15')
+  const useShuffle = db.prepare('SELECT 1 FROM practice WHERE outcome = ? LIMIT 1 OFFSET 1024')
   const first = (source: string) => db.prepare(`
     SELECT p.* FROM ${source} ${eligible} AND p.priority >= :minimum
     ORDER BY s.rank, p.priority DESC, p.ply, s.game_id LIMIT 1
@@ -261,8 +262,12 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       return transaction(() => {
         order(filter)
         const through = scanning ? explored(filter) : Infinity
-        const find = (outcome: 'good' | 'mistake', minimum = 0) =>
-          (useShuffle.get(outcome) ? byRank : byOutcome).get({ ...params(filter), outcome, through, minimum })
+        const boundary = through === Infinity ? prefix.get()?.rank : undefined
+        const find = (outcome: 'good' | 'mistake', minimum = 0) => {
+          const args = { ...params(filter), outcome, through, minimum }
+          if (boundary === undefined) return byRank.get(args)
+          return byRank.get({ ...args, through: boundary }) ?? (useShuffle.get(outcome) ? byRank : byOutcome).get(args)
+        }
         const good = find('good') ?? (scanning ? undefined : find('good', -1))
         const mistake = find('mistake')
         const recent = latest.all().map(row => row.outcome === 'good' ? 'good' : 'mistake')
