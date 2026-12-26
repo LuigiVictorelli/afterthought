@@ -20,19 +20,22 @@ function signal(pid, name) {
 export function killTree(root) {
   const tree = new Set([root])
   signal(root, 'SIGSTOP')
-  for (let size = 0; size < tree.size;) {
-    size = tree.size
-    const rows = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')
-    const processes = rows.map(row => row.trim().split(/\s+/).map(Number))
-    for (const parent of tree) {
-      for (const [pid, ppid] of processes) {
-        if (ppid !== parent || tree.has(pid)) continue
-        signal(pid, 'SIGSTOP')
-        tree.add(pid)
+  try {
+    for (let size = 0; size < tree.size;) {
+      size = tree.size
+      const rows = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')
+      const processes = rows.map(row => row.trim().split(/\s+/).map(Number))
+      for (const parent of tree) {
+        for (const [pid, ppid] of processes) {
+          if (ppid !== parent || tree.has(pid)) continue
+          signal(pid, 'SIGSTOP')
+          tree.add(pid)
+        }
       }
     }
+  } finally {
+    for (const pid of tree) signal(pid, 'SIGKILL')
   }
-  for (const pid of tree) signal(pid, 'SIGKILL')
 }
 
 function stopTree(child) {
