@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { after } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import electron from 'electron'
 import { _electron } from 'playwright-core'
 import { openLibrary } from '../build/library.js'
@@ -890,6 +891,60 @@ playthrough('imports', 'leaving the clock rotates positions, leaving Calculate k
   assert.equal(active.second, 'a7a6')
   assert.equal(active.confidence, 100)
   await second.close()
+})
+
+const noteIs = (page, note) => page.waitForFunction(note => document.getElementById('reason').value === note, note)
+
+async function calculateImported(t, name) {
+  const profile = await mkdtemp(join(profiles, name))
+  seedCheckedLibrary(profile)
+  const app = await launch(t, profile)
+  const { page } = app
+  await page.locator('#practice').click()
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  await board(app, 'w').tap('a2', 'a3')
+  await page.locator('#calculate').waitFor()
+  await board(app, 'w').tap('a2', 'a4')
+  await page.locator('#thoughts summary').click()
+  await page.locator('#reason').fill('Before the lock')
+  const db = new DatabaseSync(join(profile, 'games.sqlite'), { timeout: 2000 })
+  t.after(() => db.isOpen && db.close())
+  const saved = db.prepare('SELECT second, note FROM attempt')
+  async function waitUntilSaved(note) {
+    for (const end = performance.now() + 8000; saved.get().note !== note;) {
+      assert.ok(performance.now() < end, `"${note}" was never saved. The library holds "${saved.get().note}".`)
+      await sleep(50)
+    }
+    assert.equal(saved.get().second, 'a2a4')
+  }
+  await waitUntilSaved('Before the lock')
+  return { ...app, db, saved, waitUntilSaved }
+}
+
+async function checkReopened(t, profile, note) {
+  const { page, close } = await launch(t, profile)
+  await page.getByRole('button', { name: 'Resume calculation' }).click()
+  await noteIs(page, note)
+  assert.equal(await page.locator('#chosen').innerText(), 'a4')
+  await close()
+}
+
+playthrough('practice', 'an edit made while the library is locked saves by itself once the lock clears', async t => {
+  const { page, close, profile, db, saved, waitUntilSaved } = await calculateImported(t, 'afterthought-locked-')
+  const unsaved = page.locator('#unsaved')
+  db.exec('BEGIN IMMEDIATE')
+  await page.locator('#reason').fill('Newest edit')
+  await unsaved.waitFor()
+  await shot(page, 'draft-unsaved')
+  assert.equal(saved.get().note, 'Before the lock')
+  assert.ok(await unsaved.isVisible())
+  db.exec('ROLLBACK')
+  await waitUntilSaved('Newest edit')
+  await unsaved.waitFor({ state: 'hidden' })
+  await close()
+  assert.equal(saved.get().note, 'Newest edit')
+  await checkReopened(t, profile, 'Newest edit')
 })
 
 playthrough('practice', 'an imported decision plays from the picker, survives reopening and clears on request', { timeout: 90000 }, async t => {
