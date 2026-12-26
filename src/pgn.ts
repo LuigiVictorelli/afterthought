@@ -34,20 +34,20 @@ const recordLimit = 1 << 20
 const tagLimit = 8192
 const moveLimit = 40
 const results = new Map<string, Claims['winner']>([['1-0', 'white'], ['0-1', 'black'], ['1/2-1/2', null]])
-const utf8 = new TextDecoder('utf-8', { fatal: true })
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const windows1252 = new TextDecoder('windows-1252')
 
 function decode(line: Buffer) {
-  const text = (decoder: TextDecoder) => decoder.decode(line).replace(/\r$/, '')
   try {
-    return text(utf8)
+    return utf8.decode(line).replace(/\r$/, '')
   } catch {
-    return { windows1252: text(windows1252) }
+    return { windows1252: windows1252.decode(line).replace(/\r$/, '') }
   }
 }
 
 export const oversized = Symbol('oversized')
 const titleLine = /^\s*\[\s*Event\s+"/i
+const playerTag = /^\s*\[(?:.*\[)?\s*(?:White|Black)\s+"/i
 const resultAtEnd = /(?:^|\s)(?:1-0|0-1|1\/2-1\/2|\*)\s*$/
 const tagBlock = /(?:\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]\s*)+/
 const leadingTags = new RegExp(/^\s*/.source + tagBlock.source)
@@ -85,6 +85,7 @@ export async function* readLines(chunks: AsyncIterable<Uint8Array>): AsyncGenera
   const buffer = Buffer.allocUnsafe(recordLimit)
   let size = 0
   let overflow: ReturnType<typeof oversizedLine> | undefined
+  let first = true
   function keep(part: Uint8Array) {
     const start = size
     size += part.length
@@ -101,7 +102,8 @@ export async function* readLines(chunks: AsyncIterable<Uint8Array>): AsyncGenera
   function finish() {
     const line: Line = overflow
       ? { oversized: true, endsGame: overflow.endsGame() }
-      : decode(buffer.subarray(0, size))
+      : decode(buffer.subarray(first && buffer.subarray(0, size).indexOf('\ufeff') === 0 ? 3 : 0, size))
+    first = false
     size = 0
     overflow = undefined
     return line
@@ -119,7 +121,8 @@ export async function* readLines(chunks: AsyncIterable<Uint8Array>): AsyncGenera
 }
 
 function separateTags(line: string, comment: boolean) {
-  if (!line.includes('[')) return [line]
+  // Every tag has a quoted value. Clock comments such as [%clk 0:01:00] do not.
+  if (!line.includes('"')) return [line]
   const start = line.trimStart()
   if (!comment && start.startsWith('[')) {
     const tags = tagBlock.exec(start)
@@ -156,6 +159,7 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     tagged = titled = moved = comment = false
   }
   function outsideComments(line: string) {
+    if (!comment && !/[{};]/.test(line)) return line
     let text = ''
     for (const part of line.split(/([{};])/)) {
       if (comment) comment = part !== '}'
@@ -191,7 +195,9 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
 
   // An Event line inside a comment is a note if the comment closes before another one opens.
   // Otherwise the comment was never closed and the line starts the next game.
+  // With player tags it looks like a real game, so its own ; and % remarks cannot settle this.
   let held: TextLine[] = []
+  let named = false
   let heldSize = 0
   function* release(note: boolean) {
     if (!note) yield* finish()
@@ -199,6 +205,7 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
       for (const part of separateTags(lineText(line), comment)) yield* add(part, line)
     }
     held = []
+    named = false
     heldSize = 0
   }
 
@@ -218,7 +225,9 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     }
     held.push(line)
     heldSize += text.length + 1
-    const brace = /[{}]/.exec(text.replace(leadingTags, ''))?.[0]
+    named ||= playerTag.test(text)
+    const rest = text.replace(leadingTags, '')
+    const brace = /[{}]/.exec(named ? rest.replace(/^%.*|;.*/, '') : rest)?.[0]
     if (brace || heldSize > recordLimit) yield* release(brace === '}')
   }
   if (held.length) yield* release(false)

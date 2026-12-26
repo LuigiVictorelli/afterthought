@@ -333,7 +333,7 @@ test('an Event line inside a closed comment stays in its game', async t => {
   const embedded = pgn({ Event: 'Embedded', White: 'Cy' }, '1. d4 d5 1-0').trimEnd()
   const comments = ['1. f3 {note\n[Event "Footnote"]\n} e5 2. g4 Qh4# 0-1', `1. f3 {see\n${embedded}\n} e5 2. g4 Qh4# 0-1`,
     '1. f3 {one\n[Event "A"]\n[Event "B"]} e5 {two\n  [Event "C"] } 2. g4 Qh4# 0-1', mate + ' 0-1 {end\n[Event "Footnote"]\n}',
-    '1. f3 {\n[Event "Footnote"]\n[%clk 0:01]} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]} e5 ; see [Event "Other"]\n2. g4 Qh4# 0-1']
+    '1. f3 {\n[Event "Footnote"]\n[%clk 0:01]} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\nplayed; later} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]} e5 ; see [Event "Other"]\n2. g4 Qh4# 0-1']
   const text = comments.map((moves, i) => pgn({ Round: i }, moves)).join('') + pgn({ White: 'Next' })
   for (const file of [text, text.replaceAll('\n', '\r\n')]) {
     const dir = await profile(t)
@@ -352,6 +352,8 @@ test('an unclosed comment ends at the next game, however later games use comment
     [pgn({ White: 'A' }) + pgn({ White: 'B' }, '1. f3 {why} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
     [pgn({ Event: 'Cup {1}', White: 'A' }) + lost + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 2 }],
     [pgn({ White: 'A' }), ['A'], { cutOff: 1 }],
+    ...['1. f3 ; }\ne5 2. g4 Qh4# 0-1', '1. f3\n% }\ne5 2. g4 Qh4# 0-1', '1. f3 ; {\ne5 ; }\n2. g4 Qh4# 0-1'].flatMap(moves => [
+      [pgn({ White: 'A' }) + pgn({ White: 'B' }, moves), ['A', 'B'], { cutOff: 1 }], [pgn({ White: 'B' }, moves), ['B'], { cutOff: 1 }]]),
     [long + long.repeat(140) + pgn({ White: 'B' }, mate + '} 0-1') + pgn({ White: 'C' }), ['Long', 'B', 'C'], { cutOff: 1, duplicate: 140 }]
   ]) {
     const dir = await profile(t)
@@ -454,6 +456,14 @@ test('a PGN game may hold exactly 1 MiB, counted in the bytes of its file', asyn
     assert.equal(latin1.length, bytes)
     const { run } = await importText(t, await profile(t), latin1)
     assert.deepEqual([run.imported, reasons(run.skipped)], [imported, skipped], 'Windows-1252')
+  }
+})
+
+test('byte-order marks inside a game count toward its size', async t => {
+  const over = sized(recordLimit, 'x').replace('\n' + 'x'.repeat(100), '\n\ufeff' + 'x'.repeat(100))
+  for (const [text, imported, skipped] of [['\ufeff' + sized(recordLimit, 'x'), 1, {}], [over, 0, { oversized: 1 }], [pgn() + '\ufeff' + pgn({ White: 'Next' }), 2, {}]]) {
+    const { run } = await importText(t, await profile(t), text)
+    assert.deepEqual([run.imported, reasons(run.skipped)], [imported, skipped])
   }
 })
 
