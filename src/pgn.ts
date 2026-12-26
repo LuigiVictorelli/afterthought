@@ -269,7 +269,7 @@ function replay(moves: string[], text: string) {
   return { chess, moves: played.join(' ').replace(/[+#]/g, '') }
 }
 
-// Preserve the original 512 maximum-length keys, including the space and draw marker.
+// Bound total key text and cap Set overhead for short lines independently.
 const maxMoveChars = 2048
 const maxKeyChars = 512 * (maxMoveChars + ' 1/2-1/2'.length)
 const maxKeys = 8192
@@ -280,7 +280,8 @@ export class MainlineCache {
   private currentChars = 0
 
   beginImport() {
-    // Keep the previous prefix available even when a long export starts with new games.
+    // An offline retry must not evict the last useful import.
+    if (!this.current.size) return
     this.previous = this.current
     this.current = new Set()
     this.currentChars = 0
