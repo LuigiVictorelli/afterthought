@@ -245,9 +245,25 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
 }
 
 const canonicalSan = /^(?:O-O(?:-O)?|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8])$/
+const uci = /^[a-h][1-8][a-h][1-8][qrbn]?$/
 
 function replay(moves: string[], text: string) {
   const chess = new Chess()
+  if (moves.every(move => uci.test(move))) {
+    const san: string[] = []
+    try {
+      for (const move of moves) {
+        const promotion = move.slice(4)
+        const played = chess.move({ from: move.slice(0, 2), to: move.slice(2, 4), promotion })
+        // chess.js ignores a promotion supplied for an ordinary move.
+        if ((played.promotion ?? '') !== promotion) return null
+        san.push(played.san)
+      }
+    } catch {
+      return null
+    }
+    return { chess, moves: san.join(' ').replace(/[+#]/g, '') }
+  }
   try {
     chess.loadPgn(text, { strict: true })
     if (moves.every(move => canonicalSan.test(move))) return { chess, moves: text }

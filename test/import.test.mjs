@@ -340,6 +340,22 @@ test('zero castling keeps the original PGN and matches the same game in SAN', as
   assert.equal(saved.pgn.trim(), game.trim())
 })
 
+test('UCI exports deduplicate against SAN and require exact promotions and results', async t => {
+  const castle = '1. e2e4 {0.12/15} e7e5 2. g1f3 b8c6 3. f1c4 g8f6 4. e1g1'
+  const promote = 'a2a4 h7h5 a4a5 h5h4 a5a6 h4h3 a6b7 h3g2 b7a8'
+  const finish = 'f2f3 e7e5 g2g4 d8h4'
+  const games = [
+    castle, 'e4 e5 Nf3 Nc6 Bc4 Nf6 O-O', promote + 'n', promote + '=N',
+    finish, mate, promote, 'e2e4q', 'b1c3 e7e4'
+  ].map(line => pgn({}, line + ' 0-1'))
+  const dir = await profile(t)
+  const { run } = await importText(t, dir, games.join('') + pgn({ Result: '1-0' }, finish + ' 1-0'))
+  assert.deepEqual(reasons(run.skipped), { duplicate: 3, illegal: 3, resultConflict: 1 })
+  assert.deepEqual(readTable(dir).map(game => game.moves), [
+    'e4 e5 Nf3 Nc6 Bc4 Nf6 O-O', 'a4 h5 a5 h4 a6 h3 axb7 hxg2 bxa8=N', 'f3 e5 g4 Qh4'
+  ])
+})
+
 test('a promotion is saved only as the piece the file names', async t => {
   const game = (move, i) => pgn({ White: move, Round: i }, `1. d4 e5 2. dxe5 d6 3. exd6 a6 4. dxc7 h6 5. ${move} Rxb8 0-1`)
   const named = {
