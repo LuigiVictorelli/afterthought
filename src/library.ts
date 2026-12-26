@@ -54,8 +54,8 @@ const conflicts = (saved: unknown, name: string) =>
 
 const differs = (saved: unknown, value: string | null) => saved !== null && value !== null && saved !== value
 
-export function openLibrary(file: string) {
-  const db = new DatabaseSync(file, { timeout: 2000 })
+export function openLibrary(file: string, { timeout = 2000 } = {}) {
+  const db = new DatabaseSync(file, { timeout })
   function transaction<T>(write: () => T): T {
     db.exec('BEGIN IMMEDIATE')
     try {
