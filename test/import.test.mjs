@@ -7,10 +7,11 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Chess } from 'chess.js'
 import { parseRequest } from '../build/import.js'
 import { createImporter, isLocalFile } from '../build/importer.js'
 import { openLibrary } from '../build/library.js'
-import { readLines, splitGames } from '../build/pgn.js'
+import { MainlineCache, readLines, splitGames } from '../build/pgn.js'
 
 const mate = '1. f3 e5 2. g4 Qh4#'
 function pgn(tags = {}, movetext = mate + ' 0-1') {
@@ -462,6 +463,30 @@ test('Lichess streams one bounded record at a time and reports damage', async t 
   const html = await provider(t, ({ response }) => response.writeHead(200, { 'Content-Type': 'text/html' }).end('<p>\n<p>'))
   const { run } = await open(t, await profile(t), { fetch: html.fetch }).run({ kind: 'lichess', username: 'ada' })
   assert.deepEqual([states(run), reasons(run.skipped)], [['badResponse'], {}])
+})
+
+test('a retry reuses short lines beyond the first 512 and ages out unseen lines', t => {
+  const lines = new MainlineCache()
+  const files = [...'abcdefgh']
+  for (const white of files.flatMap(file => [file + '3', file + '4'])) {
+    for (const black of files.flatMap(file => [file + '6', file + '5'])) {
+      for (const result of ['1-0', '0-1']) lines.validate([white, black], result)
+    }
+  }
+  const moves = ['Nf3', 'Nf6']
+  lines.validate(moves, '0-1')
+  lines.beginImport()
+  lines.validate(['d4', 'Nf6'], '1-0')
+  const replay = t.mock.method(Chess.prototype, 'loadPgn')
+  assert.equal(lines.validate(moves, '0-1', 'white'), 'resultConflict')
+  assert.deepEqual(lines.validate(moves, '0-1'), { moves: 'Nf3 Nf6' })
+  lines.beginImport()
+  lines.validate(moves, '0-1')
+  assert.equal(replay.mock.callCount(), 0)
+  lines.beginImport()
+  lines.beginImport()
+  lines.validate(moves, '0-1')
+  assert.equal(replay.mock.callCount(), 1)
 })
 
 test('a retry checks fresh claims, tags and result markers even for the same moves', async t => {
