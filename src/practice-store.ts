@@ -60,6 +60,8 @@ export type AttemptCommand =
   | { action: 'save' | 'compare'; fen: string; first: string | null; second: string | null; confidence: number | null; note: string }
   | { action: 'complete'; fen: string; analysis: Evaluation[] }
 
+export type AttemptReply = 'saved' | SavedAttempt | null
+
 export type ScanGame = { id: number; moves: string; sides: number }
 
 const matches = `
@@ -293,7 +295,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     replay: (position: string) => changeOne(replay.run(position)),
     unfinished: (filter: Filter) => restore(unfinished.get(params(filter))),
     unanalyzed: () => restore(oldestUnanalyzed.get()),
-    attempt(command: AttemptCommand, today: string): SavedAttempt | null {
+    attempt(command: AttemptCommand, today: string): AttemptReply {
       if (command.action === 'latest') return restore(latestAttempt.get())
       const position = positionKey(command.fen)
       if (command.action === 'start') transaction(() => {
@@ -308,7 +310,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
           if (action === 'compare') requeue.run(position)
         })
       }
-      return restore(byPosition.get(position))
+      return command.action === 'compare' ? restore(byPosition.get(position)) : 'saved'
     },
     facets(today: string): Facets {
       const { games, done, unanalyzed } = totals.get(today) as { games: number; done: number; unanalyzed: number }
