@@ -146,10 +146,8 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     if (saved) await session.replacePosition(async () => session.show(saved, imported(saved.fen)))
   }
 
-  async function leaveDraft(work: () => Promise<ReturnType<typeof session.view>>) {
-    await session.save()
-    return session.unsaved() ? session.view() : session.replacePosition(work)
-  }
+  const leaveDraft = (work: () => Promise<ReturnType<typeof session.view>>) =>
+    session.unsaved() ? session.view() : session.replacePosition(work)
 
   let closing = false
   async function closeWhenSaved() {
