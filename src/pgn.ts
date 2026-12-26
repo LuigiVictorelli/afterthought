@@ -130,7 +130,7 @@ function separateTags(line: string, comment: boolean) {
   const start = line.trimStart()
   if (!comment && start.startsWith('[')) {
     const tags = tagBlock.exec(start)
-    if (tags?.index !== 0 || start[tags[0].length] === '[') return [line]
+    if (tags?.index !== 0 || tags[0].length === start.length || start[tags[0].length] === '[') return [line]
   }
   const opened = comment ? '{' : ''
   const parts = (opened + line).replace(tagsOrIgnored, part => part.startsWith('[') ? `\n${part}` : part)
