@@ -1241,6 +1241,102 @@ playthrough('review', 'a finished comparison waits for a line and follows the pl
   await close()
 })
 
+async function holdReplies(app, channel, replies) {
+  await app.evaluate(({ ipcMain }, [channel, replies]) => {
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, (event, { kind }) => replies?.[kind] ?? new Promise(() => {}))
+  }, [channel, replies])
+}
+
+const progressScreens = {
+  async import(app, half) {
+    const run = {
+      source: { kind: 'chesscom', username: 'ada' }, state: 'running', units: [],
+      imported: 3, skipped: {}, waitUntil: 0, progress: half ? { done: 1, total: 2 } : null
+    }
+    await holdReplies(app.app, 'imports', { status: { kind: 'library', games: 3, run } })
+    await app.page.locator('#openImports').click()
+    return 'Import progress'
+  },
+  async search(app, half) {
+    const scan = { kind: 'status', state: 'scanning', games: 10, completed: half ? 5 : 0 }
+    await holdReplies(app.app, 'practice', { start: scan, next: scan, facets: {
+      kind: 'facets', games: 10, buckets: [{ month: '2026-06', speed: 'rapid', games: 10 }],
+      drafts: [], unanalyzed: 0, done: { date: '2026-06-10', count: 0 }
+    } })
+    await app.page.locator('#openImports').click()
+    await app.page.locator('#closeImports').click()
+    await app.page.locator('#practice').click()
+    return 'Games checked'
+  },
+  async compare(app) {
+    const { page } = app
+    await page.locator('#sample').click()
+    await page.locator('#start').click()
+    await page.locator('#ring').waitFor()
+    const { tap } = board(app, 'b')
+    await tap('f6', 'e4')
+    await page.locator('#calculate').waitFor()
+    await tap('c5', 'c4')
+    await page.locator('#scale button').last().click()
+    await holdReplies(app.app, 'drill')
+    await page.locator('#compare').click()
+    return 'Comparing your moves'
+  }
+}
+
+for (const [screen, half] of [['import', true], ['import'], ['search', true], ['search'], ['compare']]) {
+  const kind = half ? 'half-full' : 'indeterminate'
+  playthrough('review', `the ${kind} ${screen} bar has a name and stays visible in forced colors`, async t => {
+    const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-bars-')))
+    const { page, window, close } = app
+    await resize(window, page, [1366, 768])
+    const name = await progressScreens[screen](app, half)
+    const bar = page.locator('progress:visible')
+    await bar.waitFor()
+
+    // Playwright's role queries ignore inert, so read the tree Chromium gives screen readers.
+    const devtools = await page.context().newCDPSession(page)
+    const { nodes } = await devtools.send('Accessibility.getFullAXTree')
+    const exposed = nodes.filter(node => !node.ignored)
+    assert.deepEqual(exposed.filter(node => node.role.value === 'progressbar').map(node => node.name.value), [name])
+    if (screen === 'compare') {
+      const focusable = exposed.filter(node => node.properties?.some(({ name, value }) => name === 'focusable' && value.value))
+      assert.deepEqual(focusable.map(node => node.role.value), ['RootWebArea'], 'Every control stays locked')
+    }
+
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ forcedColors: 'active', colorScheme })
+      await shot(page, `forced-${colorScheme}-${screen}-${kind}`)
+      const [surround, edge, filled, empty] = await sampleBar(app, bar)
+      assert.ok(contrast(edge, surround) >= 3, `The ${colorScheme} palette shows the whole bar`)
+      assert.ok(contrast(filled, empty) >= 3, `The ${colorScheme} palette shows how far the bar has come`)
+    }
+    await close()
+  })
+}
+
+async function sampleBar({ app, page }, bar) {
+  const { x, y, width, height } = await bar.boundingBox()
+  const clip = { x: Math.round(x), y: Math.round(y) - 4, width: Math.round(width), height: Math.round(height) + 4 }
+  // Disabling animations centers the indeterminate highlight.
+  const png = await page.screenshot({ clip, animations: 'disabled' })
+  const points = [[0.5, 0], [0.9, 4], [0.45, 7], [0.95, 7]].map(([across, down]) => [Math.round(across * clip.width), down])
+  return app.evaluate(({ nativeImage }, [png, points]) => {
+    const image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'))
+    const pixels = image.toBitmap()
+    return points.map(([x, y]) => [...pixels.subarray(4 * (y * image.getSize().width + x)).subarray(0, 3)].reverse())
+  }, [png.toString('base64'), points])
+}
+
+function contrast(...colors) {
+  const [dark, light] = colors.map(color => {
+    const [r, g, b] = color.map(value => value / 255).map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }).sort((a, b) => a - b)
+  return (light + 0.05) / (dark + 0.05)
+}
+
 playthrough('practice', 'practice supplies unique decisions across shutdown and filter changes', {
   skip: !packagedPath && 'Needs the packaged Windows app, which npm run verify:zip tests on Windows', timeout: 90000
 }, async t => {

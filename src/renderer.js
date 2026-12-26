@@ -642,6 +642,7 @@ function restCompare() {
   $('compare').firstElementChild.textContent = 'Compare'
   $('compare').disabled = !calculated || confidence === null
   $('comparing').hidden = true
+  $('calculate').classList.remove('locked')
 }
 const writeErrors = {
   start: 'Could not save. Check disk space, then choose Start again.',
@@ -651,7 +652,10 @@ const writeErrors = {
 
 function hold() {
   phase = 'waiting'
-  for (const el of surroundings) el.inert = true
+  // The inert attribute would hide the Compare progress bar from screen readers. CSS locks the controls around it.
+  const comparing = $('comparing').checkVisibility()
+  $('calculate').classList.toggle('locked', comparing)
+  for (const el of surroundings) el.inert = !comparing || el !== $('panel')
 }
 async function send(command) {
   hold()
