@@ -628,6 +628,15 @@ test('early positions span every year and speed whichever way the games were imp
   }
 })
 
+test('equal shuffle ranks, priorities and plies favor the lowest game ID in sparse and dense queues', async t => {
+  t.mock.method(Math, 'random', () => 0.5)
+  for (const count of [16, 17]) {
+    const { db } = memory(t)
+    await scanGames(db, 'M'.repeat(count))
+    assert.equal(db.practice.claim({}).gameId, 1, `${count} mistakes`)
+  }
+})
+
 test('identical libraries each draw games in their own random order', async t => {
   const scanOrder = ({ practice }) => Array.from({ length: 24 }, () => {
     const game = practice.pending({})
