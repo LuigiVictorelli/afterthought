@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { access, constants, copyFile, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs/promises'
@@ -13,7 +14,7 @@ import { openLibrary } from '../build/library.js'
 import { readGame } from '../build/pgn.js'
 import { openStore } from '../build/storage.js'
 import { replay } from '../build/position.js'
-import { stopTree } from '../scripts/test.mjs'
+import { killTree } from '../scripts/test.mjs'
 
 const packagedPath = process.env.AFTERTHOUGHT_EXE
 const target = packagedPath ? 'packaged' : 'development'
@@ -74,7 +75,10 @@ async function launch(t, profile, port) {
   if (deferWorker) await rename(library, library + '.held')
   t.after(async () => {
     // Playwright starts Electron through a shell, so a failed run must end the whole tree.
-    if (child?.exitCode === null) stopTree(child)
+    if (child?.exitCode === null && child.signalCode === null) {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+      else killTree(child.pid)
+    }
     await exited
   })
   const app = await _electron.launch({

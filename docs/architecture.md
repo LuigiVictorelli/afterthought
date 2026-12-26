@@ -32,7 +32,7 @@ The first import or practice request starts one worker thread. The worker owns f
 
 The worker builds every provider URL from fixed routes, with Node's `fetch`. It sends no credentials and follows no redirects. For Chess.com it takes only the year and month from each listed archive and reads one month at a time, newest first. Lichess is one NDJSON stream. A request fails after 60 seconds of silence, however long the whole export takes. A 429 pauses that provider for at least a minute, or longer if `Retry-After` says so. The pause is saved and applies to later imports.
 
-On Windows, the worker opens a PGN file only if its path starts with a drive letter. On other systems, where only the tests run, the path must start with a single slash. It refuses any other path, including a network share path, before reading it.
+On Windows, the worker opens a PGN file only if its path starts with a drive letter. On other systems, where only the tests run, the path must start with a single slash. It refuses any other path, including one that starts with a network server name, before reading it.
 
 Files and streams are split into records of at most 1 MiB. chess.js replays each mainline. A game must be standard, start from the ordinary position, and end with a result that agrees with its tags, provider record and final position. Every other record is counted under one reason.
 
