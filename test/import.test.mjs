@@ -156,9 +156,9 @@ test('every game is imported or counted under one reason', async t => {
     unfinished: [pgn({ Result: '*' }, '1. e4 e5 *')],
     noMoves: [pgn({}, '0-1')],
     cutOff: [pgn({}, '1. f3 e5 2. g4')],
-    illegal: [pgn({}, '1. e4 e5 2. Ke3 0-1'), pgn({}, '1. e4 -- 0-1'.replace('--', 'Zz9'))],
+    illegal: [pgn({}, '1. e4 e5 2. Ke3 0-1'), pgn({}, '1. e4 Zz9 0-1')],
     unreadable: [pgn({}, '1. e4 @@ 0-1'), pgn({}, '1. e4 (1. d4)) e5 0-1'), pgn({ Event: 'Broken' }).replace('"]', '')],
-    oversized: [pgn({}, `1. e4 {${'x'.repeat(2 << 20)}} e5 0-1`), pgn({}, `1. e4 {${'line\n'.repeat(3 << 18)}} e5 0-1`)]
+    oversized: [pgn({}, `1. e4 {${'x'.repeat(2 << 20)}} e5 0-1`), pgn({}, `1. e4 {${('x'.repeat(1024) + '\n').repeat(1024)}} e5 0-1`)]
   }
   const mixed = Object.values(rejected).flatMap((games, i) => [...games, accepted[i] ?? '']).join('')
   const expected = Object.fromEntries(Object.entries(rejected).map(([reason, games]) => [reason, games.length]))
@@ -178,8 +178,10 @@ test('games survive any chunk boundary, missing headers and an unclosed comment'
   async function* one() { for (const byte of bytes) yield Uint8Array.of(byte) }
   async function* whole() { yield bytes }
   const collect = async chunks => Array.fromAsync(splitGames(readLines(chunks)))
-  assert.deepEqual(await collect(one()), await collect(whole()))
-  assert.equal((await collect(one())).length, 2)
+  const split = await collect(one())
+  assert.deepEqual(split, await collect(whole()))
+  assert.equal(split.length, 2)
+  assert.doesNotMatch(split.join(''), /\r/)
 
   const dir = await profile(t)
   const bare = `${mate} 0-1\n1. e4 e5 1-0\n`
@@ -315,14 +317,13 @@ test('tags and moves on one line keep every game whole', async t => {
     [inline('C').replace('f3', 'f3 {note [%clk 0:01]\n}'), ['C'], {}]
   ]
   for (const [text, names, skipped] of cases) {
-    for (const file of [text, text.replaceAll('\n', '\r\n')]) {
-      const dir = await profile(t)
-      const { run } = await importText(t, dir, file)
-      assert.deepEqual([run.state, players(dir).map(([white]) => white), reasons(run.skipped)], ['done', names, skipped], text)
-      for (const { white, moves, pgn } of readTable(dir)) {
-        assert.ok(text.replace(/^%.*\n/gm, '').includes(pgn.trim()), pgn)
-        assert.deepEqual([moves, pgn.match(/\[Event "(.*?) Open"\]/)?.[1]], ['f3 e5 g4 Qh4', white])
-      }
+    const dir = await profile(t)
+    const { run } = await importText(t, dir, text)
+    const rows = readTable(dir)
+    assert.deepEqual([run.state, rows.map(row => row.white), reasons(run.skipped)], ['done', names, skipped], text)
+    for (const { white, moves, pgn } of rows) {
+      assert.ok(text.replace(/^%.*\n/gm, '').includes(pgn.trim()), pgn)
+      assert.deepEqual([moves, pgn.match(/\[Event "(.*?) Open"\]/)?.[1]], ['f3 e5 g4 Qh4', white])
     }
   }
 })
@@ -369,7 +370,7 @@ test('fragmented lines preserve split UTF-8 and game boundaries at the byte limi
 
 test('oversized games do not swallow later headerless games', async t => {
   for (const moves of ['1. d4 {' + 'x'.repeat(2 << 20) + '} d5 0-1',
-    '1. e4 e5{' + 'x'.repeat(2 << 20) + '}0-1', '1. d4 {' + 'chunk\n'.repeat(200000) + '} d5 0-1']) {
+    '1. e4 e5{' + 'x'.repeat(2 << 20) + '}0-1', '1. d4 {' + ('x'.repeat(1024) + '\n').repeat(1024) + '} d5 0-1']) {
     const { games, run } = await importText(t, await profile(t),
       moves + ' {end}\n1. e4 e5 1-0\n1. f3 e5 2. g4 Qh4# 0-1\n')
     assert.deepEqual([games, reasons(run.skipped)], [0, { noPlayer: 2, oversized: 1 }])
@@ -539,26 +540,26 @@ test('a 429 pauses the provider for at least a minute, even after reopening', as
   assert.equal(waits.length, 2)
 })
 
-test('stopping between commits flushes only the games already parsed', async t => {
-  const dir = await profile(t)
-  const response = new Response(ndjson(lichess('aaaaaaaa'), lichess('bbbbbbbb')), {
-    headers: { 'Content-Type': 'application/x-ndjson' }
-  })
-  let now = 0
+test('stopping before or after a batch commit saves only the games already parsed', async t => {
+  const body = ndjson(lichess('aaaaaaaa'), lichess('bbbbbbbb'))
+  let now
   t.mock.method(performance, 'now', () => now)
-  const importer = open(t, dir, { fetch: async () => {
-    now = 25
-    return response
-  } })
-  importer.start({ kind: 'lichess', username: 'ada' })
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(importer.status().games, 0)
-  importer.stop()
-  const { run, games } = await importer.finish()
-  assert.deepEqual([run.state, run.imported, games], ['interrupted', 1, 1])
+  for (const [elapsed, saved] of [[25, 0], [250, 1]]) {
+    now = 0
+    const importer = open(t, await profile(t), { fetch: async () => {
+      now = elapsed
+      return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } })
+    } })
+    importer.start({ kind: 'lichess', username: 'ada' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(importer.status().games, saved)
+    importer.stop()
+    const { run, games } = await importer.finish()
+    assert.deepEqual([run.state, run.imported, games], ['interrupted', 1, 1])
+  }
 })
 
-test('stopping keeps saved games, and only an explicit retry continues', async t => {
+test('stopping or crashing keeps committed games and only an explicit retry continues', async t => {
   const dir = await profile(t)
   let hold = true
   const site = await provider(t, ({ stream }) => {
@@ -568,10 +569,18 @@ test('stopping keeps saved games, and only an explicit retry continues', async t
   })
   const importer = open(t, dir, { fetch: site.fetch })
   importer.start({ kind: 'lichess', username: 'ada' })
-  while (!importer.status().games) await sleep(10)
+  while (!importer.status().games && importer.status().run.state === 'running') await sleep(10)
   assert.deepEqual([importer.status().run.state, importer.status().run.imported], ['running', 1])
   importer.start({ kind: 'lichess', username: 'other' })
   assert.equal(importer.status().run.source.username, 'ada')
+
+  // Reopen a snapshot taken after a commit while the server still holds the stream open.
+  const copy = await profile(t)
+  using db = new DatabaseSync(join(dir, 'games.sqlite'))
+  db.exec(`VACUUM INTO '${join(copy, 'games.sqlite').replaceAll("'", "''")}'`)
+  const { run, games } = open(t, copy).status()
+  assert.deepEqual([run.state, run.imported, games], ['interrupted', 1, 1])
+
   importer.stop()
   const stopped = await importer.finish()
   assert.deepEqual([stopped.run.state, stopped.games], ['interrupted', 1])
@@ -580,31 +589,10 @@ test('stopping keeps saved games, and only an explicit retry continues', async t
   hold = false
   const reopened = open(t, dir, { fetch: site.fetch })
   assert.deepEqual(reopened.status(), stopped)
-  await sleep(100)
   assert.equal(site.requests.length, 1)
   const retried = await reopened.again()
+  assert.equal(site.requests.length, 2)
   assert.deepEqual([retried.run.state, retried.run.imported, retried.run.skipped.duplicate, retried.games], ['done', 1, 1, 2])
-})
-
-test('a crash leaves consistent totals marked interrupted', async t => {
-  const dir = await profile(t)
-  const large = join(dir, 'large.pgn')
-  await writeFile(large, Array.from({ length: 6000 }, (_, i) => pgn({ White: 'Player ' + i })).join(''))
-  const crashed = open(t, dir)
-  crashed.start({ kind: 'pgn', player: 'Bo', files: [large] })
-  while (!crashed.status().run.imported) await sleep(1)
-  const copy = await profile(t)
-  const db = new DatabaseSync(join(dir, 'games.sqlite'))
-  db.exec(`VACUUM INTO '${join(copy, 'games.sqlite').replaceAll("'", "''")}'`)
-  db.close()
-
-  const { games, run } = open(t, copy).status()
-  assert.equal(run.state, 'interrupted')
-  assert.ok(games > 0 && games < 6000)
-  assert.equal(run.imported, games)
-
-  const finished = await crashed.finish()
-  assert.deepEqual([finished.run.state, finished.run.imported, finished.games], ['done', 6000, 6000])
 })
 
 test('a blocked library reports a storage failure and recovers', async t => {

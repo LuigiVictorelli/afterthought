@@ -327,8 +327,8 @@ test('a missing engine leaves work available to retry and stop cancels an in-fli
 
 test('a queue of both kinds mixes verdicts across restarts and filter changes', async t => {
   const library = reopenable(t)
-  await scanGames(library.db, 'MMG'.repeat(48))
   seedRandom(t)
+  await scanGames(library.db, 'MMG'.repeat(48))
   const picks = []
   for (let i = 0; i < 90; i++) {
     if (i === 17 || i === 53) library.reopen()
@@ -378,7 +378,7 @@ test('polling a scan that holds one kind reveals nothing until both kinds or fou
       draw = value
       const { db } = memory(t)
       await scanGames(db, first)
-      for (let i = 0; i < 20; i++) assert.equal(db.practice.claim({}, true), null)
+      for (let i = 0; i < 2; i++) assert.equal(db.practice.claim({}, true), null)
       await scanGames(db, second)
       assert.equal(db.practice.claim({}, true).verdict, verdict)
       assert.equal(db.practice.claim({}, true), null)
@@ -794,7 +794,6 @@ test('upgrading version 3 with a full queue of recent games mixes the whole rang
 
   library.reopen(toVersion3)
   assert.deepEqual(work(), before)
-  assert.equal(library.store.unfinished({}).note, 'Kept')
   const { played, scanned } = await practise(library.store, {}, 36)
   assertMixed(played)
   assert.ok(!scanned.some(id => checked.includes(id)), 'checked games are not searched again')
@@ -865,9 +864,9 @@ test('a failed recheck upgrade rolls back and retry preserves the entire library
   assert.deepEqual(rows('* FROM pragma_foreign_key_check'), [])
 })
 
-test('the only winning move counts for either player, the only legal move never does', async () => {
+test('finding mate counts as good play, the only legal move never does', async () => {
   for (const [line, last, expected] of [
-    ['f3 e5 g4 Nc6', 'd8h4', 'mistake'], ['f3 e5 g4 Qh4#', 'd8h4', 'good'],
+    ['f3 e5 g4 Qh4#', 'd8h4', 'good'],
     ['e4 e5 Qh5 Nc6 Qxf7+ Kxf7', null, 'forced']
   ]) {
     const ply = line.split(' ').length

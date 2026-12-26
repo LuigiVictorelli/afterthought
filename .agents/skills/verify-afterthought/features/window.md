@@ -33,7 +33,7 @@ A separate test writes saved analysis to a new profile and reopens it without an
 
 The test uses a new profile. It covers rejected names, a canceled picker, skip reasons and saved sides, a file that ends mid-game, and **Retry import** after a relaunch. With a stalled Lichess fixture it also covers play during an import, closing mid-import and a locked library.
 
-The test replaces only the native picker and wraps the worker to send requests to loopback. The app has no setting for either. `test/import.test.mjs` covers provider routes, pauses after 429, damaged responses, idle timeouts, record limits, rematches, player identity, copies from both sides, refused library versions and a crash during a batch.
+The test replaces only the native picker and wraps the worker to send requests to loopback. The app has no setting for either. `test/import.test.mjs` covers provider routes, pauses after 429, damaged responses, idle timeouts, record limits, rematches, player identity, copies from both sides, refused library versions and recovery from a snapshot taken between import commits.
 
 ## Practice positions
 
