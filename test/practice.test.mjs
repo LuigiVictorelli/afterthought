@@ -806,6 +806,17 @@ test('a failed recheck upgrade rolls back and retry preserves the entire library
       confidence: 0, note: 'Keep this' }, '2026-01-01')
     if (stage === 'complete') store.attempt({ action: stage, fen, analysis })
   }
+  const board = new Chess()
+  const line = 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 Ng8'
+  board.loadPgn(line)
+  const fen = board.history({ verbose: true })[6].before
+  for (let i = 0; i < 3; i++) {
+    addGame(db, { line })
+    const quiet = { id: db.count(), moves: line, sides: 1 }
+    assert.equal(store.checkpoint(quiet, 7, fen, 'sameBand'), 'saved')
+    store.finish(quiet)
+  }
+  addGame(db)
   const partial = store.pending({})
   store.checkpoint(partial, 1, new Chess().fen(), 'forced')
   db.close()
@@ -816,7 +827,9 @@ test('a failed recheck upgrade rolls back and retry preserves the entire library
     UPDATE practice SET outcome = CASE WHEN game_id % 2 THEN 'forced' ELSE 'decided' END, detail = NULL
       WHERE ply = 3 AND game_id NOT IN (SELECT game_id FROM claimed);
     INSERT INTO merged_pgn VALUES (1, 'pgn', 'original');
-    CREATE TRIGGER interrupt BEFORE DELETE ON practice BEGIN SELECT raise(ABORT, 'interrupted'); END;
+    CREATE TRIGGER interrupt BEFORE DELETE ON practice
+      WHEN OLD.ply = 7 AND (SELECT count(*) FROM practice WHERE ply = 7) = 2
+      BEGIN SELECT raise(ABORT, 'interrupted'); END;
   `)
   const rows = query => sql.prepare('SELECT ' + query).all()
   const saved = () => [
@@ -825,13 +838,16 @@ test('a failed recheck upgrade rolls back and retry preserves the entire library
   ]
   const before = saved()
   const scans = rows('* FROM practice')
+  const progress = rows('id, scanned FROM game ORDER BY id')
   assert.throws(() => openLibrary(file).close(), /interrupted/)
   assert.equal(sql.prepare('PRAGMA user_version').get().user_version, 4)
   assert.deepEqual(rows('* FROM practice'), scans)
+  assert.deepEqual(rows('id, scanned FROM game ORDER BY id'), progress)
   assert.deepEqual(saved(), before)
   sql.exec('DROP TRIGGER interrupt')
   const next = openLibrary(file)
-  assert.deepEqual(next.practice.progress({}), { games: 9, completed: 5 })
+  assert.deepEqual(next.practice.progress({}), { games: 13, completed: 5 })
+  assert.deepEqual(rows('* FROM practice WHERE ply = 7'), [])
   assert.equal(next.practice.seen(partial).size, 0)
   const pending = next.practice.pending({})
   next.practice.checkpoint(pending, pending.id === partial.id ? 1 : 3, new Chess().fen(), 'forced')
