@@ -83,10 +83,27 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     SELECT count(*) games, count(*) FILTER (WHERE scanned = user_sides) completed
     FROM game g INDEXED BY game_progress WHERE ${matches}
   `)
-  const pending = db.prepare(`
-    SELECT g.id, g.moves, g.user_sides AS sides, s.rank FROM ${shuffled}
-    WHERE s.rank >= 0 AND g.scanned != g.user_sides AND ${matches} ORDER BY s.rank LIMIT 1
+  // A short rank prefix keeps early hits cheap even for games late in the
+  // progress index. After a miss, check that index for exhaustion or a lone
+  // game. Only multiple candidates need a full rank search.
+  const findPending = (source: string, order = 'ORDER BY s.rank, s.game_id LIMIT 1') => db.prepare(`
+    SELECT g.id, g.moves, g.user_sides AS sides, s.rank FROM ${source}
+    WHERE s.rank >= 0 AND g.scanned != g.user_sides AND ${matches} ${order}
   `)
+  const byRank = (range: string) => findPending(`
+    (SELECT rank, game_id FROM shuffle WHERE rank >= 0 ORDER BY rank, game_id LIMIT ${range}) s
+    CROSS JOIN game g INDEXED BY game_progress ON g.id = s.game_id
+  `)
+  const candidates = findPending('game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id', 'LIMIT 2')
+  const prefix = 512
+  const front = byRank(String(prefix))
+  const rest = byRank(`-1 OFFSET ${prefix}`)
+  function pending(selection: ReturnType<typeof params>) {
+    const first = front.get(selection)
+    if (first) return first
+    const rows = candidates.all(selection)
+    return rows.length < 2 ? rows[0] : rest.get(selection)
+  }
   const seen = db.prepare('SELECT ply FROM practice WHERE game_id = ?')
   const save = db.prepare(`
     INSERT INTO practice SELECT id, ?, ?, ?, ?, ? FROM game
@@ -179,12 +196,12 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   function order(filter: Filter) {
     const selection = params(filter)
     if (!unranked.get(selection)) return
-    const next = pending.get(selection)
+    const next = pending(selection)
     const floor = next ? Number(next.rank) : Math.max(
       reserveRank(filter, 'mistake', 4, Infinity) ?? 0, reserveRank(filter, 'good', 2, Infinity) ?? 0)
     deal.run({ ...selection, floor, ceiling: Math.floor(floor) + 1 })
   }
-  const explored = (filter: Filter) => Number(pending.get(params(filter))?.rank ?? Infinity)
+  const explored = (filter: Filter) => Number(pending(params(filter))?.rank ?? Infinity)
 
   function restore(row: Record<string, SQLOutputValue> | undefined): SavedAttempt | null {
     if (!row) return null
@@ -229,7 +246,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     },
     pending(filter: Filter): ScanGame | null {
       order(filter)
-      const row = pending.get(params(filter))
+      const row = pending(params(filter))
       return row ? { id: Number(row.id), moves: String(row.moves), sides: Number(row.sides) } : null
     },
     seen: (game: ScanGame) => new Set(seen.all(game.id).map(row => Number(row.ply))),
