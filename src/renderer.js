@@ -731,6 +731,7 @@ onPage('drill', {
     closeRail()
     closePromotion()
     release()
+    scrub = null
     clearAnnotations()
     showStages()
   }
