@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseRequest } from '../build/import.js'
-import { createImporter } from '../build/importer.js'
+import { createImporter, isLocalFile } from '../build/importer.js'
 import { openLibrary } from '../build/library.js'
 import { readLines, splitGames } from '../build/pgn.js'
 
@@ -215,6 +215,14 @@ test('a network file asks for a local copy before trying to read it', async t =>
   const importer = open(t, await profile(t))
   const { run } = await importer.run({ kind: 'pgn', player: 'Bo', files: ['//example.invalid/share/game.pgn'] })
   assert.deepEqual(run.units, [{ label: 'game.pgn', state: 'share' }])
+})
+
+test('Windows opens files only by drive letter, and other systems only by a single leading slash', () => {
+  for (const [file, windows, other] of [
+    ['C:\\games\\a.pgn', true, false], ['z:/games/a.pgn', true, false], ['C:a.pgn', false, false],
+    ['/games/a.pgn', false, true], ['\\games\\a.pgn', false, false], ['a.pgn', false, false], ['', false, false],
+    ['//server/share/a.pgn', false, false], ['\\\\server\\share\\a.pgn', false, false], ['\\\\?\\C:\\a.pgn', false, false]
+  ]) assert.deepEqual([isLocalFile(file, 'win32'), isLocalFile(file, 'darwin')], [windows, other], file)
 })
 
 test('a read-only library is refused until it can be written', async t => {

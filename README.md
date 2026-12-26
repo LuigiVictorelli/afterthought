@@ -97,6 +97,8 @@ For interactive development with analysis, put the same Stockfish executable bes
 | `npm.cmd run package` | Unsigned local `dist/Afterthought-win32-x64.zip` |
 | `npm.cmd run verify:zip` | Compare the ZIP with the local build, extract, launch, and verify exit |
 
+On a Mac with the same Node.js and npm versions, `npm ci`, `npm run setup` and `npm test` run the same tests on the development app. They skip the practice test that needs the packaged Windows app, and they check the renderer sandbox without its Windows integrity level. Packaging and `verify:zip` need Windows.
+
 Extract the entire ZIP before opening `Afterthought.exe`. Keep its files together. The package includes the English runtime locale and third-party notices. The unmodified cm-chessboard standard piece sprite credits Cburnett, Rfc1394 and shaack under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
 ## Review changes

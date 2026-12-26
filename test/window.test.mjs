@@ -14,6 +14,7 @@ import { openLibrary } from '../build/library.js'
 import { readGame } from '../build/pgn.js'
 import { openStore } from '../build/storage.js'
 import { replay } from '../build/position.js'
+import { killTree } from '../scripts/test.mjs'
 
 const packagedPath = process.env.AFTERTHOUGHT_EXE
 const target = packagedPath ? 'packaged' : 'development'
@@ -74,7 +75,10 @@ async function launch(t, profile, port) {
   if (deferWorker) await rename(library, library + '.held')
   t.after(async () => {
     // Playwright starts Electron through a shell, so a failed run must end the whole tree.
-    if (child?.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+    if (child?.exitCode === null && child.signalCode === null) {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
+      else killTree(child.pid)
+    }
     await exited
   })
   const app = await _electron.launch({
@@ -136,11 +140,13 @@ test('the offline window renders, stays isolated and quits on close', { timeout:
   }
 
   const contents = await window.evaluateHandle(window => window.webContents)
+  // Electron reports integrityLevel only on Windows.
+  const integrityLevel = process.platform === 'win32' ? 'untrusted' : undefined
   assert.deepEqual(await app.evaluate(({ app }, contents) => {
     const { sandboxed, integrityLevel } = app.getAppMetrics().find(({ pid }) => pid === contents.getOSProcessId())
     const { contextIsolation, nodeIntegration } = contents.getLastWebPreferences()
     return { sandboxed, integrityLevel, contextIsolation, nodeIntegration }
-  }, contents), { sandboxed: true, integrityLevel: 'untrusted', contextIsolation: true, nodeIntegration: false })
+  }, contents), { sandboxed: true, integrityLevel, contextIsolation: true, nodeIntegration: false })
   assert.deepEqual(await page.evaluate(() => [typeof require, typeof process, typeof Buffer]),
     ['undefined', 'undefined', 'undefined'])
   assert.equal(await page.evaluate(() => window.open('about:blank') === null), true)
@@ -1178,7 +1184,7 @@ test('a finished comparison waits for a line and follows the player', { timeout:
 })
 
 test('practice supplies unique decisions across shutdown and filter changes', {
-  skip: !packagedPath, timeout: 90000
+  skip: !packagedPath && 'Needs the packaged Windows app, which npm run verify:zip tests on Windows', timeout: 90000
 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-practice-'))
   const file = join(profile, 'positions.pgn')

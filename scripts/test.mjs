@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,38 @@ const overallLimitMs = 168_000
 const shutdownReserveMs = 10_000
 const testArgs = ['--test', '--import', './scripts/test-progress.mjs']
 
+function signal(pid, name) {
+  try {
+    process.kill(pid, name)
+  } catch (error) {
+    if (error.code !== 'ESRCH') throw error
+  }
+}
+
+// A stopped process cannot start a child or exit, so repeat until the whole tree is stopped.
+export function killTree(root) {
+  const tree = new Set([root])
+  signal(root, 'SIGSTOP')
+  try {
+    for (let size = 0; size < tree.size;) {
+      size = tree.size
+      const rows = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n')
+      const processes = rows.map(row => row.trim().split(/\s+/).map(Number))
+      for (const parent of tree) {
+        for (const [pid, ppid] of processes) {
+          if (ppid !== parent || tree.has(pid)) continue
+          signal(pid, 'SIGSTOP')
+          tree.add(pid)
+        }
+      }
+    }
+  } finally {
+    for (const pid of tree) signal(pid, 'SIGKILL')
+  }
+}
+
 function stopTree(child) {
+  if (process.platform !== 'win32') return killTree(child.pid)
   const taskkill = join(process.env.SystemRoot, 'System32', 'taskkill.exe')
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = spawnSync(taskkill, ['/pid', String(child.pid), '/t', '/f'], {
@@ -24,7 +55,7 @@ function stopTree(child) {
 export async function runTests(executable) {
   const deadline = performance.now() + overallLimitMs - shutdownReserveMs
   const root = mkdtempSync(join(tmpdir(), 'afterthought-tests-'))
-  const env = { ...process.env, TEMP: root, TMP: root }
+  const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
 
   async function run(label, args) {
     const child = spawn(process.execPath, args, { env, stdio: 'inherit' })
