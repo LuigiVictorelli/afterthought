@@ -38,6 +38,11 @@ async function act(app, page, line) {
   const name = args.join(' ')
   switch (verb) {
     case 'click': return page.getByRole('button', { name, exact: true }).click()
+    case 'click-at': {
+      const [index, ...label] = args
+      if (!/^[1-9]\d*$/.test(index) || !label.length) throw Error('Use click-at <number> <name>')
+      return page.getByRole('button', { name: label.join(' '), exact: true }).nth(Number(index) - 1).click()
+    }
     case 'scrub': {
       if (args.length !== 2 || !args.every(value => /^(0|25|50|75|100)%$/.test(value))) {
         throw Error('Use scrub <from%> <to%>, for example scrub 100% 0%')
@@ -62,9 +67,13 @@ async function act(app, page, line) {
       if (name !== 'on' || !process.env.AFTERTHOUGHT_VERIFY_ENGINE) throw Error('Set AFTERTHOUGHT_VERIFY_ENGINE before launch for engine on')
       return copyFile(process.env.AFTERTHOUGHT_VERIFY_ENGINE, engine, constants.COPYFILE_EXCL)
     case 'tap':
+    case 'mark':
+    case 'arrow':
     case 'drag': {
-      if (args.length !== (verb === 'tap' ? 1 : 2) || !args.every(s => /^[a-h][1-8]$/.test(s))) {
-        throw Error('Use tap <square> or drag <from> <to>')
+      const single = verb === 'tap' || verb === 'mark'
+      const button = verb === 'mark' || verb === 'arrow' ? 'right' : 'left'
+      if (args.length !== (single ? 1 : 2) || !args.every(s => /^[a-h][1-8]$/.test(s))) {
+        throw Error('Use tap/mark <square> or drag/arrow <from> <to>')
       }
       const box = await page.getByRole('group', { name: 'Chessboard' }).boundingBox()
       const white = await page.locator('#surface').getAttribute('data-side') === 'w'
@@ -73,17 +82,17 @@ async function act(app, page, line) {
         box.x + box.width * (flip('abcdefgh'.indexOf(s[0])) + .5) / 8,
         box.y + box.height * (flip(8 - s[1]) + .5) / 8
       ]
-      if (verb === 'tap') return page.mouse.click(...point(args[0]))
+      if (single) return page.mouse.click(...point(args[0]), { button })
       await page.mouse.move(...point(args[0]))
-      await page.mouse.down()
+      await page.mouse.down({ button })
       try {
         await page.mouse.move(...point(args[1]), { steps: 6 })
       } finally {
-        await page.mouse.up()
+        await page.mouse.up({ button })
       }
       return
     }
-    default: throw Error('Choose look, click, scrub, reasoning, note, source, username, player, pgn, key, tap, drag, engine, reopen or quit')
+    default: throw Error('Choose look, click, click-at, scrub, reasoning, note, source, username, player, pgn, key, tap, drag, mark, arrow, engine, reopen or quit')
   }
 }
 
