@@ -631,6 +631,23 @@ test('a PGN game is saved with the side that carries the exact player name', asy
   assert.deepEqual([run.imported, reasons(run.skipped)], [3, { noPlayer: 5, playerConflict: 1 }])
 })
 
+test('a corrected PGN name validates previously skipped games and a cut-off tail stays partial', async t => {
+  const dir = await profile(t)
+  const file = join(dir, 'tournament.pgn')
+  await writeFile(file, pgn() + pgn({}, '1. e5 0-1') + pgn({ Result: '1-0' }, mate + ' 1-0')
+    + pgn({ Result: '1-0' }) + pgn({ Result: '*' }, '1. e4 *') + pgn({}, '0-1')
+    + pgn({}, '1. e4 @@ 0-1') + pgn({}, '1. e4'))
+  const importer = open(t, dir)
+  const scan = player => importer.run({ kind: 'pgn', player, files: [file] })
+  const first = await scan('Cy')
+  const common = { unfinished: 1, noMoves: 1, unreadable: 1, cutOff: 1 }
+  assert.deepEqual([first.games, states(first.run), reasons(first.run.skipped)],
+    [0, ['truncated'], { ...common, noPlayer: 3, resultConflict: 1 }])
+  const second = await scan('Ada')
+  assert.deepEqual([players(dir), second.run.state, reasons(second.run.skipped)],
+    [[['Ada', 'Bo', 1]], 'partial', { ...common, illegal: 1, resultConflict: 2 }])
+})
+
 test('PGN player names survive Windows-1252, Latin-1 and UTF-8 exports', async t => {
   const dir = await profile(t)
   const encoded = tags => Buffer.from(pgn(tags), 'latin1')
@@ -693,6 +710,9 @@ test('provider games are saved only when every source agrees on the requested pl
     return [run.state, players(dir), reasons(run.skipped)]
   }
   for (const [kind, record] of Object.entries(records)) {
+    const unrelated = record(['Cy', 'Bo'], { White: 'Cy' })
+    unrelated.pgn = pgn({ White: 'Cy' }, '1. e5 0-1')
+    assert.deepEqual(await importOne(kind, unrelated), ['done', [], { illegal: 1 }])
     for (const names of [[], ['RooK', 'Bo'], ['Rook', 'Bo']]) {
       const [, saved] = await importOne(kind, record(names, { White: 'RooK' }), 'Rook')
       assert.deepEqual(saved, [], kind + ' must not turn the Kelvin sign into an account letter')
