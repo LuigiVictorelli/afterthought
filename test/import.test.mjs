@@ -358,6 +358,15 @@ test('a file cut inside its final result is reported as cut short', async t => {
   }
 })
 
+test('fragmented lines preserve split UTF-8 and game boundaries at the byte limit', async () => {
+  const line = 'x'.repeat((1 << 19) - 1) + '♞' + 'y'.repeat((1 << 19) - 2)
+  const bytes = Buffer.from(line + '\n{' + line + '} 1-0\nnext')
+  async function* chunks() {
+    for (let i = 0; i < bytes.length; i += 512) yield bytes.subarray(i, i + 512)
+  }
+  assert.deepEqual(await Array.fromAsync(readLines(chunks())), [line, { oversized: true, endsGame: true }, 'next'])
+})
+
 test('oversized games do not swallow later headerless games', async t => {
   for (const moves of ['1. d4 {' + 'x'.repeat(2 << 20) + '} d5 0-1',
     '1. e4 e5{' + 'x'.repeat(2 << 20) + '}0-1', '1. d4 {' + 'chunk\n'.repeat(200000) + '} d5 0-1']) {
