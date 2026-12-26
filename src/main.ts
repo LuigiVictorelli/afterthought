@@ -143,7 +143,7 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
       // Only the library knows whether a lost Compare was saved, so say nothing until it can be read.
       if (reply === 'lost') do {
         await sleep(500, undefined, { signal: lifetime.signal })
-        reply = await ask({ kind: 'attempt', command: { action: 'find', fen } })
+        reply = await ask({ kind: 'attempt', command: { action: 'find', fen } }).catch(() => null)
       } while (!reply)
       const { finished } = savedAttempt(reply)
       if (!finished) throw Error('Not saved')
@@ -172,7 +172,7 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
       await sleep(1000)
       if (!waiting) return
       const { response } = await dialog.showMessageBox(window, {
-        type: 'warning', title: 'Afterthought', message: 'Your latest change is not saved yet',
+        type: 'warning', title: 'Afterthought', message: 'Your latest change may not be saved yet',
         detail: 'Another program may be using your practice library. Afterthought keeps trying and closes once the change is saved. If you close now, you may lose it.',
         buttons: ['Keep open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true, signal: saved.signal
       })

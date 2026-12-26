@@ -934,6 +934,12 @@ async function calculateImported(t, name, workerSetup) {
   return { ...app, db, saved, waitUntilSaved }
 }
 
+// Holds back the one-second retry so that the player's next action comes first.
+const holdDraftRetry = page => page.evaluate(() => {
+  const { setTimeout } = window
+  window.setTimeout = (run, ms, ...args) => ms === 1000 ? 0 : setTimeout(run, ms, ...args)
+})
+
 async function checkReopened(t, profile, note) {
   const { page, close } = await launch(t, profile)
   await page.getByRole('button', { name: 'Resume calculation' }).click()
@@ -1017,11 +1023,7 @@ playthrough('practice', 'asking for another position saves a draft whose first m
   db.exec('BEGIN IMMEDIATE')
   await board(app, 'w').tap('a2', 'a3')
   await page.locator('#calculate').waitFor()
-  // Hold back the one-second retry so that the next position is requested first.
-  await page.evaluate(() => {
-    const { setTimeout } = window
-    window.setTimeout = (run, ms, ...args) => ms === 1000 ? 0 : setTimeout(run, ms, ...args)
-  })
+  await holdDraftRetry(page)
   await board(app, 'w').tap('a2', 'a4')
   await page.locator('#thoughts summary').click()
   await page.locator('#reason').fill('Keep this position')
@@ -1065,7 +1067,7 @@ playthrough('practice', 'closing while the library is locked waits for the edit 
   for (const note of ['One', 'Two', 'Kept open']) await page.locator('#reason').fill(note)
   await requestClose(window)
   const { message, buttons } = await waitUntilAsked(app)
-  assert.deepEqual([message, buttons], ['Your latest change is not saved yet', ['Keep open', 'Close anyway']])
+  assert.deepEqual([message, buttons], ['Your latest change may not be saved yet', ['Keep open', 'Close anyway']])
   await requestClose(window)
   await waitUntilAsked(app, 2)
   db.exec('ROLLBACK')
@@ -1138,12 +1140,10 @@ const crashSlowly = `() => {
   process.exit(1)
 }`
 
-async function compareWithFault(t, name, setup) {
+async function compareWithFault(t, name, setup, draftFails) {
   const app = await calculateImported(t, name, setup)
-  const { page, profile, waitUntilSaved } = app
+  const { page, profile, db, waitUntilSaved } = app
   await confirmWrapped(app.app)
-  await page.locator('#reason').fill('Compare this')
-  await waitUntilSaved('Compare this')
   await page.locator('#scale button').last().click()
   // Any claim that the save failed counts, however briefly it shows.
   await page.evaluate(() => {
@@ -1151,10 +1151,20 @@ async function compareWithFault(t, name, setup) {
     new MutationObserver(() => {
       for (const id of ['writeError', 'unsaved']) {
         const el = document.getElementById(id)
-        if (!el.hidden) window.claims.push(el.textContent)
+        if (!el.hidden && /not saved|could not/i.test(el.textContent)) window.claims.push(el.textContent)
       }
     }).observe(document.getElementById('calculate').parentElement, { subtree: true, childList: true, attributes: true })
   })
+  if (draftFails) {
+    await holdDraftRetry(page)
+    db.exec('BEGIN IMMEDIATE')
+    await page.locator('#reason').fill('Compare this')
+    await page.locator('#unsaved').waitFor()
+    db.exec('ROLLBACK')
+  } else {
+    await page.locator('#reason').fill('Compare this')
+    await waitUntilSaved('Compare this')
+  }
   await page.locator('#compare').click()
   const struck = () => existsSync(join(profile, 'games.sqlite.struck'))
   async function checkCompared() {
@@ -1177,11 +1187,21 @@ for (const [fault, setup] of [['lock', lockForThreeSeconds], ['crash', crash]]) 
   })
 }
 
-playthrough('practice', 'a saved Compare waits out a crash and a lock together and refuses typing meanwhile', async t => {
-  const { page, db, saved, struck, checkCompared, close } = await compareWithFault(t, 'compare-both-', compareFault('commit', crashSlowly))
+playthrough('practice', 'a saved Compare waits out a crash, a failed restart and a lock and refuses typing meanwhile', async t => {
+  const { app, page, db, saved, struck, checkCompared, close } =
+    await compareWithFault(t, 'compare-both-', compareFault('commit', crashSlowly), true)
   while (!struck()) await sleep(5)
   db.exec('BEGIN EXCLUSIVE')
+  await app.evaluate(() => {
+    const threads = process.getBuiltinModule('node:worker_threads')
+    const { Worker } = threads
+    threads.Worker = function () {
+      threads.Worker = Worker
+      throw Error('No thread available')
+    }
+  })
   await sleep(4000)
+  assert.equal(await app.evaluate(() => process.getBuiltinModule('node:worker_threads').Worker.wrapped), true, 'the restart never failed')
   assert.ok(await page.locator('#comparing').isVisible())
   await shot(page, 'compare-both-waiting')
   await page.locator('#reason').evaluate(el => el.focus())
