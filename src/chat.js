@@ -225,10 +225,17 @@ function conversation() {
   const { history, topics } = chat
   const asked = new Set(history.map(({ question }) => question))
   const prompts = work ? [] : topics.filter(question => !asked.has(question)).slice(0, 3)
-  stream.innerHTML = (history.map(turnHtml).join('')
-    || '<h2>What caught your eye?</h2><p>Ask about the review, or play a move on the board to try another line.</p>')
+  // Retrying moves a failed turn to the end. Only the completed prefix keeps its indexes.
+  let start = 0
+  if (!stream.querySelector('[data-line]:focus')) {
+    while (stream.children[start]?.querySelector('.answer:not(.pending)')) start++
+  }
+  while (stream.childElementCount > start) stream.lastElementChild.remove()
+  const turns = history.slice(start).map((turn, i) => turnHtml(turn, start + i)).join('')
+  stream.insertAdjacentHTML('beforeend', (history.length ? turns
+    : '<h2>What caught your eye?</h2><p>Ask about the review, or play a move on the board to try another line.</p>')
     + `<div id="prompts" ${prompts.length ? '' : 'hidden'}><div id="promptsTitle" class="label"></div>${prompts.map(question =>
-      `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')}</div>`
+      `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')}</div>`)
   for (const [i, el] of [...stream.querySelectorAll('.prompt')].entries()) el.onclick = () => ask(prompts[i], [])
   for (const el of stream.querySelectorAll('[data-line]')) el.onclick = () => playAnswer(history[el.dataset.turn], Number(el.dataset.line), 0)
   for (const el of stream.querySelectorAll('[data-retry]')) el.onclick = () => retry(history[el.dataset.retry])
