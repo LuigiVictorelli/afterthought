@@ -3,25 +3,27 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { createInterface } from 'node:readline'
-import { Chess } from 'chess.js'
-import { legal, type Choices, type Comparison, type Scored } from './drill'
-import { game, moves, root } from './position'
+import type { Evaluation, Played, Score } from './practice'
 
 const stockfish19 = '45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0'
 
-function scoreLine(info: string): Scored {
+type Line = Score & { uci: string; pv: string[] }
+type Root = { fen: string; depth: number; history?: string }
+export type Search = (position: Root & { count: number; only?: string }) => Promise<Line[]>
+
+export const verifiedDepth = 14
+const shownPlies = 8
+
+function scoreLine(info: string): Line {
   const match = info.match(/ score (cp|mate) (-?\d+) .*?\bpv (.+)$/)
   if (!match?.[3]) throw Error('No evaluation')
   const pv = match[3].trim().split(' ')
-  const move = legal(moves, pv[0])
-  const position = new Chess(root)
-  const line = pv.slice(0, 6).map(uci => position.move(uci).san).join(' ')
-  const value = Number(match[2])
-  const score = match[1] === 'mate' ? '#' + value : (value > 0 ? '+' : '') + (value / 100).toFixed(2)
-  return { ...move, line, score }
+  const [uci] = pv
+  if (!uci) throw Error('No move')
+  return { unit: match[1] === 'mate' ? 'mate' : 'cp', value: Number(match[2]), uci, pv }
 }
 
-export async function analyze(exe: string, choices: Choices, signal: AbortSignal): Promise<Comparison> {
+export async function withEngine<T>(exe: string, signal: AbortSignal, work: (search: Search) => Promise<T>) {
   if (!exe || !isAbsolute(exe) || /^[\\/]{2}/.test(exe)) throw Error('Set a local engine path')
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(exe, { signal })) hash.update(chunk)
@@ -45,43 +47,68 @@ export async function analyze(exe: string, choices: Choices, signal: AbortSignal
   async function waitFor(marker: string) {
     while (await read() !== marker) continue
   }
+  const search: Search = async ({ fen, history, depth, count, only }) => {
+    signal.throwIfAborted()
+    timer.refresh()
+    if (!only) send('ucinewgame')
+    send('setoption name MultiPV value ' + count)
+    send('isready')
+    await waitFor('readyok')
+    send(history ? 'position startpos moves ' + history : 'position fen ' + fen)
+    send('go depth ' + depth + (only ? ' searchmoves ' + only : ''))
+    const lines = new Map<string, Line>()
+    for (;;) {
+      const row = await read()
+      if (row.startsWith('bestmove ')) {
+        const best = lines.get(row.split(' ')[1] ?? '')
+        if (!best || lines.size !== count || (only && best.uci !== only)) throw Error('Incomplete ranking')
+        lines.delete(best.uci)
+        return [best, ...lines.values()]
+      }
+      if (row.startsWith('info depth ' + depth + ' ') && row.includes(' pv ') && !row.includes('bound')) {
+        const line = scoreLine(row)
+        lines.set(line.uci, line)
+      }
+    }
+  }
   try {
     send('uci')
     await waitFor('uciok')
     send('setoption name Threads value 1')
     send('setoption name Hash value 32')
-    send('setoption name MultiPV value ' + moves.length)
-    send('isready')
-    await waitFor('readyok')
-    send('position fen ' + root)
-    const depth = 10
-    send('go depth ' + depth)
-    const scores = new Map<string, Scored>()
-    function evaluation(uci: string) {
-      const scored = scores.get(uci)
-      if (!scored) throw Error('Missing evaluation')
-      return scored
-    }
-    for (;;) {
-      const row = await read()
-      if (row.startsWith('bestmove ')) {
-        if (scores.size !== moves.length) throw Error('Incomplete ranking')
-        const best = legal(moves, row.split(' ')[1])
-        return {
-          ...choices, best: evaluation(best.uci),
-          first: choices.first && evaluation(choices.first.uci),
-          second: evaluation(choices.second.uci), game: evaluation(game.uci)
-        }
-      }
-      if (row.startsWith('info depth ' + depth + ' ') && row.includes(' pv ') && !row.includes('bound')) {
-        const scored = scoreLine(row)
-        scores.set(scored.uci, scored)
-      }
-    }
+    return await work(search)
   } finally {
     child.stdin.end('quit\n')
     await closed
     clearTimeout(timer)
     signal.removeEventListener('abort', stop)
   }
+}
+
+const mateScore = 1_000_000
+function strength({ unit, value }: Score) {
+  if (unit === 'cp') return value
+  return value > 0 ? mateScore - value : -mateScore - value
+}
+
+export async function weigh(search: Search, root: Root) {
+  const [best, runnerUp] = await search({ ...root, count: 2 })
+  if (!best || !runnerUp) throw Error('Incomplete ranking')
+  return {
+    best, runnerUp,
+    async score(uci: string): Promise<Line> {
+      const line = [best, runnerUp].find(line => line.uci === uci) ?? (await search({ ...root, count: 1, only: uci }))[0]
+      if (!line) throw Error('Missing move')
+      return strength(line) > strength(best) ? { ...line, unit: best.unit, value: best.value } : line
+    }
+  }
+}
+
+export function analyze(exe: string, fen: string, { uci: played, history = '' }: Played, choices: string[], signal: AbortSignal) {
+  return withEngine(exe, signal, async search => {
+    const { best, score } = await weigh(search, { fen, history, depth: verifiedDepth })
+    const lines: Line[] = []
+    for (const uci of new Set([best.uci, played, ...choices])) lines.push(await score(uci))
+    return lines.map(({ uci, unit, value, pv }): Evaluation => ({ uci, score: { unit, value }, line: pv.slice(0, shownPlies) }))
+  })
 }

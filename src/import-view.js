@@ -1,16 +1,22 @@
-const $ = id => document.getElementById(id)
+import { cancelSeek, refreshLibrary } from './chooser.js'
+import { parsePlayer } from './import'
+import { go, onPage, page } from './pages.js'
+import { $, count, showOnline } from './ui.js'
+
 const sites = { chesscom: 'Chess.com', lichess: 'Lichess' }
 const notes = {
-  chesscom: 'Contacts Chess.com only while this import runs, and sends only the username.',
-  lichess: 'Contacts Lichess only while this import runs, and sends only the username.',
-  pgn: 'Reads the files you choose on this PC. Nothing is sent.'
+  chesscom: 'Contacts Chess.com only while this import runs. Sends the username and the app’s name and version.',
+  lichess: 'Contacts Lichess only while this import runs. Sends the username and the app’s name and version.',
+  pgn: 'Enter your name exactly as the files spell it. Games without it are skipped. Your name and files stay on this PC.'
 }
 const titles = {
   running: 'Importing…', interrupted: 'Import stopped', partial: 'Import incomplete', done: 'Import complete'
 }
 const reasons = {
   duplicate: 'Already in your library',
-  idConflict: 'Same game ID, different moves or result',
+  idConflict: 'Same game ID, different players, moves or result',
+  noPlayer: 'Your name is not on either side',
+  playerConflict: 'Conflicting player names',
   resultConflict: 'Conflicting results',
   variant: 'Chess variants',
   customStart: 'Custom starting positions',
@@ -28,11 +34,11 @@ const failures = {
   badResponse: 'Unexpected response',
   truncated: 'Ended mid-game',
   file: 'Could not read the file',
+  share: 'Use a local drive. Copy network share files first',
   storage: 'Could not save. Check disk space',
   pending: 'Not finished'
 }
 const number = value => value.toLocaleString('en-US')
-const games = count => number(count) + (count === 1 ? ' game' : ' games')
 const clock = time => new Date(time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
 
 // Rewriting unchanged text would make a screen reader repeat it on every poll.
@@ -46,7 +52,7 @@ function entry(term, detail) {
   return row
 }
 
-function explain({ source, state, units, imported, waitUntil }, found) {
+function explain({ source, state, units, imported, skipped, waitUntil }, found) {
   const site = sites[source.kind]
   const paused = waitUntil > Date.now()
   if (state === 'running') return paused
@@ -60,7 +66,10 @@ function explain({ source, state, units, imported, waitUntil }, found) {
     return 'Some games may be missing. ' + rescan
   }
   if (!found) return 'No games were found.'
-  return imported ? `Added ${games(imported)} to your library.` : 'There was nothing new to add.'
+  if (source.kind === 'pgn' && !imported && skipped.noPlayer && !skipped.duplicate) {
+    return 'No eligible games matched your name. Check the White and Black tags in your files.'
+  }
+  return imported ? `Added ${count(imported, 'game')} to your library.` : 'There was nothing new to add.'
 }
 
 function showProgress({ source, state, progress }) {
@@ -80,7 +89,7 @@ function showRun(run) {
   const { source, state, units, imported, skipped } = run
   const missed = Object.values(skipped).reduce((sum, count) => sum + count, 0)
   const running = state === 'running'
-  write('latestSource', source.kind === 'pgn' ? 'PGN files' : `${sites[source.kind]} · ${source.username}`)
+  write('latestSource', `${sites[source.kind] ?? 'PGN files'} · ${source.username ?? source.player}`)
   write('latestTitle', titles[state])
   write('latestNote', explain(run, imported + missed))
   showProgress(run)
@@ -105,6 +114,7 @@ function showRun(run) {
 
 let poll = 0
 let prefilled = false
+let saved = ''
 function show(status) {
   clearTimeout(poll)
   const known = status.kind === 'library'
@@ -112,15 +122,19 @@ function show(status) {
   const running = run?.state === 'running'
   $('importError').hidden = known
   $('startImport').disabled = running
-  $('offline').classList.toggle('busy', running)
-  write('offline', running ? 'Importing' : 'Offline')
+  showOnline('import', running && 'Importing')
   $('latest').hidden = !run
   if (!known) return
-  $('libraryCount').textContent = games(status.games)
+  $('libraryCount').textContent = count(status.games, 'game')
+  const seen = `${status.games} ${run?.state}`
+  if (seen !== saved && page() === 'choose') refreshLibrary()
+  saved = seen
   if (run) showRun(run)
   if (run && !prefilled) {
     $('importForm').elements.source.value = run.source.kind
     $('username').value = run.source.username ?? ''
+    $('player').value = run.source.player ?? ''
+    checkPlayer()
     showSource()
   }
   prefilled = true
@@ -134,34 +148,49 @@ function showSource() {
   const { value } = $('importForm').elements.source
   const online = value !== 'pgn'
   $('account').hidden = $('username').disabled = !online
+  $('identity').hidden = $('player').disabled = online
   $('usernameLabel').textContent = (sites[value] ?? '') + ' username'
   $('sourceNote').textContent = notes[value]
   $('startImport').textContent = online ? 'Start import' : 'Choose PGN files…'
 }
 
-function toggle(open) {
-  document.body.classList.toggle('importing', open)
-  $('imports').hidden = !open
-  $('openImports').setAttribute('aria-expanded', open)
-  $(open ? 'importsTitle' : 'openImports').focus()
+function checkPlayer() {
+  $('player').setCustomValidity(parsePlayer($('player').value) ? '' : 'Enter your name as it appears in the White or Black tag.')
 }
 
-$('openImports').onclick = () => {
-  toggle($('imports').hidden)
-  if (!$('imports').hidden) send({ kind: 'status' })
+let origin = 'choose'
+onPage('imports', {
+  enter() {
+    $('closeImports').lastChild.textContent = origin === 'choose' ? 'Choose games' : 'Back to drill'
+    $('importsTitle').focus()
+    send({ kind: 'status' })
+  }
+})
+function leave() {
+  go(origin)
+  $('openImports').focus()
 }
-$('closeImports').onclick = () => toggle(false)
+$('openImports').onclick = $('firstImport').onclick = () => {
+  if (page() === 'imports') return leave()
+  origin = page()
+  cancelSeek()
+  go('imports')
+}
+$('closeImports').onclick = leave
 $('sources').onchange = showSource
-$('username').onchange = () => { $('username').value = $('username').value.trim() }
+$('username').onchange = $('player').onchange = ({ target }) => { target.value = target.value.trim() }
+$('player').oninput = checkPlayer
 $('importForm').onsubmit = async event => {
   event.preventDefault()
   const { value: kind } = $('importForm').elements.source
   $('startImport').disabled = true
-  await send({ kind: 'start', source: kind === 'pgn' ? { kind } : { kind, username: $('username').value } })
+  await send({ kind: 'start', source: kind === 'pgn' ? { kind, player: $('player').value } : { kind, username: $('username').value } })
 }
-$('stopImport').onclick = () => {
+$('stopImport').onclick = ({ detail }) => {
+  if (detail > 1) return
   $('stopImport').disabled = true
   send({ kind: 'stop' })
 }
 $('retryImport').onclick = () => send({ kind: 'retry' })
+checkPlayer()
 showSource()

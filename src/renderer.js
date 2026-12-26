@@ -1,39 +1,30 @@
+import { Chess } from 'chess.js'
 import { Chessboard, COLOR, FEN } from 'cm-chessboard/src/Chessboard.js'
+import { annotate, clearAnnotations } from './annotations.js'
+import { chatKey, chatOpen, chatPlayable, closeChat, connectChat, escapeChat, pauseChat, resetChat, tryMove } from './chat.js'
+import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser.js'
 import './import-view.js'
+import { go, onPage, page } from './pages.js'
+import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly } from './player.js'
+import { $, button, icon, pause, preferences, remember, select, sideName } from './ui.js'
 
-const $ = id => document.getElementById(id)
 const body = document.body
-
-const icons = {
-  left: '<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M9 4v16"/>',
-  right: '<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M15 4v16"/>',
-  bolt: '<path d="M14 2 4 14h7l-1 8 10-12h-7z"/>',
-  calc: '<path d="M5 20v-8m7 8V4m7 16V9M2 12h6m1-8h6m1 5h6"/>',
-  compare: '<path d="M3 7h17l-4-4M21 17H4l4 4"/>',
-  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
-  undo: '<path d="M3.5 11a8.5 8.5 0 1 1 2 7M3 5v6h6"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  hidden: '<path d="M2 8q10 12 20 0M5.5 11.5l-3 3.4M10 14l-1 4m5-4 1 4m3.5-6.5 3 3.4"/>',
-  play: '<path d="m7 4 12 8-12 8z"/>',
-  repeat: '<path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/>',
-  import: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
-  back: '<path d="M20 12H4m6-6-6 6 6 6"/>'
-}
-const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`
-for (const slot of document.querySelectorAll('[data-icon]')) slot.outerHTML = icon(slot.dataset.icon)
 
 const compact = matchMedia('(max-width:870px)')
 const reduce = matchMedia('(prefers-reduced-motion:reduce)')
-const slideTime = () => reduce.matches ? 0 : 235
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 function afterPaint() {
   return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 }
 
+const stages = ['ready', 'calculate', 'review']
+
 let phase = 'waiting'
+let attempt = null
+let live = 0
+let snapshot = null
 let root = FEN.empty
+let side = COLOR.black
 let moves = new Map()
-let seconds = 8
 let calculated = null
 let confidence = null
 let shown = null
@@ -42,7 +33,7 @@ let gesture = null
 let deadline = 0
 let tick = 0
 let alarm = 0
-let replayId = 0
+let savingDraft = Promise.resolve()
 
 function syncRails() {
   $('leftToggle').setAttribute('aria-expanded', compact.matches ? body.classList.contains('showRail') : !body.classList.contains('foldLeft'))
@@ -67,16 +58,8 @@ document.addEventListener('click', e => {
 compact.addEventListener('change', closeRail)
 syncRails()
 
-function button(parent, caption, onclick) {
-  const el = Object.assign(document.createElement('button'), { textContent: caption, onclick })
-  $(parent).append(el)
-  return el
-}
-function select(parent, chosen) {
-  for (const el of $(parent).children) el.setAttribute('aria-pressed', el === chosen)
-}
 function showTimeLimit() {
-  $('tempo').innerHTML = icon('clock') + seconds + 's'
+  $('tempo').innerHTML = icon('clock') + preferences.seconds + 's'
 }
 
 for (const [name, light, dark] of [
@@ -88,24 +71,41 @@ for (const [name, light, dark] of [
     document.documentElement.style.setProperty('--dark', dark)
     $('themeName').textContent = name
     select('swatches', swatch)
+    remember({ theme: name })
   })
   swatch.className = 'swatch'
   swatch.title = name
-  swatch.setAttribute('aria-label', name)
   swatch.style.setProperty('--light', light)
   swatch.style.setProperty('--dark', dark)
+  if (name === preferences.theme) swatch.click()
 }
-$('swatches').firstElementChild.click()
 
+function toggleClock(open) {
+  $('clockMenu').hidden = !open
+  $('clockButton').setAttribute('aria-expanded', open)
+  $('clockHint').textContent = phase === 'timed' ? 'Changes apply to the next position.' : 'Remembered on this PC.'
+}
+$('clockButton').onclick = () => toggleClock($('clockMenu').hidden)
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('#clockArea')) toggleClock(false)
+})
+function showClock() {
+  $('secondsLabel').textContent = preferences.seconds + 's'
+  $('clockButton').title = `Time to move · ${preferences.seconds} seconds`
+  if (phase === 'ready') showTimeLimit()
+}
 for (const n of [5, 8, 12, 20]) {
   const option = button('times', n + 's', () => {
-    seconds = n
+    remember({ seconds: n })
     select('times', option)
-    showTimeLimit()
+    showClock()
+    toggleClock(false)
+    $('clockButton').focus()
   })
   option.className = 'option'
-  option.setAttribute('aria-pressed', n === seconds)
+  option.setAttribute('aria-pressed', n === preferences.seconds)
 }
+showClock()
 
 const surface = $('surface')
 const grip = $('grip')
@@ -157,27 +157,29 @@ grip.onkeydown = e => {
   saveSize()
 }
 
-const files = 'hgfedcba'
-const squares = [...files].flatMap(file => [...'12345678'].map(rank => file + rank))
-const xy = square => [files.indexOf(square[0]), square[1] - 1]
+const squares = [...'abcdefgh'].flatMap(file => [...'12345678'].map(rank => file + rank))
+const flip = n => side === COLOR.white ? n : 7 - n
+const xy = square => [flip(square.charCodeAt(0) - 97), flip(8 - square[1])]
+const squareFrom = (x, y) => 'abcdefgh'[flip(x)] + (8 - flip(y))
 const onSquare = (x, y) => `translate(${x * 100}%,${y * 100}%)`
 const onBoard = (x, y) => `translate(${x * 12.5}%,${y * 12.5}%)`
 
-for (const square of squares) {
-  const [x, y] = xy(square)
-  if (x && y !== 7) continue
-  const label = document.createElement('i')
-  label.style.transform = onSquare(x, y)
-  if ((x + y) % 2) label.className = 'dark'
-  label.innerHTML = (x ? '' : square[1]) + (y === 7 ? `<span>${square[0]}</span>` : '')
-  $('board').append(label)
+const board = new Chessboard($('pieces'), { style: { showCoordinates: false } })
+function orient(next) {
+  side = next
+  surface.dataset.side = side
+  board.state.orientation = side
+  $('board').replaceChildren()
+  for (const square of squares) {
+    const [x, y] = xy(square)
+    if (x && y !== 7) continue
+    const label = document.createElement('i')
+    label.style.transform = onSquare(x, y)
+    if ((x + y) % 2) label.className = 'dark'
+    label.innerHTML = (x ? '' : square[1]) + (y === 7 ? `<span>${square[0]}</span>` : '')
+    $('board').append(label)
+  }
 }
-
-const board = new Chessboard($('pieces'), {
-  orientation: COLOR.black,
-  style: { showCoordinates: false }
-})
-const pieceOn = square => $('pieces').querySelector(`.pieces [data-square="${square}"]`)
 
 // setPosition() waits for animation frames. The reveal and the clean root need the next paint.
 function draw(fen) {
@@ -186,31 +188,33 @@ function draw(fen) {
 }
 function slide(square, [x, y]) {
   if (reduce.matches) return
-  const piece = pieceOn(square)
+  const piece = board.view.getPieceElement(square)
   piece.parentNode.append(piece)
   piece.animate([{ transform: onBoard(x, y) }, { transform: onBoard(...xy(square)) }],
-    { duration: slideTime(), easing: 'cubic-bezier(.22,.72,.2,1)' })
+    { duration: phase === 'review' ? 430 : 235, easing: 'cubic-bezier(.22,.72,.2,1)' })
 }
-function mark(square, type = '') {
+function mark(square, type = '', parent = $('board')) {
   const el = document.createElement('div')
   el.className = 'mark ' + type
   el.style.transform = onSquare(...xy(square))
-  $('board').append(el)
+  parent.append(el)
 }
 function highlight() {
   for (const el of $('board').querySelectorAll('.mark')) el.remove()
-  if (shown) {
-    mark(shown.uci.slice(0, 2))
-    mark(shown.uci.slice(2, 4))
+  const path = shown?.uci ?? (phase === 'waiting' ? null : attempt?.last)
+  if (path) {
+    mark(path.slice(0, 2), shown ? '' : 'last')
+    mark(path.slice(2, 4), shown ? '' : 'last')
   }
   if (selected) {
     mark(selected, 'focus')
     for (const [path, move] of moves) {
-      if (path.startsWith(selected)) mark(path.slice(2), move.san.includes('x') ? 'capture' : 'dot')
+      if (path.startsWith(selected) && (!path[4] || path[4] === 'q')) mark(path.slice(2, 4), move.san.includes('x') ? 'capture' : 'dot')
     }
   }
 }
 function place(move) {
+  clearAnnotations()
   draw(move?.fen ?? root)
   shown = move
   selected = null
@@ -232,18 +236,19 @@ function locationAt(e) {
   const x = (e.clientX - box.left) * 8 / box.width
   const y = (e.clientY - box.top) * 8 / box.width
   const inside = x >= 0 && x < 8 && y >= 0 && y < 8
-  return { square: inside ? files[Math.floor(x)] + (Math.floor(y) + 1) : null, at: [x - .5, y - .5] }
+  return { square: inside ? squareFrom(Math.floor(x), Math.floor(y)) : null, at: [x - .5, y - .5] }
 }
+const displayed = () => shown?.fen ?? root
 function active() {
   expire()
-  return phase === 'timed' || (phase === 'calculate' && !calculated)
+  return snapshot === null && (phase === 'timed' || (phase === 'calculate' && !calculated) || chatPlayable())
 }
 function release() {
   if (gesture) {
     const { id, drag } = gesture
     gesture = null
     if (men.hasPointerCapture(id)) men.releasePointerCapture(id)
-    if (drag) draw(root)
+    if (drag) draw(displayed())
   }
   selected = null
   highlight()
@@ -253,13 +258,41 @@ function cancelInput() {
   finishSize(false)
   release()
 }
+const closePromotion = () => $('promotion')?.remove()
+function promote(path, dropped) {
+  const menu = document.createElement('div')
+  menu.id = 'promotion'
+  menu.setAttribute('role', 'group')
+  menu.setAttribute('aria-label', 'Promote to')
+  menu.onpointerdown = e => {
+    if (e.target === menu) closePromotion()
+  }
+  surface.append(menu)
+  for (const [piece, name] of [['q', 'Queen'], ['r', 'Rook'], ['b', 'Bishop'], ['n', 'Knight']]) {
+    button('promotion', name, () => {
+      closePromotion()
+      if (active()) play(moves.get(path + piece), dropped)
+    }).className = 'option'
+  }
+  menu.firstElementChild.focus()
+}
+function play(move, dropped) {
+  if (phase === 'timed') lock(move, dropped)
+  else if (chatOpen()) tryMove(move, dropped)
+  else choose(move, dropped)
+}
 
 const men = $('men')
+annotate(men, {
+  mark, xy, squareAt: e => locationAt(e).square,
+  enabled: () => !gesture && ['timed', 'calculate', 'review', 'failed'].includes(phase)
+})
 men.onpointerdown = e => {
   if (e.button !== 0 || !e.isPrimary || gesture || !active()) return
   e.preventDefault()
+  if (chatOpen()) pauseChat()
   const { square } = locationAt(e)
-  const own = square && board.getPiece(square)?.startsWith(COLOR.black)
+  const own = square && board.getPiece(square)?.startsWith(displayed().split(' ')[1])
   const from = own ? square : selected
   if (!from) return
   gesture = { id: e.pointerId, from, own, down: square, x: e.clientX, y: e.clientY, drag: false, prior: selected }
@@ -270,7 +303,7 @@ men.onpointerdown = e => {
 men.onpointermove = e => {
   if (gesture?.id !== e.pointerId || !gesture.own || !active()) return
   if (!gesture.drag && Math.hypot(gesture.x - e.clientX, gesture.y - e.clientY) < 5) return
-  const piece = pieceOn(gesture.from)
+  const piece = board.view.getPieceElement(gesture.from)
   if (!gesture.drag) {
     gesture.drag = true
     for (const motion of piece.getAnimations()) motion.cancel()
@@ -284,16 +317,20 @@ men.onpointerup = e => {
   if (gesture?.id !== e.pointerId || !active()) return
   const { from, own, down, drag, prior } = gesture
   const { square, at } = locationAt(e)
-  const move = moves.get(from + square)
+  const path = from + square
+  const move = moves.get(path)
+  const promotes = moves.has(path + 'q')
   gesture = null
-  if (move && (own || down === square)) {
+  if ((move || promotes) && (own || down === square)) {
     const dropped = drag ? at : undefined
-    if (phase === 'timed') lock(move, dropped)
-    else choose(move, dropped)
-    return
+    if (move) return play(move, dropped)
+    draw(displayed())
+    selected = null
+    highlight()
+    return promote(path, dropped)
   }
   if (drag) {
-    draw(root)
+    draw(displayed())
     slide(from, at)
   }
   selected = own && !drag && square === from && prior !== from ? from : null
@@ -308,12 +345,22 @@ window.addEventListener('resize', () => {
   cancelInput()
   if ($('ring').classList.contains('live')) shapeRing()
 })
-window.addEventListener('blur', cancelInput)
-document.addEventListener('visibilitychange', cancelInput)
-document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return
-  closeRail()
+let leftDuringStart = false
+function leaveWindow() {
   cancelInput()
+  leftDuringStart = true
+  if (phase === 'timed' && !attempt.sample) chooseGames()
+}
+window.addEventListener('blur', leaveWindow)
+document.addEventListener('visibilitychange', () => { if (document.hidden) leaveWindow() })
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || e.isComposing) return
+  const dismissing = gesture || selected || $('promotion') || !$('clockMenu').hidden || body.classList.contains('showRail')
+  closeRail()
+  toggleClock(false)
+  closePromotion()
+  cancelInput()
+  if (chatOpen() && !dismissing) escapeChat()
 })
 
 function shapeRing() {
@@ -328,12 +375,13 @@ function expire() {
 function count() {
   expire()
   if (phase !== 'timed') return
-  $('remaining').style.strokeDashoffset = (deadline - performance.now()) / (seconds * 1000) - 1
+  $('remaining').style.strokeDashoffset = (deadline - performance.now()) / (attempt.seconds * 1000) - 1
   tick = requestAnimationFrame(count)
 }
 async function lock(move, dropped) {
   cancelAnimationFrame(tick)
   clearTimeout(alarm)
+  closePromotion()
   hold()
   const reply = window.drill.send({ kind: 'lock', uci: move?.uci ?? null })
   release()
@@ -349,14 +397,15 @@ async function lock(move, dropped) {
 }
 $('start').onclick = async () => {
   if (phase !== 'ready') return
+  leftDuringStart = false
   finishSize(false)
-  closeRail()
   hold()
+  toggleClock(false)
   body.classList.add('focusMode')
   const fading = [body, ...surroundings, $('conceal'), document.querySelector('figcaption')]
   await Promise.allSettled(fading.flatMap(el => el.getAnimations().map(motion => motion.finished)))
   await afterPaint()
-  send({ kind: 'start', seconds })
+  send({ kind: 'start', seconds: preferences.seconds })
 }
 
 function rate(value) {
@@ -369,13 +418,19 @@ function rate(value) {
     el.setAttribute('aria-pressed', value === i * 25)
   }
   $('compare').disabled = !calculated || value === null
+  showStages()
 }
-for (const n of [0, 25, 50, 75, 100]) button('scale', n + '%', () => rate(n))
+function rateByHand(value) {
+  if (phase !== 'calculate' || value === confidence) return
+  rate(value)
+  saveDraft()
+}
+for (const n of [0, 25, 50, 75, 100]) button('scale', n + '%', () => rateByHand(n))
 
 let scrub = null
 function scrubAt(e) {
   const box = $('scale').getBoundingClientRect()
-  rate(Math.min(4, Math.max(0, Math.floor(5 * (e.clientX - box.left) / box.width))) * 25)
+  rateByHand(Math.min(4, Math.max(0, Math.floor(5 * (e.clientX - box.left) / box.width))) * 25)
 }
 $('scale').onpointerdown = e => {
   if (!calculated || !e.isPrimary || e.button !== 0) return
@@ -386,10 +441,10 @@ $('scale').onpointerdown = e => {
 $('scale').onpointermove = e => { if (scrub === e.pointerId) scrubAt(e) }
 $('scale').onlostpointercapture = () => { scrub = null }
 
-function choose(move, dropped) {
+function reconsider(move, dropped) {
   calculated = move
   men.style.touchAction = move ? 'auto' : 'none'
-  $('turn').textContent = move ? 'Black’s move' : 'Black to move'
+  $('turn').textContent = sideName(side) + (move ? '’s move' : ' to move')
   show(move, dropped)
   $('choice').hidden = !move
   $('chosen').textContent = move?.san ?? ''
@@ -397,77 +452,63 @@ function choose(move, dropped) {
   $('question').textContent = move ? 'How sure are you?' : 'What would you play?'
   rate(null)
 }
+function choose(move, dropped) {
+  reconsider(move, dropped)
+  saveDraft()
+}
 $('change').onclick = () => choose(null)
+
+function saveDraft() {
+  const draft = { kind: 'draft', uci: calculated?.uci ?? null, confidence, note: $('reason').value }
+  savingDraft = window.drill.send(draft).then(({ unsaved }) => showUnsaved(unsaved))
+}
+function showUnsaved(unsaved) {
+  $('writeError').textContent = 'Could not save this position yet. Afterthought tries again when you change something or choose Compare.'
+  $('writeError').hidden = !unsaved
+}
+$('reason').oninput = saveDraft
 $('thoughts').ontoggle = () => {
   if ($('thoughts').open) $('panel').scrollTop = $('panel').scrollHeight
 }
-$('compare').onclick = () => {
+async function compare() {
   if (phase !== 'calculate' || !calculated || confidence === null) return
+  const choice = { kind: 'compare', uci: calculated.uci, confidence, note: $('reason').value }
   $('compare').disabled = true
   $('compare').firstElementChild.textContent = 'Comparing…'
-  send({ kind: 'compare', uci: calculated.uci, confidence, note: $('reason').value.trim() })
+  $('comparing').hidden = false
+  hold()
+  await savingDraft
+  await send(choice)
+  refreshLibrary()
 }
+$('compare').onclick = compare
 $('retry').onclick = $('restart').onclick = () => send({ kind: 'retry' })
-
-async function replay(move, chosen, bestLine) {
-  const id = ++replayId
-  const returning = shown
-  $('reset').disabled = !move
-  $('explain').hidden = true
-  select('rows', chosen)
-  for (const row of $('rows').children) {
-    if (!row.disabled) row.querySelector('svg').outerHTML = icon(row === chosen ? 'repeat' : 'play')
-  }
-  show(null)
-  $('turn').classList.remove('white')
-  $('turn').textContent = 'Black to move'
-  $('tempo').textContent = 'Starting position'
-  if (!move) return
-  if (returning) await pause(slideTime() + 45)
-  if (id !== replayId) return
-  show(move)
-  $('turn').classList.add('white')
-  $('turn').textContent = move.san.endsWith('#') ? 'Checkmate' : 'White to move'
-  $('tempo').textContent = root.split(' ')[5] + '... ' + move.san
-  if (bestLine) {
-    $('line').textContent = bestLine
-    $('explain').hidden = false
-    $('explain').scrollIntoView({ block: 'nearest' })
+$('next').onclick = async () => {
+  pausePlayer()
+  $('next').disabled = true
+  try {
+    await seek(true)
+  } finally {
+    $('next').disabled = false
   }
 }
-$('reset').onclick = () => replay(null)
-$('analyze').onclick = () => {
+$('analyze').onclick = async () => {
   $('analyze').disabled = true
   $('analyze').textContent = 'Analyzing…'
-  send({ kind: 'analyze' })
-}
-
-function addRow(name, move, rating) {
-  const row = button('rows', '', () => replay(move, row, name === 'Best' && move.line))
-  row.className = 'replay'
-  row.innerHTML = `<span></span><b></b><i class="score"></i>${move ? icon('play') : ''}`
-  const [label, san, score] = row.children
-  label.textContent = name
-  if (rating !== undefined) label.append(Object.assign(document.createElement('small'), { textContent: rating + '%' }))
-  san.textContent = move?.san ?? 'No move'
-  score.textContent = move?.score ?? ''
-  row.disabled = !move
+  await send({ kind: 'analyze' })
+  refreshLibrary()
 }
 
 const surroundings = [$('rail'), document.querySelector('header'), $('panel'), grip]
 
 function openPanel(id) {
-  const stages = ['ready', 'calculate', 'review']
-  for (const [i, step] of [...document.querySelectorAll('.step')].entries()) {
-    $(stages[i]).hidden = stages[i] !== id
-    if (stages[i] === id) step.setAttribute('aria-current', 'step')
-    else step.removeAttribute('aria-current')
-    step.classList.toggle('done', i < stages.indexOf(id))
-  }
+  snapshot = null
+  $('snapshot').hidden = true
+  for (const stage of stages) $(stage).hidden = stage !== id
   $('conceal').hidden = id !== 'ready'
-  $('restart').hidden = id !== 'calculate'
+  $('restart').hidden = id !== 'calculate' || !attempt.sample
+  $('turn').classList.toggle('white', side === COLOR.white)
   $('ring').classList.remove('live')
-  $('remaining').style.strokeDashoffset = 0
   grip.hidden = id !== 'ready'
   $('panel').scrollTop = 0
   body.classList.remove('foldRight')
@@ -475,17 +516,82 @@ function openPanel(id) {
   men.style.touchAction = 'auto'
 }
 
-function showReview({ kind, storageError, first, second, game, best, confidence, note }) {
+const steps = [...document.querySelectorAll('.stages .step')]
+const canCompare = () => live === 1 && !!calculated && confidence !== null
+function showStages() {
+  for (const [i, step] of steps.entries()) {
+    const reachable = attempt && (i <= live || (i === 2 && canCompare()))
+    step.disabled = !reachable
+    step.dataset.state = !reachable ? 'locked' : i < live ? 'done' : i === live ? 'current' : 'open'
+    if (attempt && page() === 'drill' && i === (snapshot ?? live)) step.setAttribute('aria-current', 'step')
+    else step.removeAttribute('aria-current')
+  }
+}
+function openStage(index) {
+  if (page() !== 'drill') go('drill')
+  closeChat(index === live)
+  if (index === 2 && live === 1) {
+    if (snapshot !== null) showLive()
+    return compare()
+  }
+  if (index === live) return showLive()
+  return showSnapshot(index)
+}
+async function showSnapshot(index) {
+  pausePlayer()
+  const move = live === 2 ? attempt.rows[index] && attempt.rows[index].steps[0]
+    : (await window.drill.send({ kind: 'recall' })).first
+  openPanel(null)
+  snapshot = index
+  $('snapshot').hidden = false
+  place(move)
+  $('snapshotStage').textContent = steps[index].textContent + ' · Finished'
+  $('snapshotMove').textContent = move?.san ?? 'Time expired'
+  $('snapshotDetail').textContent = !move ? 'No intuitive move was recorded.'
+    : index === 0 ? 'Your first move.' : `Your calculated move · ${attempt.confidence}% confidence.`
+  $('returnLive').textContent = live === 2 ? 'Back to review' : 'Continue calculating'
+  $('tempo').textContent = move?.san ?? 'Starting position'
+  $('turn').textContent = `${sideName(side)} · ${steps[index].textContent}`
+  showStages()
+}
+function showLive() {
+  if (snapshot === null) return
+  openPanel(stages[live])
+  if (live === 2) redrawPly()
+  else {
+    place(calculated)
+    $('tempo').textContent = 'Untimed'
+    $('turn').textContent = sideName(side) + (calculated ? '’s move' : ' to move')
+    men.style.touchAction = calculated ? 'auto' : 'none'
+  }
+  showStages()
+}
+for (const [i, step] of steps.entries()) step.onclick = () => openStage(i)
+$('returnLive').onclick = showLive
+
+function drawPly(step, number, animated, dropped) {
+  const game = new Chess(step?.fen ?? root)
+  const next = game.turn()
+  if (animated) show(step, dropped)
+  else place(step)
+  $('turn').classList.toggle('white', next === COLOR.white)
+  $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate'
+    : game.isInsufficientMaterial() ? 'Draw' : sideName(next) + ' to move'
+  $('tempo').textContent = step ? `${number} ${step.san}` : 'Starting position'
+}
+
+const longDate = date => new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+
+function showReview(state) {
+  const { kind, sample, storageError, rows, note, date, speed } = state
   const failed = kind === 'failed'
+  const [first, second] = rows
   openPanel('review')
   if (!reduce.matches) $('review').animate([{ opacity: .3 }, { opacity: 1 }], { duration: 175 })
-  $('outcome').textContent = !first ? 'No timed move' : first.uci === second.uci ? 'You kept your move.' : 'You changed your move.'
+  $('played').textContent = [sample ? 'Sample' : groups[speed]?.[0], date && longDate(date), sideName(side)].filter(Boolean).join(' · ')
+  $('judgment').textContent = !first ? 'Time expired' : first.uci === second.uci ? 'Same move' : 'You changed your move'
   $('perspective').hidden = failed
-  $('rows').replaceChildren()
-  addRow('Intuitive', first)
-  addRow('Calculated', second, confidence)
-  addRow('Game', game)
-  if (!failed) addRow('Best', best)
+  $('mates').hidden = !rows.some(row => row?.score?.startsWith('#'))
   $('failure').hidden = !failed
   $('engineError').hidden = !!storageError
   $('saveError').hidden = !storageError
@@ -493,75 +599,150 @@ function showReview({ kind, storageError, first, second, game, best, confidence,
   $('analyze').textContent = 'Analyze again'
   $('note').textContent = note
   $('saved').hidden = !note
-  replay(null)
+  $('ask').hidden = failed
+  $('retry').hidden = !sample
+  $('next').hidden = sample
+  openPlayer(state, drawPly)
 }
 
 const views = {
   ready() {
     openPanel('ready')
-    calculated = null
-    show(null)
-    for (const id of ['outcome', 'line', 'note', 'chosen']) $(id).textContent = ''
-    $('rows').replaceChildren()
+    place(null)
     $('thoughts').open = $('saved').open = false
-    $('reason').value = ''
-    $('turn').textContent = 'Black to move'
-    $('turn').classList.remove('white')
+    $('turn').textContent = sideName(side) + ' to move'
     showTimeLimit()
   },
   timed(state) {
-    seconds = state.seconds
-    show(null)
+    place(null)
     $('ring').classList.add('live')
     shapeRing()
-    deadline = Math.min(state.deadline - performance.timeOrigin, performance.now() + seconds * 1000)
+    deadline = Math.min(state.deadline - performance.timeOrigin, performance.now() + state.seconds * 1000)
+    if (!state.sample && (leftDuringStart || document.hidden || !document.hasFocus())) return chooseGames()
     tick = requestAnimationFrame(count)
     alarm = setTimeout(expire, deadline - performance.now() + 1)
   },
-  calculate({ timedOut }) {
+  calculate({ timedOut, second, confidence, note, unsaved }) {
     openPanel('calculate')
-    $('compare').firstElementChild.textContent = 'Compare'
+    restCompare()
     $('tempo').textContent = 'Untimed'
     $('initial').textContent = (timedOut ? 'Time elapsed. No move recorded. ' : '') + 'Take your time and play a move.'
-    choose(null)
+    $('reason').value = note
+    $('thoughts').open = !!note
+    reconsider(moves.get(second) ?? null)
+    if (confidence !== null) rate(confidence)
+    showUnsaved(unsaved)
   },
   review: showReview,
   failed: showReview
 }
 
+function restCompare() {
+  $('compare').firstElementChild.textContent = 'Compare'
+  $('compare').disabled = !calculated || confidence === null
+  $('comparing').hidden = true
+}
+const writeErrors = {
+  start: 'Could not save. Check disk space, then choose Start again.',
+  retry: 'Could not clear the attempt. Check disk access and try again.',
+  compare: 'Could not save your choices. Check disk space and try Compare again.'
+}
+
 function hold() {
   phase = 'waiting'
-  replayId++
   for (const el of surroundings) el.inert = true
 }
 async function send(command) {
-  const prior = phase
   hold()
   $('writeError').hidden = true
   const state = await window.drill.send(command)
-  if (state.kind === 'writeFailed') {
-    phase = prior
-    for (const el of surroundings) el.inert = false
-    $('compare').firstElementChild.textContent = 'Compare'
-    $('compare').disabled = !calculated || confidence === null
-    $('writeError').textContent = command.kind === 'retry'
-      ? 'Could not clear the attempt. Check disk access and try again.'
-      : 'Could not save your choices. Check disk space and try Compare again.'
-    $('writeError').hidden = false
-    $('panel').scrollTop = 0
-    return
-  }
-  enter(state)
+  if (state.kind !== 'writeFailed') return enter(state)
+  phase = attempt.kind
+  body.classList.remove('focusMode')
+  for (const el of surroundings) el.inert = false
+  restCompare()
+  $('writeError').textContent = writeErrors[command.kind]
+  $('writeError').hidden = false
+  $('panel').scrollTop = 0
 }
 function enter(state) {
+  resetChat()
   release()
+  closePlayer()
+  attempt = state.kind === 'none' ? null : state
+  $('resume').hidden = !attempt
   phase = state.kind
+  live = phase === 'calculate' ? 1 : phase === 'review' || phase === 'failed' ? 2 : 0
   root = state.root ?? FEN.empty
   moves = new Map((state.moves ?? []).map(move => [move.uci, move]))
+  if (attempt && attempt.side !== side) orient(attempt.side)
   body.classList.toggle('focusMode', phase === 'timed')
-  for (const el of surroundings) el.inert = phase === 'timed'
-  views[phase](state)
+  for (const el of surroundings) el.inert = phase === 'timed' && el.tagName !== 'HEADER'
+  $('writeError').hidden = true
+  views[phase]?.(state)
+  showStages()
 }
 
+async function chooseGames() {
+  if (page() === 'choose') return $('session').hidden || $('adjust').click()
+  cancelSeek()
+  expire()
+  if (phase === 'timed') {
+    cancelAnimationFrame(tick)
+    clearTimeout(alarm)
+    hold()
+    enter(await window.drill.send({ kind: 'leave' }))
+    place(null)
+  }
+  go('choose')
+}
+$('library').onclick = $('quickChoose').onclick = chooseGames
+$('resume').onclick = () => openStage(live)
+
+document.addEventListener('keydown', e => {
+  if (phase !== 'review' && phase !== 'failed') return
+  if (page() !== 'drill' || snapshot !== null || e.altKey || e.ctrlKey || e.metaKey) return
+  if (chatOpen() ? chatKey(e) : playerKey(e.key)) e.preventDefault()
+})
+
+onPage('drill', {
+  enter() {
+    board.view.handleResize()
+    showStages()
+  },
+  leave() {
+    closeChat(false)
+    pausePlayer()
+    toggleClock(false)
+    closeRail()
+    closePromotion()
+    release()
+    clearAnnotations()
+    showStages()
+  }
+})
+connectChat({
+  attempt: () => attempt,
+  settle() {
+    closePromotion()
+    release()
+  },
+  setMoves(list) { moves = new Map(list.map(move => [move.uci, move])) },
+  draw: drawPly
+})
+connectChooser({
+  settled: () => savingDraft,
+  open(state, autostart) {
+    go('drill')
+    enter(state)
+    if (autostart && phase === 'ready') $('start').click()
+  },
+  cleared() { if (attempt?.sample === false) enter({ kind: 'none' }) }
+})
+
+orient(side)
+go('choose')
 hold()
-window.addEventListener('load', () => send({ kind: 'load' }))
+window.addEventListener('load', async () => {
+  enter(await window.drill.send({ kind: 'load' }))
+})

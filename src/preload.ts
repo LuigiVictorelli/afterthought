@@ -1,8 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
-contextBridge.exposeInMainWorld('drill', {
-  send: (command: unknown) => ipcRenderer.invoke('drill', command)
-})
-contextBridge.exposeInMainWorld('imports', {
-  send: (request: unknown) => ipcRenderer.invoke('imports', request)
-})
+for (const channel of ['drill', 'imports', 'practice', 'coach']) {
+  contextBridge.exposeInMainWorld(channel, { send: (request: unknown) => ipcRenderer.invoke(channel, request) })
+}

@@ -28,6 +28,7 @@ Create a fresh proof directory. The helper compares the literal file list in `.g
 ```powershell
 $proof = node .agents/skills/verify-afterthought/clean-copy.mjs
 if ($LASTEXITCODE) { throw 'Source check failed' }
+$proof
 Push-Location -LiteralPath (Join-Path $proof 'Afterthought [1] ~')
 $PWD.Path
 npm.cmd ci
@@ -36,7 +37,7 @@ npm.cmd run setup
 if ($LASTEXITCODE) { throw 'Setup failed' }
 ```
 
-Stop on any failure. Use one proof directory per run. The proof directory is local and disposable. Keep the evidence you need before clearing temporary storage.
+Stop on any failure. Use one proof directory per run and record its printed path. Finish every run with [Cleanup](#cleanup).
 
 ## Explore
 
@@ -56,20 +57,21 @@ The [driver](explore.mjs) extracts the ZIP and launches its sandboxed window wit
 | --- | --- |
 | `look` | Capture again without input, including after a transition or timeout. |
 | `click <name>` | Copy the full button name from the snapshot without quotes. Use the numbered text file if the terminal wraps it. |
-| `tap <square>` or `drag <from> <to>` | Use lowercase coordinates. Files run h to a from the left. Ranks run 1 to 8 from the top. |
+| `tap <square>` or `drag <from> <to>` | Use lowercase coordinates. The driver follows the board orientation. White plays from the bottom for White positions. |
 | `scrub <from%> <to%>` | After choosing a calculated move, drag between confidence marks, for example `scrub 100% 0%`. Use 0%, 25%, 50%, 75% or 100%. |
 | `key <key>` | Send a Playwright key such as Tab, ArrowRight or Escape. |
 | `reasoning` or `note <text>` | Toggle the disclosure or fill the open text box. |
 | `source <name>` | On Import Games, choose Chess.com, Lichess or PGN files. |
 | `username <text>` | Fill the username. **Start import** then contacts the live site, so use it only when the task asks for a live check. |
-| `pgn <full path>` | Answer the native file picker with one synthetic file and start the import. |
+| `player <name>` | Fill **Your name in the files** for a PGN import. |
+| `pgn <full path>` | After `player`, answer the native file picker with one synthetic file and start the import. |
 | `engine on` or `engine off` | Copy or remove only the temporary engine beside the extracted executable. |
 | `reopen` | Close and relaunch with this profile and engine configuration. |
 | `quit` | Close the window and end the session. |
 
 For pointer resizing, a piece held past expiry or simulated save failures, use the [scripted window checks](features/window.md#play-and-recover).
 
-Finish with `quit` even after a failed action. Check for exit 0 and removal of the profile and runtime. Never kill processes by name. Keep the numbered action records, images and `session.txt` private in the printed temporary directory. Record surprises with the preceding action and frame. Distinguish driver failures from app behavior. Report only what you tried. Clear `AFTERTHOUGHT_VERIFY_ENGINE` in the shell where you set it and run `Pop-Location` in the original shell.
+Finish with `quit` even after a failed action. Check for exit 0 and removal of the profile and runtime. Never kill processes by name. Keep the numbered action records, images and `session.txt` private in the printed temporary directory. Record surprises with the preceding action and frame. Distinguish driver failures from app behavior. Report only what you tried. Clear `AFTERTHOUGHT_VERIFY_ENGINE` in the shell where you set it. Then run [Cleanup](#cleanup) in the original shell.
 
 ## Scripted checks
 
@@ -85,7 +87,7 @@ The [window test](features/window.md) launches the development app and then the 
 
 ### Evidence
 
-Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Inspect the six opening captures and the playthrough screenshots for readable, unclipped content. For both `window-development-*.png` and `window-packaged-*.png`, check startup, laptop, desktop, storage-retry, restored and desktop-failed. The import captures are import-empty, import-missing-player, import-partial, import-complete, import-running, import-small, import-background, import-interrupted and import-storage-error. The live run also captures laptop-best, analysis-storage-error and recovered. Keep them with `source.txt`, a redacted UTF-8 command log, and the local ZIP in the proof directory.
+Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Inspect the six opening captures and the playthrough screenshots for readable, unclipped content. For both `window-development-*.png` and `window-packaged-*.png`, check startup, laptop, desktop, storage-retry, restored, desktop-failed, review-pawns, review-mates, replay-waiting and replay-line. Check desktop-line after selecting a row without analysis. The import captures are import-empty, import-missing-player, import-name, import-partial, import-complete, import-running, import-small, import-background, import-interrupted and import-storage-error. The live run also captures laptop-best, analysis-storage-error and recovered. Check Choose games, promotion, the imported comparison, exhaustion, and line playback. Check the extracted app's [practice results](features/window.md#practice-positions) in the log. Keep them with `source.txt` and a redacted UTF-8 command log in the proof directory.
 
 Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles including the import worker, preload, HTML with the embedded piece sprite, and CSS.
 
@@ -94,14 +96,27 @@ tar.exe -tf dist/Afterthought-win32-x64.zip
 Get-FileHash -LiteralPath (Join-Path $PWD.Path 'dist/Afterthought-win32-x64.zip')
 ```
 
-### Cleanup
+## Cleanup
 
-The test closes its own window, checks exit code zero and removes its temporary profile. The packaging script removes its staging and extraction directories. Never terminate processes by name. On failure record the failed step and rerun with a fresh directory.
+The drivers close their own windows and remove their temporary profiles, staging and extraction directories. Never terminate processes by name.
+
+If a command failed or you found a problem, the run failed. Record the failed step, run `Pop-Location` and keep the whole proof directory until that failure is fixed. Rerun with a fresh directory.
+
+After a pass, finish inspecting the evidence and close any other shell in the copy. In a new shell, set `$proof` to the path you recorded for this run. If the job must deliver the ZIP, move it out of the copy first:
+
+```powershell
+Move-Item -LiteralPath (Join-Path $proof 'Afterthought [1] ~/dist/Afterthought-win32-x64.zip') -Destination $proof -ErrorAction Stop
+```
+
+Then remove the copy. Never use a wildcard or touch another run's directory.
 
 ```powershell
 Remove-Item Env:AFTERTHOUGHT_SCREENSHOT, Env:AFTERTHOUGHT_VERIFY_ENGINE -ErrorAction SilentlyContinue
 Pop-Location
-Get-ChildItem -LiteralPath $proof -Filter 'window-*.png'
+'Afterthought [1] ~', 'index', 'objects' | ForEach-Object { Remove-Item -LiteralPath (Join-Path $proof $_) -Recurse -Force -ErrorAction Stop }
+Get-ChildItem -LiteralPath $proof
 ```
 
-Keep proof local. A source export cannot prove a remote checkout or a hosted CI run.
+Only the logs, `source.txt`, screenshots and any delivered ZIP remain. Explore keeps its evidence in its own printed directory.
+
+If this pass proves the fix for your earlier failed run, now set `$proof` to the path you recorded for that run. Run only the `ForEach-Object` line to remove its copy.

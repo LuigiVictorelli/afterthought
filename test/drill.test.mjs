@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { advance, present } from '../build/drill.js'
-import { game, moves, root } from '../build/position.js'
+import { createCoach } from '../build/coach.js'
+import { advance, decide, present, restore } from '../build/drill.js'
+import { positionAt, sample } from '../build/position.js'
+import { reviewRows, whiteScore } from '../build/review.js'
+import { createSession } from '../build/session.js'
 
+const position = positionAt(sample.fen)
+const { moves } = position
 const ready = { kind: 'ready' }
 const start = advance(ready, { kind: 'start', seconds: 5 }, 43, moves)
 const lock = { kind: 'lock', uci: 'f6e4' }
-const compare = { kind: 'compare', uci: 'c5c4', confidence: 0, note: 'Plan' }
+const compare = { kind: 'compare', uci: 'c5c4', confidence: 0, note: ' Plan ' }
 
 test('only the first legal move strictly before the deadline counts', () => {
   assert.equal(start.deadline, 5043)
@@ -22,20 +27,162 @@ test('only the first legal move strictly before the deadline counts', () => {
 test('different first moves give identical calculation views and no early analysis', () => {
   const one = advance(start, lock, 50, moves)
   const two = advance(start, { ...lock, uci: 'c5c4' }, 51, moves)
-  const view = state => present(state, root, moves, game)
-  assert.deepEqual(view(ready), ready)
+  const view = state => present(state, position)
+  const board = { side: 'b', root: sample.fen, last: null, moves }
+  const draft = { second: null, confidence: null, note: '' }
+  assert.deepEqual(view(ready), { kind: 'ready', side: 'b' })
+  assert.deepEqual(view(start), { ...board, kind: 'timed', seconds: 5, deadline: 5043 })
   assert.deepEqual(view(one), view(two))
-  assert.deepEqual(view(one), { kind: 'calculate', root, moves, timedOut: false })
-  for (const state of [ready, start, one]) {
-    assert.throws(() => advance(state, { kind: 'analyze' }, 52, moves))
+  assert.deepEqual(view(one), { ...board, ...draft, kind: 'calculate', timedOut: false })
+  for (const state of [ready, start]) {
+    assert.throws(() => advance(state, { ...compare, kind: 'draft' }, 52, moves))
   }
-  assert.throws(() => advance(start, compare, 52, moves))
-  for (const confidence of [null, -25, '0', 1, 101]) {
-    assert.throws(() => advance(one, { ...compare, confidence }, 53, moves))
+  for (const confidence of [-25, '0', 1, 101]) {
+    assert.throws(() => decide(one, { ...compare, confidence }, moves))
+    assert.throws(() => advance(one, { ...compare, kind: 'draft', confidence }, 53, moves))
   }
-  assert.throws(() => advance(one, { ...compare, uci: 'a1a8' }, 54, moves))
-  const saved = advance(one, compare, 90000, moves)
-  assert.equal(saved.choices.confidence, 0)
-  assert.equal(saved.choices.first.san, 'Nxe4')
-  assert.equal(saved.choices.second.san, 'c4')
+  assert.throws(() => decide(one, { ...compare, confidence: null }, moves))
+  assert.throws(() => decide(one, { ...compare, uci: null }, moves))
+  assert.throws(() => decide(one, { ...compare, uci: 'a1a8' }, moves))
+  const choices = decide(one, compare, moves)
+  assert.equal(choices.confidence, 0)
+  assert.equal(choices.note, 'Plan')
+  assert.equal(choices.first.san, 'Nxe4')
+  assert.equal(choices.second.san, 'c4')
+})
+
+const unplayed = { fen: sample.fen, last: null, started: false, first: null, second: null, confidence: null, note: '', finished: null }
+const analysis = ['c6e4', 'c5d4', 'c5c4', 'f6e4'].map((uci, i) =>
+  ({ uci, score: { unit: 'cp', value: 40 - 200 * i }, line: [uci] }))
+
+function open(saver, { clock = () => 0, analyze = async () => analysis, saved = unplayed } = {}) {
+  const session = createSession(clock, analyze)
+  session.show(saved, {
+    start: async () => {}, save: async () => {}, compare: async () => sample.played, complete: async () => {}, ...saver
+  })
+  return session
+}
+
+test('the clock starts after the start is saved and a move counts from the moment it arrives', async () => {
+  let now = 1000
+  const [started, saved] = [Promise.withResolvers(), Promise.withResolvers()]
+  const session = open({ start: () => started.promise, save: () => saved.promise }, { clock: () => now })
+  const starting = session.send({ kind: 'start', seconds: 5 })
+  assert.deepEqual(session.view(), { kind: 'ready', side: 'b', sample: false }, 'the board waits for the save')
+  await assert.rejects(session.send(lock))
+  now = 9000
+  started.resolve()
+  assert.equal((await starting).deadline, 14000)
+  now = 13999
+  const locking = session.send(lock)
+  now = 60000
+  saved.resolve()
+  assert.equal((await locking).timedOut, false)
+  assert.equal((await session.send({ kind: 'recall' })).first.uci, 'f6e4')
+})
+
+test('choices survive every failed save and reach storage before analysis', async () => {
+  const log = []
+  let failing = 'start'
+  const step = (name, reply) => async (...args) => {
+    if (failing === name) throw Error('disk')
+    log.push([name, ...args])
+    return reply
+  }
+  const session = open({
+    start: step('start'), save: step('save'), compare: step('compare', sample.played), complete: step('complete')
+  }, { analyze: step('analyze', analysis) })
+  const send = command => session.send(command)
+  const kinds = () => log.map(([name]) => name)
+
+  assert.deepEqual(await send({ kind: 'start', seconds: 5 }), { kind: 'writeFailed' })
+  assert.equal(session.view().kind, 'ready')
+  failing = 'save'
+  await send({ kind: 'start', seconds: 5 })
+  assert.equal((await send(lock)).unsaved, true)
+  const draft = { kind: 'draft', uci: 'c5c4', confidence: null, note: '' }
+  assert.equal((await send(draft)).unsaved, true)
+  failing = 'compare'
+  assert.equal((await send({ ...draft, confidence: 25 })).unsaved, false)
+  assert.equal(log.at(-1)[1], 'f6e4', 'a later save carries the first move')
+  assert.deepEqual(await send(compare), { kind: 'writeFailed' })
+  assert.equal(session.view().kind, 'calculate')
+  failing = 'analyze'
+  const failed = await send(compare)
+  assert.equal(failed.kind, 'failed')
+  assert.deepEqual(failed.rows.map(row => [row.san, row.score, row.grade]), [['Nxe4', null, null], ['c4', null, null], ['cxd4', null, null]])
+  assert.deepEqual(kinds(), ['start', 'save', 'compare'])
+  failing = 'complete'
+  assert.equal((await send({ kind: 'analyze' })).storageError, true)
+  failing = null
+  assert.equal((await send({ kind: 'analyze' })).kind, 'review')
+  assert.deepEqual(kinds(), ['start', 'save', 'compare', 'analyze', 'analyze', 'complete'])
+  assert.deepEqual(log[3].slice(1), [sample.fen, sample.played, ['f6e4', 'c5c4']])
+})
+
+test('nothing before Compare names the game move, and other positions cannot interrupt the clock', async () => {
+  const session = open({})
+  const refused = async (...kinds) => {
+    for (const kind of kinds) await assert.rejects(session.send({ ...compare, kind }), kind)
+  }
+  const keys = view => Object.keys(view).sort().join()
+  await refused('lock', 'draft', 'compare', 'analyze', 'recall', 'retry', 'sample')
+  const timed = await session.send({ kind: 'start', seconds: 5 })
+  assert.equal(keys(timed), 'deadline,kind,last,moves,root,sample,seconds,side')
+  await refused('start', 'draft', 'compare', 'analyze', 'recall', 'retry')
+  assert.throws(() => session.replacePosition(async () => session.show(unplayed, {})))
+  const calculate = await session.send(lock)
+  assert.equal(keys(calculate), 'confidence,kind,last,moves,note,root,sample,second,side,timedOut,unsaved')
+  await refused('start', 'lock', 'analyze', 'retry')
+  assert.equal(session.view().kind, 'calculate')
+})
+
+test('a saved attempt reopens where it stopped', () => {
+  const started = { ...unplayed, started: true }
+  const chosen = { ...started, first: 'f6e4', second: 'c5c4', confidence: 0, note: 'Plan' }
+  const played = { played: sample.played, analysis: null }
+  assert.equal(restore(unplayed, moves).kind, 'ready')
+  assert.equal(present(restore(started, moves), position).timedOut, true, 'a locked timeout is a calculation')
+  const calculate = present(restore(chosen, moves), position)
+  assert.deepEqual([calculate.second, calculate.confidence, calculate.note], ['c5c4', 0, 'Plan'])
+  assert.equal(restore({ ...chosen, finished: played }, moves).kind, 'pending')
+  assert.equal(restore({ ...chosen, finished: { ...played, analysis } }, moves).kind, 'review')
+})
+
+test('reviews grade each move, show scores for White and put the best line last', () => {
+  assert.deepEqual([25, -150, 0].map(value => whiteScore({ unit: 'cp', value }, 'w')), ['+0.25', '-1.50', '0.00'])
+  assert.deepEqual([25, -150, 0].map(value => whiteScore({ unit: 'cp', value }, 'b')), ['-0.25', '+1.50', '0.00'])
+  assert.deepEqual([3, -12].map(value => whiteScore({ unit: 'mate', value }, 'w')), ['#3', '#-12'])
+  assert.deepEqual([3, -12].map(value => whiteScore({ unit: 'mate', value }, 'b')), ['#-3', '#12'])
+  const choices = { first: moves.find(move => move.uci === 'f6e4'), second: moves.find(move => move.uci === 'c5c4') }
+  const { rows } = reviewRows(sample.fen, 'b', choices, 'c5d4', analysis)
+  assert.deepEqual(rows.map(row => [row.san, row.score, row.grade]),
+    [['Nxe4', '+5.60', 'miss'], ['c4', '+3.60', 'miss'], ['cxd4', '+1.60', 'miss'], ['Bxe4', '-0.40', 'best']])
+  const others = analysis.map(row => ({ ...row, score: { unit: 'cp', value: row.uci === 'c5d4' ? 39 : row.score.value } }))
+  assert.equal(reviewRows(sample.fen, 'b', choices, 'c5d4', others).rows[2].grade, 'good')
+  assert.equal(reviewRows(sample.fen, 'b', choices, 'c6e4', analysis).rows[2].grade, 'best')
+})
+
+test('boards face either side and offer captures and every promotion', () => {
+  const white = positionAt('6nr/7P/8/8/8/8/k7/6K1 w - - 0 1', 'a7a6')
+  assert.deepEqual([white.side, white.last], ['w', 'a7a6'])
+  assert.deepEqual(white.moves.filter(move => move.uci.startsWith('h7')).map(move => move.uci).sort(),
+    ['h7g8b', 'h7g8n', 'h7g8q', 'h7g8r'])
+  assert.equal(white.moves.find(move => move.uci === 'h7g8n').san, 'hxg8=N')
+})
+
+test('Ask accepts check notation for mate and legal moves after a draw', async () => {
+  const coach = createCoach('')
+  const score = (root, path) => coach.send({ root, rows: [] }, { kind: 'score', path })
+  const mate = 'rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2'
+  assert.deepEqual(await score(mate, ['Qh4+']), { kind: 'score', score: 'Checkmate' })
+  assert.deepEqual(await score(mate, ['Qh4+', 'a3']), { kind: 'error', reason: 'invalid' })
+  assert.deepEqual(await score('7k/8/8/8/8/8/8/K7 w - - 0 1', ['Kb2', 'Kg7']), { kind: 'score', score: 'Draw' })
+})
+
+test('a different immediate checkmate earns Good', () => {
+  const root = '7k/5K2/8/8/8/8/8/6Q1 w - - 0 1'
+  const analysis = ['g1g7', 'g1h2'].map(uci => ({ uci, line: [uci], score: { unit: 'mate', value: 1 } }))
+  const { rows } = reviewRows(root, 'w', { first: null, second: analysis[0] }, 'g1h2', analysis)
+  assert.deepEqual([rows[2].san, rows[2].grade], ['Qh2#', 'good'])
 })

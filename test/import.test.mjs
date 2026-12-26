@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,12 +20,15 @@ function pgn(tags = {}, movetext = mate + ' 0-1') {
 }
 const chesscomUrl = id => 'https://www.chess.com/game/live/' + id
 const chesscom = (id, tags = {}, more = {}) => ({
-  url: chesscomUrl(id), rules: 'chess', white: { result: 'checkmated' }, black: { result: 'win' },
+  url: chesscomUrl(id), rules: 'chess',
+  white: { username: tags.White ?? 'Ada', result: 'checkmated' }, black: { username: tags.Black ?? 'Bo', result: 'win' },
   pgn: pgn({ Site: 'Chess.com', Link: chesscomUrl(id), Round: String(id), ...tags }), ...more
 })
+const user = name => name ? { user: { name, id: name.toLowerCase() } } : {}
 const lichess = (id, tags = {}, more = {}) => ({
   id, variant: 'standard', status: 'mate', winner: 'black',
-  pgn: pgn({ Site: 'https://lichess.org/' + id, White: 'Ada ' + id, ...tags }), ...more
+  players: { white: user(tags.White ?? 'Ada'), black: user(tags.Black ?? 'Bo') },
+  pgn: pgn({ Site: 'https://lichess.org/' + id, ...tags }), ...more
 })
 const ndjson = (...games) => games.map(game => JSON.stringify(game) + '\n').join('')
 const reasons = skipped => Object.fromEntries(Object.entries(skipped).filter(([, count]) => count))
@@ -69,17 +72,26 @@ function open(t, dir, network = {}) {
   }
 }
 
-async function importText(t, dir, ...texts) {
+const importText = (t, dir, ...texts) => importAs(t, dir, 'Bo', ...texts)
+async function importAs(t, dir, player, ...texts) {
   const files = await Promise.all(texts.map(async (text, i) => {
     const file = join(dir, `games-${i}.pgn`)
     await writeFile(file, text)
     return file
   }))
   const importer = open(t, dir)
-  const status = await importer.run({ kind: 'pgn', files })
+  const status = await importer.run({ kind: 'pgn', player, files })
   importer.close()
   return status
 }
+
+function readTable(dir, table = 'game') {
+  const db = new DatabaseSync(join(dir, 'games.sqlite'))
+  try {
+    return db.prepare('SELECT * FROM ' + table).all().map(row => ({ ...row }))
+  } finally { db.close() }
+}
+const players = dir => readTable(dir).map(({ white, black, user_sides }) => [white, black, user_sides])
 
 async function provider(t, respond) {
   const requests = []
@@ -92,11 +104,7 @@ async function provider(t, respond) {
       response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
       response.end(typeof value === 'string' ? value : JSON.stringify(value))
     }
-    const stream = () => {
-      response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
-      response.flushHeaders()
-      return response
-    }
+    const stream = () => response.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8' })
     await respond({ url: request.url, response, json, stream, attempt: requests.length })
   })
   server.listen(0, '127.0.0.1')
@@ -115,13 +123,12 @@ async function provider(t, respond) {
   }
 }
 const archive = month => 'https://api.chess.com/pub/player/ada/games/' + month
+const oneMonth = (...games) => ({ json, url }) => json(url.endsWith('/archives') ? { archives: [archive('2020/01')] } : { games })
 
 test('requests accept only the two providers, PGN files and a plain username', () => {
   for (const kind of ['status', 'stop', 'retry']) assert.deepEqual(parseRequest({ kind, extra: 1 }), { kind })
-  assert.deepEqual(parseRequest({ kind: 'start', source: { kind: 'lichess', username: 'a_B-9', url: 'x' } }),
+  assert.deepEqual(parseRequest({ kind: 'start', source: { kind: 'lichess', username: 'a_B-9', url: 'x', player: 'Private Name' } }),
     { kind: 'start', source: { kind: 'lichess', username: 'a_B-9' } })
-  assert.deepEqual(parseRequest({ kind: 'start', source: { kind: 'pgn', files: ['C:/private.pgn'] } }),
-    { kind: 'start', source: { kind: 'pgn' } })
   for (const username of ['', 'a', '..', 'a/b', 'a?b', 'a b', 'a%2fb', 'é'.repeat(3), 'x'.repeat(31), 7, null]) {
     assert.throws(() => parseRequest({ kind: 'start', source: { kind: 'chesscom', username } }), String(username))
   }
@@ -141,6 +148,8 @@ test('every game is imported or counted under one reason', async t => {
     pgn({ White: 'Draw', Result: '1/2-1/2' }, '1.e4 e5 1/2-1/2')
   ]
   const rejected = {
+    noPlayer: [pgn({ Black: 'Cy' }), pgn({ Black: '?' }), pgn({ Black: null })],
+    playerConflict: [pgn({ Black: 'Cy"]\n[Black "Bo' })],
     resultConflict: [pgn({ Result: '1-0' }), pgn({ Result: '1-0' }, mate + ' 1-0')],
     variant: [pgn({ Variant: 'Chess960' }), pgn({ Variant: 'Crazyhouse' })],
     customStart: [pgn({ SetUp: '1', FEN: '4k3/8/8/8/8/8/8/4K2R w K - 0 1' }), pgn({ Variant: 'From Position' })],
@@ -154,7 +163,9 @@ test('every game is imported or counted under one reason', async t => {
   const mixed = Object.values(rejected).flatMap((games, i) => [...games, accepted[i] ?? '']).join('')
   const expected = Object.fromEntries(Object.entries(rejected).map(([reason, games]) => [reason, games.length]))
   for (const text of [mixed, '\ufeff' + mixed.replaceAll('\n', '\r\n')]) {
-    const { games, run } = await importText(t, await profile(t), text)
+    const dir = await profile(t)
+    const { games, run } = await importText(t, dir, text)
+    assert.ok(players(dir).every(([, black, sides]) => black === 'Bo' && sides === 2))
     assert.deepEqual([run.state, run.imported, games], ['done', accepted.length, accepted.length])
     assert.deepEqual(reasons(run.skipped), expected)
     assert.equal(run.progress.done, run.progress.total)
@@ -172,22 +183,18 @@ test('games survive any chunk boundary, missing headers and an unclosed comment'
 
   const dir = await profile(t)
   const bare = `${mate} 0-1\n1. e4 e5 1-0\n`
-  const { run } = await importText(t, dir, bytes, bare + pgn({ White: 'Lost' }, '1. e4 {never closed') + pgn({ White: 'Next' }),
-    Buffer.from(pgn({ White: 'Jönsson' }), 'latin1'))
-  assert.deepEqual([run.state, run.imported, reasons(run.skipped)], ['done', 6, { cutOff: 1 }])
-  const db = new DatabaseSync(join(dir, 'games.sqlite'))
-  const saved = db.prepare('SELECT white, moves FROM game ORDER BY id').all()
-  db.close()
-  assert.deepEqual(saved.map(({ white }) => white), [...names, '?', '?', 'Next', 'Jönsson'])
-  assert.equal(saved[0].moves, 'f3 e5 g4 Qh4')
+  const { run } = await importText(t, dir, bytes, bare + pgn({ White: 'Lost' }, '1. e4 {never closed') + pgn({ White: 'Next' }))
+  assert.deepEqual([run.state, run.imported, reasons(run.skipped)], ['done', 3, { cutOff: 1, noPlayer: 2 }])
+  assert.deepEqual(players(dir), [...names, 'Next'].map(white => [white, 'Bo', 2]))
+  assert.equal(readTable(dir)[0].moves, 'f3 e5 g4 Qh4')
 })
 
-test('a file that ends mid-game or cannot be opened leaves the import partial', async t => {
+test('a file that ends mid-game or cannot be opened leaves the import partial until a retry after reopening', async t => {
   const dir = await profile(t)
   const file = join(dir, 'cut.pgn')
   await writeFile(file, pgn() + pgn({ White: 'Cut' }).slice(0, -8))
   const importer = open(t, dir)
-  const first = await importer.run({ kind: 'pgn', files: [join(dir, 'missing.pgn'), file] })
+  const first = await importer.run({ kind: 'pgn', player: 'Bo', files: [join(dir, 'missing.pgn'), file] })
   assert.equal(first.run.state, 'partial')
   assert.deepEqual(first.run.units, [{ label: 'missing.pgn', state: 'file' }, { label: 'cut.pgn', state: 'truncated' }])
   assert.deepEqual([first.run.imported, reasons(first.run.skipped)], [1, { cutOff: 1 }])
@@ -195,18 +202,43 @@ test('a file that ends mid-game or cannot be opened leaves the import partial', 
 
   await writeFile(file, pgn() + pgn({ White: 'Cut' }))
   await writeFile(join(dir, 'missing.pgn'), pgn({ White: 'Found' }))
-  const second = await importer.again()
-  assert.deepEqual([second.run.state, second.run.imported, second.games], ['done', 2, 3])
+  importer.close()
+  const reopened = open(t, dir)
+  assert.deepEqual(reopened.status(), first)
+  assert.deepEqual(first.run.source, { kind: 'pgn', player: 'Bo' })
+  const second = await reopened.again()
+  assert.deepEqual([second.run.source, second.run.state, second.run.imported, second.games], [first.run.source, 'done', 2, 3])
   assert.deepEqual(reasons(second.run.skipped), { duplicate: 1 })
+})
+
+test('a network file asks for a local copy before trying to read it', async t => {
+  const importer = open(t, await profile(t))
+  const { run } = await importer.run({ kind: 'pgn', player: 'Bo', files: ['//example.invalid/share/game.pgn'] })
+  assert.deepEqual(run.units, [{ label: 'game.pgn', state: 'share' }])
+})
+
+test('a read-only library is refused until it can be written', async t => {
+  const dir = await profile(t)
+  const file = join(dir, 'games.sqlite')
+  await importText(t, dir, pgn())
+  await chmod(file, 0o444)
+  try {
+    assert.throws(() => openLibrary(file).close(), { code: 'ERR_SQLITE_ERROR' })
+  } finally {
+    await chmod(file, 0o666)
+  }
+  const { run, games } = await importText(t, dir, pgn({ White: 'Next' }))
+  assert.deepEqual([run.state, games], ['done', 2])
 })
 
 test('provider IDs and game details separate rematches from copies', async t => {
   const dir = await profile(t)
   const plain = pgn({ Site: '?' })
   const linked = id => pgn({ Link: chesscomUrl(id) })
+  const promotion = '1. a4 h5 2. a5 h4 3. a6 h3 4. axb7 hxg2 5. bxa8=Q 0-1'
   const steps = [
     [plain + plain, 1, { duplicate: 1 }],
-    [plain.replace('Ada', 'ADA') + mate + ' 0-1\n', 1, { duplicate: 1 }],
+    [plain.replace('Ada', 'ADA') + mate + ' 0-1\n', 0, { duplicate: 1, noPlayer: 1 }],
     [linked(1), 0, { duplicate: 1 }],
     [linked(2) + linked(3), 2, {}],
     [plain + linked(1) + linked(2), 0, { duplicate: 3 }],
@@ -215,7 +247,9 @@ test('provider IDs and game details separate rematches from copies', async t => 
     [pgn({ White: 'Control', TimeControl: '60' }) + pgn({ White: 'Control', TimeControl: '300' }), 2, {}],
     [pgn({ White: 'Cy', Round: '1' }) + pgn({ White: 'Cy', Round: '2' }), 2, {}],
     [pgn({ White: 'Di', UTCDate: '2020.01.01', UTCTime: '10:00:00' }) + pgn({ White: 'Di', UTCDate: '2020.01.01', UTCTime: '10:05:00' }), 2, {}],
-    [pgn({ White: 'Di' }) + pgn({ White: 'Di', Date: '2020.01.02' }), 1, { duplicate: 1 }]
+    [pgn({ White: 'Di' }) + pgn({ White: 'Di', Date: '2020.01.02' }), 1, { duplicate: 1 }],
+    [pgn({ White: 'Ed', Time: '01:00:00' }) + pgn({ White: 'Ed', Time: '02:00:00' }) + pgn({ White: 'Ed', StartTime: '03:00:00' }), 3, {}],
+    [pgn({}, promotion) + pgn({}, promotion.replace('=Q', 'Q')), 1, { duplicate: 1 }]
   ]
   let total = 0
   for (const [text, imported, skipped] of steps) {
@@ -228,18 +262,16 @@ test('provider IDs and game details separate rematches from copies', async t => 
 test('an API duplicate adds missing rematch details without replacing saved games', async t => {
   const dir = await profile(t)
   const original = pgn({ Link: chesscomUrl(1) })
-  await importText(t, dir, original + pgn({ Link: chesscomUrl(2), White: 'Other' }, '1. d4 d5 0-1'))
-  const site = await provider(t, ({ json, url }) => url.endsWith('/archives')
-    ? json({ archives: [archive('2020/01')] })
-    : json({ games: [chesscom(1, { TimeControl: '60' }), chesscom(2, { White: 'Other' })] }))
+  await importText(t, dir, original)
+  await importAs(t, dir, 'Ada', pgn({ Link: chesscomUrl(2), Black: 'Other' }, '1. d4 d5 0-1'))
+  const site = await provider(t, oneMonth(chesscom(1, { TimeControl: '60' }, { time_class: 'blitz' }), chesscom(2, { Black: 'Other' })))
   const importer = open(t, dir, { fetch: site.fetch })
   const { run } = await importer.run({ kind: 'chesscom', username: 'ada' })
   assert.deepEqual(reasons(run.skipped), { duplicate: 1, idConflict: 1 })
   importer.close()
-  const db = new DatabaseSync(join(dir, 'games.sqlite'))
-  try {
-    assert.equal(db.prepare("SELECT moves FROM game WHERE white = 'Other'").get().moves, 'd4 d5')
-  } finally { db.close() }
+  assert.deepEqual(players(dir), [['Ada', 'Bo', 3], ['Ada', 'Other', 1]])
+  assert.deepEqual(readTable(dir).map(({ moves, time_control, speed }) => [moves, time_control, speed]),
+    [['f3 e5 g4 Qh4', '60', 'blitz'], ['d4 d5', null, null]], 'The site’s own speed outranks the clock')
   const again = await importText(t, dir, pgn({ TimeControl: '300' }))
   assert.equal(again.games, 3)
 })
@@ -247,22 +279,75 @@ test('an API duplicate adds missing rematch details without replacing saved game
 test('a linked game acquires missing players and date before an unlinked copy arrives', async t => {
   const dir = await profile(t)
   await importText(t, dir, pgn({ Link: chesscomUrl(7), Date: '????.??.??', White: '?' }))
-  const site = await provider(t, ({ json, url }) => url.endsWith('/archives')
-    ? json({ archives: [archive('2020/01')] })
-    : json({ games: [chesscom(7)] }))
-  const importer = open(t, dir, { fetch: site.fetch })
-  await importer.run({ kind: 'chesscom', username: 'ada' })
-  importer.close()
+  await importAs(t, dir, 'Ada', chesscom(7).pgn)
   const { games, run } = await importText(t, dir, pgn())
   assert.deepEqual([games, reasons(run.skipped)], [1, { duplicate: 1 }])
+  assert.deepEqual(players(dir), [['Ada', 'Bo', 3]])
 })
 
-test('local times distinguish rematches and equivalent promotions match', async t => {
-  const promotion = '1. a4 h5 2. a5 h4 3. a6 h3 4. axb7 hxg2 5. bxa8=Q 0-1'
-  const data = pgn({ Time: '01:00:00' }) + pgn({ Time: '02:00:00' }) +
-    pgn({ StartTime: '03:00:00' }) + pgn({}, promotion) + pgn({}, promotion.replace('=Q', 'Q'))
-  const { games, run } = await importText(t, await profile(t), data)
-  assert.deepEqual([games, reasons(run.skipped)], [4, { duplicate: 1 }])
+test('tags and moves on one line keep every game whole', async t => {
+  const game = (White, tags, moves) => pgn({ Event: White + ' Open', White, ...tags }, moves).trimEnd()
+  const inline = White => game(White).replaceAll('\n', '')
+  const tagText = '1. f3 {0-1[Event "Fake"][White "Cy"]} e5 ; 0-1[Event "Fake"]\n% 0-1[Event "Fake"]\n2. g4 {open\n0-1[Event "Fake"] 1. e4\n} Qh4# 0-1'
+  const cases = [
+    [game('A') + game('B') + game('C'), ['A', 'B', 'C'], {}],
+    [game('A') + '\ufeff' + game('B') + ' {end}' + game('C'), ['A', 'B', 'C'], {}],
+    [game('A', { Round: 1 }) + game('A', { Round: 2 }) + game('A', { Round: 2 }), ['A', 'A'], { duplicate: 1 }],
+    [game('A', { Result: '1-0' }) + game('B', {}, '1. f3 e5') + game('C'), ['C'], { resultConflict: 1, cutOff: 1 }],
+    [game('A').replace('\n\n', ' ') + '\n\n' + inline('B') + '\n' + inline('C').replace('1. ', '{note} 1. '), ['A', 'B', 'C'], {}],
+    [game('Long', { Note: 'x'.repeat(1100) }).replace('\n\n', ' '), ['Long'], {}],
+    [inline('A').replace(mate, '') + inline('B'), ['B'], { noMoves: 1 }],
+    [inline('A') + inline('B') + game('C'), ['A', 'B', 'C'], {}],
+    [pgn({}, '1. e4 {never closed') + inline('B'), ['B'], { cutOff: 1 }],
+    [game('A', {}, tagText), ['A'], {}],
+    [game('A "B"] {C'), ['A "B"] {C'], {}],
+    [game('A', { Site: 'Cup [Section "A"] Final' }), ['A'], {}],
+    [game('A', { Site: 'Cup [Section "A"] Final' }).replace(']\n[Site', '] [Site'), ['A'], {}],
+    [game('A').replace('Qh4#', 'Qh4# {note\n[%clk 0:01]}') + game('B'), ['A', 'B'], {}],
+    [inline('C').replace('f3', 'f3 {note [%clk 0:01]\n}'), ['C'], {}]
+  ]
+  for (const [text, names, skipped] of cases) {
+    for (const file of [text, text.replaceAll('\n', '\r\n')]) {
+      const dir = await profile(t)
+      const { run } = await importText(t, dir, file)
+      assert.deepEqual([run.state, players(dir).map(([white]) => white), reasons(run.skipped)], ['done', names, skipped], text)
+      for (const { white, moves, pgn } of readTable(dir)) {
+        assert.ok(text.replace(/^%.*\n/gm, '').includes(pgn.trim()), pgn)
+        assert.deepEqual([moves, pgn.match(/\[Event "(.*?) Open"\]/)?.[1]], ['f3 e5 g4 Qh4', white])
+      }
+    }
+  }
+})
+
+test('a promotion is saved only as the piece the file names', async t => {
+  const game = (move, i) => pgn({ White: move, Round: i }, `1. d4 e5 2. dxe5 d6 3. exd6 a6 4. dxc7 h6 5. ${move} Rxb8 0-1`)
+  const named = {
+    'cxb8=Q': 'Q', 'cxb8(Q)!': 'Q', 'cxb8=(Q)': 'Q', 'c7xb8(Q)': 'Q', cxb8Q: 'Q', 'cxb8=q': 'Q', 'cxb8=Qch': 'Q',
+    'cxb8=N': 'N', 'cxb8(N)': 'N', 'cxb8=R': 'R', 'cxb8(B)': 'B'
+  }
+  const unclear = ['cxb8', 'cxb8=D', 'c7xb8', 'c7b8', 'cxb8=K', 'cxb8==Q', 'cxb8=NQ', 'cxb8=N=Q', 'cxb8 (Q)', 'cxb8 {=Q}']
+  const novelty = pgn({ White: 'Novelty' }, '1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. O-O Nf6 5. Re1 O-O 6. Kh1(N) Re8(N) 0-1')
+  const dir = await profile(t)
+  const { run } = await importText(t, dir, [...Object.keys(named), ...unclear].map(game).join('') + novelty)
+  assert.deepEqual(readTable(dir).map(({ white, moves }) => [white, moves.match(/=(.)/)?.[1]]),
+    [...Object.entries(named), ['Novelty', undefined]])
+  assert.deepEqual(reasons(run.skipped), { illegal: unclear.length })
+})
+
+test('a file cut inside its final result is reported as cut short', async t => {
+  const draw = marker => pgn({ White: 'Draw', Result: '1/2-1/2' }, '1. e4 e5 ' + marker)
+  const cases = [
+    ...['0', '0-', '1', '1-', '1/', '1/2', '1/2-', '1/2-1', '1/2-1/'].map(marker =>
+      [pgn() + draw(marker).trimEnd(), 'partial', 1, { cutOff: 1 }]),
+    [pgn() + draw('1/2-1/2').trimEnd(), 'done', 2, {}],
+    [draw('1/2 e4 1/2-1/2').trimEnd(), 'done', 0, { unreadable: 1 }],
+    [draw('1/2') + pgn(), 'done', 1, { unreadable: 1 }],
+    [pgn({}, mate + ' 0-1 1/2').trimEnd(), 'done', 0, { unreadable: 1 }]
+  ]
+  for (const [text, state, imported, skipped] of cases) {
+    const { run } = await importText(t, await profile(t), text)
+    assert.deepEqual([run.state, run.imported, reasons(run.skipped)], [state, imported, skipped], text)
+  }
 })
 
 test('oversized games do not swallow later headerless games', async t => {
@@ -270,25 +355,13 @@ test('oversized games do not swallow later headerless games', async t => {
     '1. e4 e5{' + 'x'.repeat(2 << 20) + '}0-1', '1. d4 {' + 'chunk\n'.repeat(200000) + '} d5 0-1']) {
     const { games, run } = await importText(t, await profile(t),
       moves + ' {end}\n1. e4 e5 1-0\n1. f3 e5 2. g4 Qh4# 0-1\n')
-    assert.deepEqual([games, reasons(run.skipped)], [2, { oversized: 1 }])
+    assert.deepEqual([games, reasons(run.skipped)], [0, { noPlayer: 2, oversized: 1 }])
   }
 })
 
 test('a truncated final header leaves the file available for retry', async t => {
   const { games, run } = await importText(t, await profile(t), pgn() + '[Event "Synth')
   assert.deepEqual([games, run.state, states(run)], [1, 'partial', ['truncated']])
-})
-
-test('invalid provider metadata cannot be mistaken for a variant', async t => {
-  for (const kind of ['chesscom', 'lichess']) {
-    const site = await provider(t, ({ json, url, stream }) => {
-      if (kind === 'lichess') return stream().end(ndjson({ variant: null, error: 'failed' }))
-      if (url.endsWith('/archives')) return json({ archives: [archive('2020/01')] })
-      json({ games: [{ rules: null, error: 'failed' }] })
-    })
-    const { run } = await open(t, await profile(t), { fetch: site.fetch }).run({ kind, username: 'ada' })
-    assert.deepEqual([run.state, reasons(run.skipped)], ['partial', { unreadable: 1 }])
-  }
 })
 
 test('Chess.com months load one at a time from fixed routes, and a retry fills the gaps', async t => {
@@ -303,7 +376,7 @@ test('Chess.com months load one at a time from fixed routes, and a retry fills t
     if (url.endsWith('/2020/02')) return healthy ? json({ games: [chesscom(3)] }) : json('{"games":[{"url":')
     return json({ games: [
       chesscom(4, { TimeControl: '1/86400' }, { url: 'https://www.chess.com/game/daily/4' }),
-      chesscom(5, {}, { white: { result: 'win' }, black: { result: 'resigned' } }), ...(healthy ? [] : [null, {}])
+      chesscom(5, {}, { white: { result: 'win' }, black: { result: 'resigned' } }), ...(healthy ? [] : [null, {}, { rules: null }])
     ] })
   })
   const importer = open(t, dir, { fetch: site.fetch })
@@ -318,12 +391,13 @@ test('Chess.com months load one at a time from fixed routes, and a retry fills t
   assert.deepEqual(states(first.run), ['badResponse', 'badResponse', 'badResponse', 'done'])
   assert.equal(first.run.units[2].label, 'February 2020')
   assert.deepEqual([first.run.imported, first.games], [3, 3])
-  assert.deepEqual(reasons(first.run.skipped), { duplicate: 1, resultConflict: 1, variant: 1, unreadable: 2 })
+  assert.deepEqual(reasons(first.run.skipped), { duplicate: 1, resultConflict: 1, variant: 1, unreadable: 3 })
 
   healthy = true
   const second = await importer.again()
   assert.deepEqual([second.run.state, second.run.imported, second.games], ['done', 1, 4])
   assert.equal(second.run.skipped.duplicate, 4)
+  assert.deepEqual(players(dir), Array(4).fill(['Ada', 'Bo', 1]))
 })
 
 test('Chess.com reports a missing player, a redirect and a lost connection without guessing', async t => {
@@ -345,7 +419,7 @@ test('Chess.com reports a missing player, a redirect and a lost connection witho
 })
 
 test('Lichess streams one bounded record at a time and reports damage', async t => {
-  const good = ndjson(lichess('aaaaaaaa'), lichess('bbbbbbbb'))
+  const good = ndjson(lichess('aaaaaaaa', { White: 'ada_1' }), lichess('bbbbbbbb', { White: 'Bo', Black: 'Ada_1' }))
   const cases = [
     [good, 'done', 'done', 2, {}],
     [good.trimEnd(), 'done', 'done', 2, {}],
@@ -355,13 +429,15 @@ test('Lichess streams one bounded record at a time and reports damage', async t 
     ['{"id":\n' + good, 'partial', 'badResponse', 2, { unreadable: 1 }],
     [ndjson({ id: 'x'.repeat(2 << 20) }) + good, 'done', 'done', 2, { oversized: 1 }],
     [ndjson(lichess('dddddddd', { Variant: 'Atomic' }, { variant: 'atomic' }), lichess('eeeeeeee', {}, { variant: 'fromPosition' }),
-      lichess('ffffffff', {}, { status: 'aborted', winner: undefined }), lichess('gggggggg', {}, { winner: 'white' }), {}, 7) + good,
-      'partial', 'badResponse', 2, { variant: 1, customStart: 1, unfinished: 1, resultConflict: 1, unreadable: 2 }]
+      lichess('ffffffff', {}, { status: 'aborted', winner: undefined }), lichess('gggggggg', {}, { winner: 'white' }), {}, { variant: null }, 7) + good,
+      'partial', 'badResponse', 2, { variant: 1, customStart: 1, unfinished: 1, resultConflict: 1, unreadable: 3 }]
   ]
   for (const [body, state, unit, imported, skipped] of cases) {
     const site = await provider(t, ({ stream }) => stream().end(body))
-    const { run } = await open(t, await profile(t), { fetch: site.fetch }).run({ kind: 'lichess', username: 'Ada_1' })
+    const dir = await profile(t)
+    const { run } = await open(t, dir, { fetch: site.fetch }).run({ kind: 'lichess', username: 'Ada_1' })
     assert.deepEqual([run.state, run.units[0].state, run.imported, reasons(run.skipped)], [state, unit, imported, skipped])
+    assert.deepEqual(readTable(dir).map(({ user_sides }) => user_sides), [1, 2].slice(0, imported))
     assert.deepEqual(site.urls(), ['/api/games/user/Ada_1?pgnInJson=true&ongoing=false&finished=true'])
     assert.equal(site.requests[0].headers.accept, 'application/x-ndjson')
   }
@@ -453,7 +529,7 @@ test('a crash leaves consistent totals marked interrupted', async t => {
   const large = join(dir, 'large.pgn')
   await writeFile(large, Array.from({ length: 6000 }, (_, i) => pgn({ White: 'Player ' + i })).join(''))
   const crashed = open(t, dir)
-  crashed.start({ kind: 'pgn', files: [large] })
+  crashed.start({ kind: 'pgn', player: 'Bo', files: [large] })
   while (!crashed.status().run.imported) await sleep(1)
   const copy = await profile(t)
   const db = new DatabaseSync(join(dir, 'games.sqlite'))
@@ -467,16 +543,14 @@ test('a crash leaves consistent totals marked interrupted', async t => {
 
   const finished = await crashed.finish()
   assert.deepEqual([finished.run.state, finished.run.imported, finished.games], ['done', 6000, 6000])
-  const again = await crashed.again()
-  assert.deepEqual([again.run.imported, again.run.skipped.duplicate, again.games], [0, 6000, 6000])
 })
 
 test('a blocked library reports a storage failure and recovers', async t => {
   const dir = await profile(t)
   const db = new DatabaseSync(join(dir, 'games.sqlite'))
   databases.add(() => db.isOpen && db.close())
-  const site = await provider(t, ({ stream }) => {
-    db.exec('BEGIN IMMEDIATE')
+  const site = await provider(t, ({ stream, attempt }) => {
+    if (attempt === 1) db.exec('BEGIN IMMEDIATE')
     stream().end(ndjson(lichess('aaaaaaaa')))
   })
   const importer = open(t, dir, { fetch: site.fetch })
@@ -484,8 +558,289 @@ test('a blocked library reports a storage failure and recovers', async t => {
   assert.deepEqual([blocked.run.state, states(blocked.run), blocked.run.imported, blocked.games], ['partial', ['storage'], 0, 0])
   assert.throws(() => importer.retry())
   db.exec('ROLLBACK')
-  const db2 = await provider(t, ({ stream }) => stream().end(ndjson(lichess('aaaaaaaa'))))
-  importer.close()
-  const recovered = await open(t, dir, { fetch: db2.fetch }).run({ kind: 'lichess', username: 'ada' })
+  const recovered = await importer.again()
   assert.deepEqual([recovered.run.state, recovered.games], ['done', 1])
+})
+
+test('a PGN request needs a player name that could identify someone', () => {
+  const start = player => parseRequest({ kind: 'start', source: { kind: 'pgn', player, files: ['C:/private.pgn'], username: 'ada' } })
+  assert.deepEqual(start('  Łukasz van  Bo '), { kind: 'start', source: { kind: 'pgn', player: 'Łukasz van  Bo' } })
+  for (const player of [undefined, null, 7, '', ' \t ', '?', '-', '...', 'N.N.', 'nn', 'Unknown', 'Anonymous',
+    'Ada\0Bo', 'Ada\nBo', 'Ada\rBo', 'Ada\u2028Bo', 'x'.repeat(201)]) {
+    assert.throws(() => start(player), String(player))
+  }
+})
+
+test('a PGN game is saved with the side that carries the exact player name', async t => {
+  const dir = await profile(t)
+  const { run } = await importAs(t, dir, ' zoë  VAN bo ',
+    pgn({ White: 'Zoë van Bo' }) + pgn({ White: 'Cy', Black: 'ZOE\u0308 van   Bo' }) + pgn({ White: 'Zoë van Bo', Black: 'Zoë van Bo' }),
+    pgn({ White: 'Zoe van Bo' }) + pgn({ White: 'Zoë van Bo Jr' }) + pgn({ White: 'Bo, Zoë van' })
+      + pgn({ White: '?', Black: null }) + mate + ' 0-1\n' + pgn({ White: 'Zoë van Bo' }).replace('[Black', '[white "Cy"]\n[Black'))
+  assert.deepEqual(readTable(dir).map(({ user_sides }) => user_sides), [1, 2, 3])
+  assert.deepEqual([run.imported, reasons(run.skipped)], [3, { noPlayer: 5, playerConflict: 1 }])
+})
+
+test('PGN player names survive Windows-1252, Latin-1 and UTF-8 exports', async t => {
+  const dir = await profile(t)
+  const encoded = tags => Buffer.from(pgn(tags), 'latin1')
+  const { run } = await importAs(t, dir, 'Žiga O’Neil',
+    encoded({ White: '\x8eiga O\x92Neil', Black: 'Jönsson' }),
+    encoded({ White: '\x8cuvre', Black: '\x8eiga O\x92Neil' }),
+    Buffer.from(pgn({ White: 'Žiga O’Neil', Black: 'Šárka' })))
+  assert.deepEqual([run.imported, reasons(run.skipped)], [3, {}])
+  assert.deepEqual(players(dir), [
+    ['Žiga O’Neil', 'Jönsson', 1], ['Œuvre', 'Žiga O’Neil', 2], ['Žiga O’Neil', 'Šárka', 1]
+  ])
+})
+
+test('a repeated placeholder cannot carry a name over from an incomplete header', async t => {
+  for (const color of ['White', 'Black']) {
+    const dir = await profile(t)
+    const extra = (a, b) => '[' + color + ' "' + a + '"]\n\n' + pgn({ Event: null, [color]: b })
+    const { run } = await importAs(t, dir, 'Ada', extra('Ada', '?') + extra('Unknown', 'Ada'))
+    assert.deepEqual([players(dir), reasons(run.skipped)], [[], { playerConflict: 2 }])
+  }
+})
+
+test('a placeholder name gives way to the real name in a later copy', async t => {
+  const dir = await profile(t)
+  const copies = ['?', '-', 'NN', 'N.N.', 'Unknown', 'Anonymous', 'Ada'].map(White => pgn({ Link: chesscomUrl(1), White }))
+  const { run } = await importText(t, dir, copies.join(''))
+  assert.deepEqual([players(dir), reasons(run.skipped)], [[['Ada', 'Bo', 2]], { duplicate: 6 }])
+})
+
+test('provider games are saved only when every source agrees on the requested player', async t => {
+  const swapped = { White: 'Bo', Black: 'Ada' }
+  const bare = { White: null, Black: '?' }
+  const cases = [
+    [['Ada', 'Bo'], {}, ['Ada', 'Bo', 1]],
+    [['Bo', 'ADA'], swapped, ['Bo', 'ADA', 2]],
+    [['Ada', 'Bo'], bare, ['Ada', 'Bo', 1]],
+    [[], swapped, ['Bo', 'Ada', 2]],
+    [[undefined, 'Bo'], {}, ['Ada', 'Bo', 1]],
+    [['Ada', 'Bo'], swapped, 'playerConflict'],
+    [['Ada', 'Bo'], { Black: 'Cy' }, 'playerConflict'],
+    [[], { White: 'Ada"]\n[White "?' }, 'playerConflict'],
+    [[], { White: 'Bo', Black: '?"]\n[Black "Ada' }, 'playerConflict'],
+    [['Bo'], {}, 'playerConflict'],
+    [['Ada', 'Ada'], bare, 'playerConflict'],
+    [['Cy', 'Bo'], { White: 'Cy' }, 'noPlayer'],
+    [[], bare, 'noPlayer']
+  ]
+  const records = {
+    chesscom: ([white, black], tags) => chesscom(1, tags, {
+      white: { username: white, result: 'checkmated' }, black: { username: black, result: 'win' }
+    }),
+    lichess: ([white, black], tags) => lichess('aaaaaaaa', tags, { players: { white: user(white), black: user(black) } })
+  }
+  async function importOne(kind, game, username = 'aDa') {
+    const site = await provider(t, kind === 'lichess' ? ({ stream }) => stream().end(ndjson(game)) : oneMonth(game))
+    const dir = await profile(t)
+    const importer = open(t, dir, { fetch: site.fetch })
+    const { run } = await importer.run({ kind, username })
+    importer.close()
+    return [run.state, players(dir), reasons(run.skipped)]
+  }
+  for (const [kind, record] of Object.entries(records)) {
+    for (const names of [[], ['RooK', 'Bo'], ['Rook', 'Bo']]) {
+      const [, saved] = await importOne(kind, record(names, { White: 'RooK' }), 'Rook')
+      assert.deepEqual(saved, [], kind + ' must not turn the Kelvin sign into an account letter')
+    }
+    const label = ([names, tags]) => [kind, ...names, JSON.stringify(tags)].join(' ')
+    const actual = await Promise.all(cases.map(async ([names, tags]) => [label([names, tags]), await importOne(kind, record(names, tags))]))
+    assert.deepEqual(actual, cases.map(([names, tags, expected]) => [label([names, tags]),
+      Array.isArray(expected) ? ['done', [expected], {}] : ['done', [], { [expected]: 1 }]]))
+  }
+  const game = lichess('aaaaaaaa', {}, { players: { white: { user: { name: 'Ada', id: 'cy' } } } })
+  assert.deepEqual(await importOne('lichess', game), ['done', [], { playerConflict: 1 }], 'A Lichess name and ID must agree')
+})
+
+test('copies imported under both player names add up to both sides', async t => {
+  const linked = pgn({ Link: chesscomUrl(7) })
+  for (const [first, second] of [[linked, linked], [linked, pgn()], [pgn(), linked], [pgn(), pgn()]]) {
+    const dir = await profile(t)
+    for (const [player, text, sides] of [['Bo', first, 2], ['Bo', first, 2], ['Ada', second, 3], ['Bo', second, 3]]) {
+      await importAs(t, dir, player, text)
+      assert.deepEqual(players(dir), [['Ada', 'Bo', sides]])
+    }
+  }
+})
+
+test('a known game ID with a different player leaves the saved game alone', async t => {
+  const dir = await profile(t)
+  await importAs(t, dir, 'Ada', pgn({ Link: chesscomUrl(7), Black: '?', Date: null, Round: null }))
+  const saved = readTable(dir)
+  const clash = await importAs(t, dir, 'Bo', pgn({ Link: chesscomUrl(7), White: 'Cy', Round: '4', TimeControl: '60' }))
+  assert.deepEqual([reasons(clash.run.skipped), readTable(dir)], [{ idConflict: 1 }, saved])
+  assert.deepEqual(players(dir), [['Ada', '?', 1]])
+  const copy = await importAs(t, dir, 'Bo', pgn({ Link: chesscomUrl(7), White: '?' }))
+  assert.deepEqual([reasons(copy.run.skipped), players(dir)], [{ duplicate: 1 }, [['Ada', 'Bo', 3]]])
+})
+
+test('incomplete copies cannot move a known player to the opposite side', async t => {
+  for (const [one, other] of [['White', 'Black'], ['Black', 'White']]) {
+    const dir = await profile(t)
+    const partial = color => pgn({ Link: chesscomUrl(7), White: '?', Black: '?', [color]: 'Ada' })
+    await importAs(t, dir, 'Ada', partial(one))
+    const saved = readTable(dir)
+    const clash = await importAs(t, dir, 'Ada', partial(other))
+    assert.deepEqual([reasons(clash.run.skipped), readTable(dir)], [{ idConflict: 1 }, saved])
+  }
+})
+
+test('an explicit two-sided game and partial copies agree in either order', async t => {
+  const both = pgn({ Link: chesscomUrl(8), Black: 'Ada' })
+  for (const color of ['White', 'Black']) {
+    const partial = pgn({ Link: chesscomUrl(8), Black: 'Ada', [color]: '?' })
+    for (const [first, second] of [[both, partial], [partial, both]]) {
+      const dir = await profile(t)
+      await importAs(t, dir, 'Ada', first)
+      const { run } = await importAs(t, dir, 'Ada', second)
+      assert.deepEqual([players(dir), reasons(run.skipped)], [[['Ada', 'Ada', 3]], { duplicate: 1 }])
+    }
+  }
+})
+
+test('a completed linked record joins the matching unlinked copy but keeps rematches', async t => {
+  const Link = chesscomUrl(10)
+  for (const missing of [{ Date: null }, { Black: '?' }]) {
+    for (const reverse of [false, true]) {
+      const dir = await profile(t)
+      const linked = ['Ada', pgn({ Link, ...missing, Round: '1' })]
+      const annotated = pgn({ Round: '1', TimeControl: '300' }, '1. f3 {[%clk 0:04:57] note} e5 2. g4 Qh4# 0-1')
+      const unlinked = ['Bo', annotated + pgn({ Round: '2' })]
+      for (const [name, text] of reverse ? [unlinked, linked] : [linked, unlinked]) {
+        await importAs(t, dir, name, text)
+      }
+      await importAs(t, dir, 'Ada', pgn({ Link }))
+      const rows = readTable(dir).sort((a, b) => a.round.localeCompare(b.round))
+      assert.deepEqual(rows.map(row => [row.round, row.time_control, row.provider_id, row.user_sides]),
+        [['1', '300', 'chesscom:live:10', 3], ['2', null, null, 2]])
+      assert.equal(rows[0].pgn.trim(), linked[1].trim())
+      assert.deepEqual(readTable(dir, 'merged_pgn').map(row => [row.game_id, row.source, row.pgn.trim()]),
+        [[rows[0].id, 'pgn', annotated.trim()]])
+    }
+  }
+})
+
+test('an interrupted merge restores both original games and their sides', async t => {
+  const dir = await profile(t)
+  const Link = chesscomUrl(13)
+  await importAs(t, dir, 'Ada', pgn({ Link, Black: '?' }))
+  await importAs(t, dir, 'Bo', pgn())
+  const before = readTable(dir)
+  const db = new DatabaseSync(join(dir, 'games.sqlite'))
+  try {
+    db.exec("CREATE TRIGGER blocked AFTER DELETE ON game BEGIN SELECT RAISE(ABORT, 'blocked'); END")
+    await importAs(t, dir, 'Ada', pgn({ Link }))
+    assert.deepEqual(readTable(dir), before)
+    assert.deepEqual(readTable(dir, 'merged_pgn'), [])
+    db.exec('DROP TRIGGER blocked')
+    await importAs(t, dir, 'Ada', pgn({ Link }))
+    assert.deepEqual(players(dir), [['Ada', 'Bo', 3]])
+    assert.equal(readTable(dir, 'merged_pgn').length, 1)
+  } finally { db.close() }
+})
+
+test('contradictory rematch details cannot collapse two saved games', async t => {
+  const Link = chesscomUrl(12)
+  for (const [field, first, second] of [
+    ['StartTime', '10:00:00', '11:00:00'], ['Round', '1', '2'], ['TimeControl', '60', '300'],
+    ['Date', '2020.01.01', '2020.01.02']
+  ]) {
+    const dir = await profile(t)
+    await importAs(t, dir, 'Ada', pgn({ Link, Black: '?', [field]: first }))
+    await importAs(t, dir, 'Bo', pgn({ [field]: first }))
+    await importAs(t, dir, 'Ada', pgn({ Link, [field]: second }))
+    assert.deepEqual(readTable(dir).map(row => [row.provider_id, row.user_sides]),
+      [['chesscom:live:12', 1], [null, 2]], field)
+  }
+})
+
+test('a copy without a round cannot change either of two possible rematches', async t => {
+  const dir = await profile(t)
+  await importAs(t, dir, 'Bo', pgn({ Round: '1' }) + pgn({ Round: '2' }))
+  await importAs(t, dir, 'Ada', pgn() + pgn())
+  assert.deepEqual(readTable(dir).map(row => [row.round, row.user_sides]), [['1', 2], ['2', 2], [null, 1]])
+  const linked = await profile(t)
+  await importAs(t, linked, 'Bo', pgn({ Link: chesscomUrl(1) }) + pgn({ Link: chesscomUrl(2) }))
+  await importAs(t, linked, 'Ada', pgn() + pgn())
+  assert.deepEqual(readTable(linked).map(row => row.user_sides), [2, 2, 1])
+})
+
+test('a new game ID cannot be assigned to an arbitrary rematch', async t => {
+  const dir = await profile(t)
+  const linked = pgn({ Link: chesscomUrl(11) })
+  await importAs(t, dir, 'Bo', pgn({ Round: '1' }) + pgn({ Round: '2' }))
+  await importAs(t, dir, 'Ada', linked + linked)
+  assert.deepEqual(readTable(dir).map(row => [row.round, row.provider_id, row.user_sides]),
+    [['1', null, 2], ['2', null, 2], [null, 'chesscom:live:11', 1]])
+})
+
+test('a linked game with two possible rematches never absorbs either one', async t => {
+  const dir = await profile(t)
+  const Link = chesscomUrl(11)
+  await importAs(t, dir, 'Ada', pgn({ Link, Date: null }))
+  await importAs(t, dir, 'Bo', pgn({ Round: '1' }) + pgn({ Round: '2' }))
+  await importAs(t, dir, 'Ada', pgn({ Link }))
+  assert.deepEqual(readTable(dir).map(row => [row.round, row.user_sides]), [[null, 1], ['1', 2], ['2', 2]])
+})
+
+test('linked copies check both names and ignore case before combining sides', async t => {
+  const dir = await profile(t)
+  const Link = chesscomUrl(9)
+  await importAs(t, dir, 'Ada', pgn({ Link }))
+  const saved = readTable(dir)
+  for (const color of ['White', 'Black']) {
+    const { run } = await importAs(t, dir, 'Cy', pgn({ Link, [color]: 'Cy' }))
+    assert.deepEqual([readTable(dir), reasons(run.skipped)], [saved, { idConflict: 1 }])
+  }
+  await importAs(t, dir, 'bo', pgn({ Link, White: 'ADA', Black: 'BO' }))
+  assert.deepEqual(players(dir), [['Ada', 'Bo', 3]])
+})
+
+test('versions 0 through 2 are refused without changing the file', async t => {
+  const file = join(await profile(t), 'games.sqlite')
+  for (const version of [0, 1, 2]) {
+    const db = new DatabaseSync(file)
+    db.exec("CREATE TABLE IF NOT EXISTS game (pgn TEXT); INSERT INTO game VALUES ('kept')")
+    db.exec('PRAGMA user_version = ' + version)
+    db.close()
+    const before = await readFile(file)
+    assert.throws(() => openLibrary(file).close(), /Unknown library version/)
+    assert.deepEqual(await readFile(file), before)
+  }
+})
+
+test('a locked, damaged or newer library is refused without a change', async t => {
+  const dir = await profile(t)
+  const before = await importText(t, dir, pgn())
+  const file = join(dir, 'games.sqlite')
+  const db = new DatabaseSync(file)
+  databases.add(() => db.isOpen && db.close())
+  const contents = () => ['sqlite_schema', 'game', 'latest_run'].map(table => db.prepare('SELECT * FROM ' + table).all())
+  const old = contents()
+  db.exec('PRAGMA user_version = 3; BEGIN IMMEDIATE')
+  assert.throws(() => openLibrary(file).close(), /locked/)
+  db.exec('ROLLBACK')
+  assert.throws(() => openLibrary(file).close(), /shuffle already exists/)
+  assert.deepEqual([db.prepare('PRAGMA user_version').get().user_version, contents()], [3, old])
+  for (const version of [99, -1]) {
+    db.exec('PRAGMA user_version = ' + version)
+    assert.throws(() => openLibrary(file).close(), /Unknown library version/)
+    assert.deepEqual([db.prepare('PRAGMA user_version').get().user_version, contents()], [version, old])
+  }
+  db.exec('DROP TABLE shuffle; PRAGMA user_version = 3')
+  db.close()
+  assert.deepEqual(open(t, dir).status(), before)
+})
+
+test('the library itself rejects a game without a valid side', async t => {
+  const dir = await profile(t)
+  await importText(t, dir, pgn())
+  const db = new DatabaseSync(join(dir, 'games.sqlite'))
+  try {
+    for (const value of ['NULL', 0, 4, -1]) assert.throws(() => db.exec('UPDATE game SET user_sides = ' + value), /constraint/)
+  } finally { db.close() }
 })

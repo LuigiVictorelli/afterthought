@@ -17,16 +17,13 @@ const manifest = Buffer.from(JSON.stringify({ name, productName, version, main, 
 const files = new Map([
   ['Afterthought.exe', `${runtime}/electron.exe`],
   ['resources/app/package.json', manifest],
-  ['resources/app/LICENSE', 'LICENSE'],
-  ['resources/app/build/main.js', 'build/main.js'],
-  ['resources/app/build/import-worker.js', 'build/import-worker.js'],
-  ['resources/app/build/preload.js', 'build/preload.js'],
-  ['resources/app/build/renderer.js', 'build/renderer.js'],
-  ['resources/app/build/index.html', 'build/index.html'],
   ['resources/app/LICENSE-chess.js.txt', 'node_modules/chess.js/LICENSE'],
-  ['resources/app/LICENSE-cm-chessboard.txt', 'node_modules/cm-chessboard/LICENSE'],
-  ['resources/app/src/style.css', 'src/style.css']
+  ['resources/app/LICENSE-cm-chessboard.txt', 'node_modules/cm-chessboard/LICENSE']
 ])
+for (const file of [
+  'LICENSE', 'build/main.js', 'build/import-worker.js', 'build/preload.js', 'build/renderer.js',
+  'build/index.html', 'src/style.css'
+]) files.set(`resources/app/${file}`, file)
 for (const file of [
   'LICENSE', 'LICENSES.chromium.html', 'chrome_100_percent.pak', 'chrome_200_percent.pak',
   'd3dcompiler_47.dll', 'dxcompiler.dll', 'electron_wer.dll', 'ffmpeg.dll', 'icudtl.dat',

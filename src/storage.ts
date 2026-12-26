@@ -1,6 +1,29 @@
 import { DatabaseSync } from 'node:sqlite'
-import { choices, legal, type Attempt, type Choices, type Comparison, type Move, type Scored } from './drill'
-import { game, moves, root } from './position'
+import type { Choices } from './drill'
+import { replay, sample } from './position'
+import type { Evaluation, SavedAttempt, Score } from './practice'
+
+const unplayed: SavedAttempt = {
+  fen: sample.fen, last: null, started: false, first: null, second: null, confidence: null, note: '', finished: null
+}
+
+function writeScore({ unit, value }: Score) {
+  return unit === 'mate' ? '#' + value : (value > 0 ? '+' : '') + (value / 100).toFixed(2)
+}
+function readScore(text: string): Score {
+  const [, mate, pawns] = /^(?:#(-?\d+)|([+-]?\d+\.\d\d))$/.exec(text) ?? []
+  if (mate) return { unit: 'mate', value: Number(mate) }
+  if (pawns) return { unit: 'cp', value: Math.round(Number(pawns) * 100) }
+  throw Error('Invalid analysis')
+}
+
+function readAnalysis(text: string): Evaluation[] {
+  const rows: unknown = JSON.parse(text)
+  if (!Array.isArray(rows) || !rows.length) throw Error('Missing analysis')
+  return rows.map(({ uci, score, line }) => ({
+    uci, score: readScore(score), line: replay(sample.fen, line.split(' ')).map(move => move.uci)
+  }))
+}
 
 export function openStore(file: string) {
   const db = new DatabaseSync(file)
@@ -10,40 +33,28 @@ export function openStore(file: string) {
       confidence INTEGER NOT NULL, note TEXT NOT NULL, analysis TEXT
     ) STRICT
   `)
-
-  function load(): Attempt {
-    const row = db.prepare('SELECT * FROM attempt WHERE root = ?').get(root)
-    if (!row) return { kind: 'ready' }
-    const first = row.first === null ? null : legal(moves, row.first)
-    const second = legal(moves, row.second)
-    const saved = choices(first, second, row.confidence, row.note)
-    if (typeof row.analysis !== 'string') return { kind: 'pending', choices: saved }
-    const scores: unknown = JSON.parse(row.analysis)
-    if (!Array.isArray(scores) || !scores.length) throw Error('Missing analysis')
-    const restore = (move: Move): Scored => {
-      const item: unknown = scores.find(candidate => candidate?.uci === move.uci)
-      if (!item || typeof item !== 'object' || !('line' in item) || typeof item.line !== 'string'
-        || !('score' in item) || typeof item.score !== 'string') throw Error('Invalid analysis')
-      return { ...move, line: item.line, score: item.score }
-    }
-    const best = restore(legal(moves, scores[0]?.uci))
-    return { kind: 'review', result: {
-      ...saved, best, first: first && restore(first), second: restore(second), game: restore(game)
-    } }
-  }
+  const text = (value: unknown) => typeof value === 'string' ? value : null
 
   return {
-    load,
+    load(): SavedAttempt {
+      const row = db.prepare('SELECT * FROM attempt WHERE root = ?').get(sample.fen)
+      return row ? {
+        ...unplayed, started: true, first: text(row.first), second: text(row.second),
+        confidence: Number(row.confidence), note: String(row.note),
+        finished: { played: sample.played, analysis: typeof row.analysis === 'string' ? readAnalysis(row.analysis) : null }
+      } : unplayed
+    },
     save({ first, second, confidence, note }: Choices) {
       db.prepare('INSERT OR REPLACE INTO attempt VALUES (?, ?, ?, ?, ?, NULL)')
-        .run(root, first?.uci ?? null, second.uci, confidence, note)
+        .run(sample.fen, first?.uci ?? null, second.uci, confidence, note)
     },
-    complete(result: Comparison) {
-      const scores = [result.best, result.game, result.second, result.first]
-        .filter(move => move !== null).map(({ uci, score, line }) => ({ uci, score, line }))
-      db.prepare('UPDATE attempt SET analysis = ? WHERE root = ?').run(JSON.stringify(scores), root)
+    complete(analysis: Evaluation[]) {
+      const rows = analysis.map(({ uci, score, line }) => ({
+        uci, score: writeScore(score), line: replay(sample.fen, line).map(move => move.san).join(' ')
+      }))
+      db.prepare('UPDATE attempt SET analysis = ? WHERE root = ?').run(JSON.stringify(rows), sample.fen)
     },
-    reset() { db.prepare('DELETE FROM attempt WHERE root = ?').run(root) },
+    reset() { db.prepare('DELETE FROM attempt WHERE root = ?').run(sample.fen) },
     close() { db.close() }
   }
 }

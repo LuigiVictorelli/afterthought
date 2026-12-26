@@ -3,23 +3,49 @@ import { parentPort, workerData } from 'node:worker_threads'
 import type { Command, Status } from './import'
 import { createImporter } from './importer'
 import { openLibrary } from './library'
+import { localDate, type PracticeRequest } from './practice'
+import type { AttemptCommand } from './practice-store'
+import { createPractice } from './selector'
 
-const { file, userAgent } = workerData as { file: string; userAgent: string }
-const importer = createImporter(openLibrary(file), {
+const { file, userAgent, engine } = workerData as { file: string; userAgent: string; engine: string }
+const library = openLibrary(file)
+const practice = createPractice(library.practice, engine)
+const importer = createImporter(library, {
   fetch, now: Date.now, userAgent, idleLimit: 60_000,
   sleep: (ms, signal) => sleep(ms, undefined, { signal })
 })
 
-function run(command: Command): Status | null {
-  try {
-    if (command.kind === 'start') importer.start(command.source)
-    else if (command.kind !== 'status') importer[command.kind]()
-    return importer.status()
-  } catch {
-    return null
+function run(command: Command): Status {
+  if (command.kind === 'start') importer.start(command.source)
+  else if (command.kind !== 'status') importer[command.kind]()
+  return importer.status()
+}
+
+export type Request =
+  | { kind: 'imports'; command: Command }
+  | { kind: 'practice'; command: PracticeRequest }
+  | { kind: 'attempt'; command: AttemptCommand }
+type Message = { kind: 'close' } | { id: number } & Request
+
+function answer(message: Request) {
+  switch (message.kind) {
+    case 'imports': return run(message.command)
+    case 'practice': return practice.request(message.command)
+    case 'attempt': return library.practice.attempt(message.command, localDate())
   }
 }
 
-parentPort?.on('message', ({ id, command }: { id: number; command: Command }) => {
-  parentPort?.postMessage({ id, status: run(command) })
+parentPort?.on('message', async (message: Message) => {
+  if (message.kind === 'close') {
+    importer.stop()
+    await Promise.all([practice.stop(), importer.finished()])
+    library.close()
+    process.exit(0)
+  }
+  const { id } = message
+  try {
+    parentPort?.postMessage({ id, reply: answer(message) })
+  } catch {
+    parentPort?.postMessage({ id, reply: null })
+  }
 })
