@@ -229,7 +229,7 @@ async function openWindow() {
 
   const { width, height } = screen.getPrimaryDisplay().workAreaSize
   const window = new BrowserWindow({
-    show: false,
+    show: false, enableLargerThanScreen: true,
     width: Math.min(width, 1440), height: Math.min(height, 930),
     minWidth: Math.min(width, 940), minHeight: Math.min(height, 560),
     backgroundColor: '#141414',

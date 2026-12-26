@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,27 @@ const overallLimitMs = 168_000
 const shutdownReserveMs = 10_000
 const testArgs = ['--test', '--import', './scripts/test-progress.mjs']
 
-function stopTree(child) {
+function listTree(root) {
+  const processes = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' })
+    .trim().split('\n').map(row => row.trim().split(/\s+/).map(Number))
+  const tree = [root]
+  for (const parent of tree) {
+    for (const [pid, ppid] of processes) if (ppid === parent) tree.push(pid)
+  }
+  return tree
+}
+
+export function stopTree(child) {
+  if (process.platform !== 'win32') {
+    for (const pid of listTree(child.pid)) {
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch (error) {
+        if (error.code !== 'ESRCH') throw error
+      }
+    }
+    return
+  }
   const taskkill = join(process.env.SystemRoot, 'System32', 'taskkill.exe')
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = spawnSync(taskkill, ['/pid', String(child.pid), '/t', '/f'], {
@@ -24,7 +44,7 @@ function stopTree(child) {
 export async function runTests(executable) {
   const deadline = performance.now() + overallLimitMs - shutdownReserveMs
   const root = mkdtempSync(join(tmpdir(), 'afterthought-tests-'))
-  const env = { ...process.env, TEMP: root, TMP: root }
+  const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
 
   async function run(label, args) {
     const child = spawn(process.execPath, args, { env, stdio: 'inherit' })

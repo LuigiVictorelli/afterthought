@@ -95,6 +95,10 @@ function retryAfter(header: string | null, now: number) {
   return wait > 0 ? Math.ceil(wait) : 0
 }
 
+export function isLocalFile(file: string, platform: string = process.platform) {
+  return platform === 'win32' ? /^[a-z]:[\\/]/i.test(file) : /^\/(?!\/)/.test(file)
+}
+
 export function createImporter(library: Library, network: Network) {
   let run = library.loadRun()
   if (run?.state === 'running') {
@@ -293,15 +297,14 @@ export function createImporter(library: Library, network: Network) {
     }
 
     async function importFiles(files: string[], player: string) {
-      const local = (file: string) => /^[a-z]:[\\/]/i.test(file)
-      const sizes = await Promise.all(files.map(file => local(file) ? stat(file).then(({ size }) => size, () => 0) : 0))
+      const sizes = await Promise.all(files.map(file => isLocalFile(file) ? stat(file).then(({ size }) => size, () => 0) : 0))
       const progress = run.progress = { done: 0, total: sizes.reduce((sum, size) => sum + size, 0) }
       const units = files.map((file): Unit => ({ label: basename(file), state: 'pending' }))
       run.units.push(...units)
       for (const [i, unit] of units.entries()) {
         await scan(unit, async () => {
           const file = files[i]!
-          if (!local(file)) throw new Failed('share')
+          if (!isLocalFile(file)) throw new Failed('share')
           let last: Game | Skip | null = null
           for await (const pgn of splitGames(readLines(readFile(file, progress)))) {
             last = pgn === oversized ? 'oversized' : readGame(pgn, { player })
