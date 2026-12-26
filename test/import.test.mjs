@@ -333,7 +333,7 @@ test('an Event line inside a closed comment stays in its game', async t => {
   const embedded = pgn({ Event: 'Embedded', White: 'Cy' }, '1. d4 d5 1-0').trimEnd()
   const comments = ['1. f3 {note\n[Event "Footnote"]\n} e5 2. g4 Qh4# 0-1', `1. f3 {see\n${embedded}\n} e5 2. g4 Qh4# 0-1`,
     '1. f3 {one\n[Event "A"]\n[Event "B"]} e5 {two\n  [Event "C"] } 2. g4 Qh4# 0-1', mate + ' 0-1 {end\n[Event "Footnote"]\n}',
-    mate + ' {\n[Event "Footnote"] ;} 0-1', '1. f3 {\n[Event "Footnote"] ;}\n{again} e5 2. g4 Qh4# 0-1',
+    mate + ' {\n[Event "Footnote"] ;} 0-1', '1. f3 {\n[Event "Footnote"] ;}\n{again} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"] ; [Event "Other"]}\ne5 2. g4 Qh4# 0-1',
     '1. f3 {\n[Event "Footnote"]\n[%clk 0:01]} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\n% } e5\n2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\nplayed; later} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]} e5 ; see [Event "Other"]\n2. g4 Qh4# 0-1']
   const text = comments.map((moves, i) => pgn({ Round: i }, moves)).join('') + pgn({ White: 'Next' })
   for (const file of [text, text.replaceAll('\n', '\r\n')]) {
@@ -353,6 +353,8 @@ test('an unclosed comment ends at the next game, however later games use comment
   for (const [text, names, skipped] of [
     [inline({ White: 'A' }) + ' ' + inline({ Event: 'Open; Round 2', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
     [pgn({ White: 'A' }).replace('\n', '\n% }\n'), ['A'], { cutOff: 1 }],
+    [pgn({ Site: 'Club "A"', White: 'A' }, '1. f3 ; }\ne5 2. g4 Qh4# 0-1').replace(']\n[Date', '] [Date'), ['A'], { cutOff: 1 }],
+    [pgn({ White: 'A' }).trimEnd() + ' ' + inline({ Event: 'Open; "B"', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), [], { cutOff: 1, unreadable: 1 }],
     [pgn({ White: 'A' }) + '\ufeff% export }\n' + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 1 }],
     [pgn({ White: 'A' }) + pgn({ White: 'B' }, '1. f3 {why} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
     [pgn({ Event: 'Cup {1}', White: 'A' }) + lost + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 2 }],
@@ -461,6 +463,20 @@ test('a PGN game may hold exactly 1 MiB, counted in the bytes of its file', asyn
     assert.equal(latin1.length, bytes)
     const { run } = await importText(t, await profile(t), latin1)
     assert.deepEqual([run.imported, reasons(run.skipped)], [imported, skipped], 'Windows-1252')
+  }
+})
+
+test('games that share a line are measured separately', async t => {
+  const latin1 = text => Buffer.from(text, 'latin1')
+  const [first, next] = [pgn({ White: 'First' }).trimEnd() + ' ', pgn({ Event: 'Été', White: 'Next' })]
+  const accents = sized(recordLimit + 1, 'é').trimEnd() + ' '
+  for (const [text, white, skipped] of [
+    [latin1(first + sized(recordLimit - 1, 'x', { Event: 'Ete', White: 'Next' }).replace('Ete', 'Été')), ['First', 'Next'], {}],
+    [Buffer.concat([Buffer.from(accents), latin1(next)]), ['Next'], { oversized: 1 }]
+  ]) {
+    const dir = await profile(t)
+    const { run } = await importText(t, dir, text)
+    assert.deepEqual([readTable(dir).map(row => row.white), reasons(run.skipped)], [white, skipped])
   }
 })
 

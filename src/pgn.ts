@@ -37,27 +37,26 @@ const results = new Map<string, Claims['winner']>([['1-0', 'white'], ['0-1', 'bl
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const windows1252 = new TextDecoder('windows-1252')
 
-// Lines whose text gains bytes when measured as UTF-8, or loses them with a byte-order mark, carry the difference.
 function decode(line: Buffer): TextLine {
   let text: string
   try {
-    text = utf8.decode(line)
-    if (!text.startsWith('\ufeff')) return text.replace(/\r$/, '')
+    text = utf8.decode(line).replace(/\r$/, '')
   } catch {
-    text = windows1252.decode(line)
+    return { text: windows1252.decode(line).replace(/\r$/, ''), encoding: 'windows-1252' }
   }
-  text = text.replace(/^\ufeff/, '')
-  return { text: text.replace(/\r$/, ''), gained: Buffer.byteLength(text) - line.length }
+  return text.startsWith('\ufeff') ? { text: text.slice(1), encoding: 'marked' } : text
 }
 
 export const oversized = Symbol('oversized')
 const titleLine = /^\s*\[\s*Event\s+"/i
+const tagStart = /\[\s*\w+\s+"/
 const playerTag = /\[\s*(?:White|Black)\s+"/i
 const resultAtEnd = /(?:^|\s)(?:1-0|0-1|1\/2-1\/2|\*)\s*$/
 const tagBlock = /(?:\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]\s*)+/
 const leadingTags = new RegExp(/^\s*/.source + tagBlock.source)
 const tagsOrIgnored = new RegExp(/^%.*|\{[^}]*\}?|;.*/.source + '|' + tagBlock.source, 'g')
-type TextLine = string | { text: string; gained: number }
+// Most lines are plain UTF-8. The others need their encoding to measure a game in the bytes of its file.
+type TextLine = string | { text: string; encoding: 'windows-1252' | 'marked' }
 type Line = TextLine | { oversized: true; endsGame: boolean }
 export const lineText = (line: TextLine) => typeof line === 'string' ? line : line.text
 
@@ -198,15 +197,16 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
   }
 
   function* read(line: TextLine) {
-    let extra = typeof line === 'string' ? 0 : line.gained
+    let mark = typeof line !== 'string' && line.encoding === 'marked' ? -3 : 0
+    const single = typeof line !== 'string' && !mark
     for (const part of separateTags(lineText(line), comment)) {
-      yield* add(part, extra)
-      extra = 0
+      yield* add(part, single ? Buffer.byteLength(part) - part.length : mark)
+      mark = 0
     }
   }
 
-  // An Event line inside a comment is a note if the comment closes before another one opens.
-  // Otherwise the comment was never closed and the line starts the next game.
+  // An Event line inside a comment is a note only if the text clearly shows the comment closing
+  // before another one opens. Otherwise the comment was never closed and the line starts the next game.
   // Hold the lines and read them as that game until a brace settles it.
   let held: TextLine[] = []
   let heldSize = 0
@@ -220,13 +220,14 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
   }
   function isNote(line: string) {
     for (const part of separateTags(line, false)) {
-      // A brace in a remark closed the comment, unless the remark belongs to a game with players.
+      // A brace in a remark closed the comment, unless the remark may belong to a game with players.
       if (closed && !named && titleLine.test(part)) return true
-      const tags = leadingTags.exec(part)?.[0] ?? ''
-      named ||= playerTag.test(tags)
-      const rest = part.slice(tags.length)
+      named ||= playerTag.test(part)
+      const rest = part.replace(leadingTags, '')
       const played = part.startsWith('%') ? '' : rest.split(';', 1)[0]!
       const brace = /[{}]/.exec(played)?.[0]
+      // A tag that does not parse could hide anything.
+      if (tagStart.test(played.split(/[{}]/, 1)[0]!)) return false
       closed ||= !brace && rest.includes('}')
       if (closed && !named && played.trim()) return true
       if (brace) return brace === '}'
