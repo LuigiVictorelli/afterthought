@@ -927,6 +927,12 @@ async function chooseAndCalculate(app) {
   await page.getByRole('button', { name: 'Knight' }).click()
   await page.locator('#calculate').waitFor()
   await page.locator('.pieces [data-square="h7"][data-piece="wp"]').waitFor()
+  await tap('h7', 'g8')
+  await page.getByRole('group', { name: 'Promote to' }).waitFor()
+  await page.getByRole('button', { name: 'Intuitive' }).click()
+  await page.locator('#snapshot').waitFor()
+  assert.equal(await page.locator('#promotion').count(), 0)
+  await page.getByRole('button', { name: 'Continue calculating' }).click()
   await tap('a2', 'a4')
   const writer = new DatabaseSync(join(app.profile, 'games.sqlite'), { timeout: 2000 })
   page.once('close', () => writer.close())
@@ -1458,6 +1464,29 @@ playthrough('Ask checks the plan, keeps chat in the review and cancels Claude on
   await black.tap('d3', 'b4')
   assert.match(await page.locator('#tempo').innerText(), /Nb4$/)
   assert.notEqual(await page.locator('#turn').innerText(), 'Draw')
+  await resize(window, page, [940, 560])
+  for (const [name, line, from, to, piece] of [
+    ['black', 'c5d4 g1h1 d4c3 h1g1 c3c2 g1h1', 'c2', 'd1', 'bn'],
+    ['white', 'a7a5 d4d5 a5a4 d5e6 h7h6 e6f7 g8h7', 'f7', 'f8', 'wn']
+  ]) {
+    await click('home')
+    for (const move of line.split(' ')) await black.tap(move.slice(0, 2), move.slice(2))
+    const surface = page.locator('#surface')
+    const before = await surface.screenshot({ animations: 'disabled' })
+    await black.tap(from, to)
+    await page.getByRole('group', { name: 'Promote to' }).waitFor()
+    await capture('promotion-' + name)
+    const open = await surface.screenshot({ animations: 'disabled' })
+    const hidden = await app.evaluate(({ nativeImage }, images) => {
+      const [a, b] = images.map(png => nativeImage.createFromBuffer(Buffer.from(png, 'base64')).toBitmap())
+      // Edges of a piece that just moved can differ slightly between captures.
+      return a.length !== b.length || a.some((value, i) => Math.abs(value - b[i]) > 48)
+    }, [before, open].map(png => png.toString('base64')))
+    assert.ok(!hidden, `The ${name} promotion picker leaves the whole review board visible`)
+    await page.getByRole('button', { name: 'Knight' }).click()
+    await page.locator(`.pieces [data-square="${to}"][data-piece="${piece}"]`).waitFor()
+  }
+  await resize(window, page, [1366, 768])
   await click('home')
   await black.tap('f6', 'e4')
   await page.locator('#aboutMove').waitFor()
