@@ -10,7 +10,7 @@ import { openLibrary } from '../build/library.js'
 import { readGame } from '../build/pgn.js'
 import { parsePractice, speedFor, verdict, winningChance } from '../build/practice.js'
 import { reviewRows } from '../build/review.js'
-import { weigh } from '../build/engine.js'
+import engine, { weigh } from '../build/engine.js'
 import { createPractice, scanGame } from '../build/selector.js'
 
 const start = filter => ({ kind: 'start', filter })
@@ -169,6 +169,42 @@ const toVersion3 = `
   CREATE INDEX game_pending ON game(played_on DESC, id DESC) WHERE scanned != user_sides;
   PRAGMA user_version = 3;
 `
+
+test('one engine run reuses only complete decisions with the same history and played move', async t => {
+  const line = 'Nf3 Nf6 Nc3 Nc6 e4'
+  const games = [line, line, 'Nf3 Nf6 Nc3 Nc6 d4', 'Nc3 Nc6 Nf3 Nf6 e4']
+    .map((moves, id) => ({ id: id + 1, sides: 1, moves, rank: ranking([], moves) }))
+  const calls = []
+  const saved = []
+  let index = 0
+  let cancel = false
+  t.mock.method(engine, 'withEngine', (_, signal, work) => work(query => {
+    if (cancel && index === 2) void practice.stop()
+    calls.push(games[index].id)
+    return games[index].rank(query)
+  }))
+  const practice = createPractice({
+    select() {}, stocked: () => false, progress: () => ({}),
+    pending: () => games[index], seen: () => new Set([1, 3]),
+    checkpoint: (game, ply, fen, decision) => saved.push(decision),
+    finish() { index++ }
+  }, 'fake')
+  practice.request(start({}))
+  assert.equal((await settle(practice)).state, 'done')
+  assert.deepEqual(saved.map(pick => pick.gameId), [1, 2, 3, 4])
+  assert.deepEqual(saved[1], { ...saved[0], gameId: 2 })
+  assert.deepEqual(calls, [1, 1, 1, 1, 3, 3, 3, 3, 4, 4, 4, 4])
+
+  index = 0
+  calls.length = 0
+  saved.length = 0
+  cancel = true
+  practice.request(start({}))
+  assert.equal((await settle(practice)).state, 'stopped')
+  await practice.stop()
+  assert.equal(calls[0], 1)
+  assert.deepEqual(saved.map(pick => pick.gameId), [1, 2])
+})
 
 test('closing mid-game resumes at the next own ply and a duplicate unlocks just the other side', async t => {
   const library = reopenable(t)

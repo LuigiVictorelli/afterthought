@@ -34,7 +34,7 @@ async function judge(gameId: number, ply: number, move: Move, search: Search, hi
   }
 }
 
-export async function scanGame(store: PracticeStore, game: ScanGame, search: Search, signal: AbortSignal) {
+export async function scanGame(store: PracticeStore, game: ScanGame, search: Search, signal: AbortSignal, openings?: Map<string, Decision>) {
   const board = new Chess()
   const seen = store.seen(game)
   const history: string[] = []
@@ -47,8 +47,12 @@ export async function scanGame(store: PracticeStore, game: ScanGame, search: Sea
     const ply = index + 1
     const side = move.color === 'w' ? userSides.white : userSides.black
     if (!(game.sides & side) || seen.has(ply)) continue
-    const decision = await judge(game.id, ply, move, search, history.slice(0, -1).join(' '))
+    const key = openings && ply <= 16 ? history.join(' ') : ''
+    const cached = key ? openings?.get(key) : undefined
+    let decision = cached ?? await judge(game.id, ply, move, search, history.slice(0, -1).join(' '))
     signal.throwIfAborted()
+    if (typeof cached === 'object') decision = { ...cached, gameId: game.id }
+    if (openings && key && !cached && openings.size < 512) openings.set(key, decision)
     if (store.checkpoint(game, ply, move.before, decision, recaptures(move.san, moves[index - 1])) === 'stale') return
   }
   store.finish(game)
@@ -83,8 +87,9 @@ export function createPractice(store: PracticeStore, engine: string) {
         const first = nextGame(signal)
         if (!first) return
         await withEngine(engine, signal, async search => {
+          const openings = new Map<string, Decision>()
           for (let game: ScanGame | null = first; game; game = nextGame(signal)) {
-            await scanGame(store, game, search, signal)
+            await scanGame(store, game, search, signal, openings)
           }
         })
       } catch (error) {
