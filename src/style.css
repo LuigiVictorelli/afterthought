@@ -1608,35 +1608,15 @@ progress::-webkit-progress-value {
   background: var(--gold);
 }
 
-progress:indeterminate {
-  background: linear-gradient(90deg, #484848 30%, var(--gold) 50%, #484848 70%) 0 0/200% 100%;
-  animation: sweep 1.6s linear infinite;
-}
-
-@keyframes sweep {
-  from {
-    background-position: 100% 0;
-  }
-
-  to {
-    background-position: -100% 0;
-  }
-}
-
-#importProgress:indeterminate {
-  animation: none;
-  background: #484848;
-}
-
-#importProgress:indeterminate::before {
+progress:indeterminate::before {
   content: "";
   display: block;
   height: 100%;
   background: linear-gradient(90deg, #484848 10%, var(--gold), #484848 90%);
-  animation: importSweep 1.6s linear -0.4s infinite;
+  animation: progressSweep 1.6s linear -0.4s infinite;
 }
 
-@keyframes importSweep {
+@keyframes progressSweep {
   from { transform: translateX(-100%); }
   to { transform: translateX(100%); }
 }
@@ -2058,8 +2038,7 @@ body.focusMode {
     transition: none !important;
   }
 
-  progress:indeterminate,
-  #importProgress:indeterminate::before {
+  progress:indeterminate::before {
     animation: none;
   }
 }
