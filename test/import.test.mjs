@@ -463,6 +463,32 @@ test('Lichess streams one bounded record at a time and reports damage', async t 
   assert.deepEqual([states(run), reasons(run.skipped)], [['badResponse'], {}])
 })
 
+test('a retry checks fresh claims, tags and result markers even for the same moves', async t => {
+  const original = lichess('aaaaaaaa')
+  let body = ndjson(original)
+  const site = await provider(t, ({ stream }) => stream().end(body))
+  const dir = await profile(t)
+  const importer = open(t, dir, { fetch: site.fetch })
+  const first = await importer.run({ kind: 'lichess', username: 'Ada' })
+  assert.equal(first.run.imported, 1)
+
+  body = ndjson(
+    original,
+    { ...original, winner: 'white' },
+    { ...original, players: { white: user('Other') } },
+    { ...original, pgn: pgn({ Result: '1-0' }) },
+    { ...original, winner: 'white', pgn: pgn({ Result: '1-0' }, mate + ' 1-0') },
+    { ...original, pgn: pgn({ SetUp: '1' }) },
+    { ...original, pgn: pgn({}, '1. e4 e5 0-1') },
+    lichess('bbbbbbbb', { White: 'Bo', Black: 'Ada' })
+  )
+  const { run } = await importer.again()
+  assert.deepEqual([run.state, run.imported, reasons(run.skipped)], ['done', 1, {
+    duplicate: 1, resultConflict: 3, playerConflict: 1, customStart: 1, idConflict: 1
+  }])
+  assert.deepEqual(players(dir), [['Ada', 'Bo', 1], ['Bo', 'Ada', 2]])
+})
+
 test('only silence times out a long Lichess export', async t => {
   const ids = ['aaaaaaaa', 'bbbbbbbb', 'cccccccc', 'dddddddd', 'eeeeeeee']
   let silent = false
