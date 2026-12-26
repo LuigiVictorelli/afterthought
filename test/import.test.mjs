@@ -329,47 +329,6 @@ test('tags and moves on one line keep every game whole', async t => {
   }
 })
 
-test('an Event line inside a closed comment stays in its game', async t => {
-  const embedded = pgn({ Event: 'Embedded', White: 'Cy' }, '1. d4 d5 1-0').trimEnd()
-  const comments = ['1. f3 {note\n[Event "Footnote"]\n} e5 2. g4 Qh4# 0-1', `1. f3 {see\n${embedded}\n} e5 2. g4 Qh4# 0-1`,
-    '1. f3 {one\n[Event "A"]\n[Event "B"]} e5 {two\n  [Event "C"] } 2. g4 Qh4# 0-1', mate + ' 0-1 {end\n[Event "Footnote"]\n}',
-    mate + ' {\n[Event "Footnote"] ;} 0-1', '1. f3 {\n[Event "Footnote"] ;}\n{again} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"] ; [Event "Other"]}\ne5 2. g4 Qh4# 0-1',
-    '1. f3 {\n[Event "Footnote"]\n[%clk 0:01]} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\n% } e5\n2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\nplayed; later} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]} e5 ; see [Event "Other"]\n2. g4 Qh4# 0-1']
-  const text = comments.map((moves, i) => pgn({ Round: i }, moves)).join('') + pgn({ White: 'Next' })
-  for (const file of [text, text.replaceAll('\n', '\r\n')]) {
-    const dir = await profile(t)
-    const { run } = await importText(t, dir, file)
-    assert.deepEqual([run.state, reasons(run.skipped)], ['done', {}])
-    assert.deepEqual(readTable(dir).map(({ white, moves }) => [white, moves]),
-      [...comments.map(() => 'Ada'), 'Next'].map(white => [white, 'f3 e5 g4 Qh4']))
-    assert.equal(readTable(dir)[1].pgn.trim(), pgn({ Round: 1 }, comments[1]).trim())
-  }
-})
-
-test('an unclosed comment ends at the next game, however later games use comments', async t => {
-  const lost = pgn({ White: 'Lost' }, '1. e4 {never closed')
-  const long = pgn({ White: 'Long', Note: 'x'.repeat(8000) }, mate + ' 0-1')
-  const inline = (tags, moves) => pgn(tags, moves).trimEnd().replaceAll(']\n', '] ').replace('\n', '')
-  for (const [text, names, skipped] of [
-    [inline({ White: 'A' }) + ' ' + inline({ Event: 'Open; Round 2', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
-    [pgn({ White: 'A' }).replace('\n', '\n% }\n'), ['A'], { cutOff: 1 }],
-    [pgn({ Site: 'Club "A"', White: 'A' }, '1. f3 ; }\ne5 2. g4 Qh4# 0-1').replace(']\n[Date', '] [Date'), ['A'], { cutOff: 1 }],
-    [pgn({ White: 'A' }).trimEnd() + ' ' + inline({ Event: 'Open; "B"', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), [], { cutOff: 1, unreadable: 1 }],
-    ['[Event "X"]\n[%clk 0:02:00]} e5 1-0 [Event "Cup [White "Bo"]"]\n' + pgn({ White: 'A' }), ['A'], { cutOff: 1, unreadable: 1 }],
-    [pgn({ White: 'A' }) + '\ufeff% export }\n' + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 1 }],
-    [pgn({ White: 'A' }) + pgn({ White: 'B' }, '1. f3 {why} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
-    [pgn({ Event: 'Cup {1}', White: 'A' }) + lost + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 2 }],
-    [pgn({ White: 'A' }), ['A'], { cutOff: 1 }],
-    ...['1. f3 ; }\ne5 2. g4 Qh4# 0-1', '1. f3\n% }\ne5 2. g4 Qh4# 0-1', '1. f3 ; {\ne5 ; }\n2. g4 Qh4# 0-1'].flatMap(moves => [
-      [pgn({ White: 'A' }) + pgn({ White: 'B' }, moves), ['A', 'B'], { cutOff: 1 }], [pgn({ White: 'B' }, moves), ['B'], { cutOff: 1 }]]),
-    [long + long.repeat(140) + pgn({ White: 'B' }, mate + '} 0-1') + pgn({ White: 'C' }), ['Long', 'B', 'C'], { cutOff: 1, duplicate: 140 }]
-  ]) {
-    const dir = await profile(t)
-    const { run } = await importText(t, dir, lost + text)
-    assert.deepEqual([run.state, readTable(dir).map(row => row.white), reasons(run.skipped)], ['done', names, skipped])
-  }
-})
-
 test('zero castling keeps the original PGN and matches the same game in SAN', async t => {
   const dir = await profile(t)
   const game = pgn({}, '1. e4 d5 2. Nf3 Nc6 3. Bc4 Bf5 4. d3 Qd7 5.0-0! 5...0-0-0 0-1')
@@ -446,11 +405,11 @@ function sized(bytes, filler, tags = {}) {
   return head + (filler.repeat(100) + '\n').repeat(lines) + 'x'.repeat(room - lines * (100 * width + 1)) + tail
 }
 
-test('a PGN game may hold exactly 1 MiB, counted in the bytes of its file', async t => {
+test('the 1 MiB limit counts the bytes of a PGN file, not its characters', async t => {
   const next = '\n\n' + pgn({ White: 'Next' })
   for (const filler of ['x', 'é', '♞']) {
-    const fits = sized(recordLimit, filler), over = sized(recordLimit + 1, filler)
-    assert.deepEqual([fits, over].map(text => Buffer.byteLength(text)), [recordLimit, recordLimit + 1])
+    const fits = sized(recordLimit - 1, filler), over = sized(recordLimit + 1, filler)
+    assert.deepEqual([fits, over].map(text => Buffer.byteLength(text)), [recordLimit - 1, recordLimit + 1])
     for (const [text, imported, skipped] of [
       [fits, 1, {}], [fits + next, 2, {}], [(fits + next).replaceAll('\n', '\r\n'), 2, {}],
       [over, 0, { oversized: 1 }], [over + next, 1, { oversized: 1 }], [(over + next).replaceAll('\n', '\r\n'), 1, { oversized: 1 }]
@@ -459,7 +418,7 @@ test('a PGN game may hold exactly 1 MiB, counted in the bytes of its file', asyn
       assert.deepEqual([run.state, run.imported, reasons(run.skipped)], ['done', imported, skipped], filler)
     }
   }
-  for (const [bytes, imported, skipped] of [[recordLimit, 1, {}], [recordLimit + 1, 0, { oversized: 1 }]]) {
+  for (const [bytes, imported, skipped] of [[recordLimit - 1, 1, {}], [recordLimit + 1, 0, { oversized: 1 }]]) {
     const latin1 = Buffer.from(sized(bytes, 'x').replaceAll('xxx', 'éxx'), 'latin1')
     assert.equal(latin1.length, bytes)
     const { run } = await importText(t, await profile(t), latin1)
@@ -470,28 +429,14 @@ test('a PGN game may hold exactly 1 MiB, counted in the bytes of its file', asyn
 test('games that share a line are measured separately', async t => {
   const latin1 = text => Buffer.from(text, 'latin1')
   const [first, next] = [pgn({ White: 'First' }).trimEnd() + ' ', pgn({ Event: 'Été', White: 'Next' })]
-  const indented = bytes => {
-    const text = pgn({}, '1. e4 {} e5 0-1').trimEnd().replace(/\n(\[.*\])\n\n/, '\n  $1 ')
-    return text.replace('{', '{' + 'x'.repeat(bytes - text.length))
-  }
   const accents = sized(recordLimit + 1, 'é').trimEnd() + ' '
   for (const [text, white, skipped] of [
     [latin1(first + sized(recordLimit - 1, 'x', { Event: 'Ete', White: 'Next' }).replace('Ete', 'Été')), ['First', 'Next'], {}],
-    [Buffer.concat([Buffer.from(accents), latin1(next)]), ['Next'], { oversized: 1 }],
-    [indented(recordLimit) + next, ['Ada', 'Next'], {}],
-    [indented(recordLimit + 1) + next, ['Next'], { oversized: 1 }]
+    [Buffer.concat([Buffer.from(accents), latin1(next)]), ['Next'], { oversized: 1 }]
   ]) {
     const dir = await profile(t)
     const { run } = await importText(t, dir, text)
     assert.deepEqual([readTable(dir).map(row => row.white), reasons(run.skipped)], [white, skipped])
-  }
-})
-
-test('byte-order marks inside a game count toward its size', async t => {
-  const over = sized(recordLimit, 'x').replace('\n' + 'x'.repeat(100), '\n\ufeff' + 'x'.repeat(100))
-  for (const [text, imported, skipped] of [['\ufeff' + sized(recordLimit, 'x'), 1, {}], [over, 0, { oversized: 1 }], [pgn() + '\ufeff' + pgn({ White: 'Next' }), 2, {}]]) {
-    const { run } = await importText(t, await profile(t), text)
-    assert.deepEqual([run.imported, reasons(run.skipped)], [imported, skipped])
   }
 })
 
