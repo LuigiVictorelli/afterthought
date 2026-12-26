@@ -365,10 +365,11 @@ export function readGame(pgn: string, claims: Claims, lines = new MainlineCache(
   const declared = known(tags.get('result'))
   if (!marker) return declared === '*' ? 'unfinished' : 'cutOff'
   if (declared && declared !== marker) return 'resultConflict'
+  const identity = identify(claims, names)
+  if (!claims.accounts && identity === 'noPlayer' && moves.length && results.has(marker)) return identity
+
   const played = lines.validate(moves, marker, claims.winner)
   if (typeof played === 'string') return played
-
-  const identity = identify(claims, names)
   if (typeof identity === 'string') return identity
   const { white, black, sides } = identity
   const day = known(tags.get('utcdate'))
