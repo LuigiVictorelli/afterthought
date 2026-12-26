@@ -238,7 +238,7 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
       const move = token.replace(/^(?:\d*\.+|\d+$)/, '').replace(/[+#!?]+$/, '')
       if (!move) continue
       if (!/^[A-Za-z0][\w=-]*$/.test(move)) return null
-      moves.push(move)
+      moves.push(move === '0-0' ? 'O-O' : move === '0-0-0' ? 'O-O-O' : move)
     }
   }
   return { moves, marker }
