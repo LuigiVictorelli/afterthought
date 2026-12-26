@@ -231,12 +231,13 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   }
   // After a rank prefix miss, a small filter can share its entire set of games
   // across both outcomes. Never restrict the search to a partial set.
+  const smallFilterLimit = 50
   const small = db.prepare(`
     SELECT json_group_array(id) ids, min(rank) FILTER (WHERE unchecked) AS through FROM (
       SELECT g.id, s.rank, g.scanned != g.user_sides AS unchecked
       FROM game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id
-      WHERE s.rank >= 0 AND ${matches} LIMIT 17
-    ) HAVING count(*) <= 16
+      WHERE s.rank >= 0 AND ${matches} LIMIT ${smallFilterLimit + 1}
+    ) HAVING count(*) <= ${smallFilterLimit}
   `)
   function explored(filter: Filter) {
     const selection = params(filter)
@@ -315,12 +316,20 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       return transaction(() => {
         order(filter)
         const range = scanning ? explored(filter) : { through: Infinity }
+        let ids: string | null | undefined
         const boundary = range.through === Infinity ? prefix.get()?.rank : undefined
         const find = (outcome: 'good' | 'mistake', minimum = 0) => {
           const args = { ...params(filter), outcome, ...range, minimum }
           if (range.ids) return byId.get(args)
           if (boundary === undefined) return byRank.get(args)
-          return byRank.get({ ...args, through: boundary }) ?? (useShuffle.get(outcome) ? byRank : byOutcome).get(args)
+          const hit = byRank.get({ ...args, through: boundary })
+          if (hit) return hit
+          if (!useShuffle.get(outcome)) return byOutcome.get(args)
+          if (!scanning && ids === undefined && (filter.from || filter.to || filter.speeds)) {
+            const row = small.get(params(filter))
+            ids = row ? String(row.ids) : null
+          }
+          return ids ? byId.get({ ...args, ids }) : byRank.get(args)
         }
         const good = find('good') ?? (scanning ? undefined : find('good', -1))
         const mistake = find('mistake')
