@@ -181,6 +181,7 @@ test('games survive any chunk boundary, missing headers and an unclosed comment'
   const split = await collect(one())
   assert.deepEqual(split, await collect(whole()))
   assert.equal(split.length, 2)
+  assert.doesNotMatch(split.join(''), /\r/)
 
   const dir = await profile(t)
   const bare = `${mate} 0-1\n1. e4 e5 1-0\n`
@@ -539,23 +540,23 @@ test('a 429 pauses the provider for at least a minute, even after reopening', as
   assert.equal(waits.length, 2)
 })
 
-test('stopping between commits flushes only the games already parsed', async t => {
-  const dir = await profile(t)
-  const response = new Response(ndjson(lichess('aaaaaaaa'), lichess('bbbbbbbb')), {
-    headers: { 'Content-Type': 'application/x-ndjson' }
-  })
-  let now = 0
+test('stopping before or after a batch commit saves only the games already parsed', async t => {
+  const body = ndjson(lichess('aaaaaaaa'), lichess('bbbbbbbb'))
+  let now
   t.mock.method(performance, 'now', () => now)
-  const importer = open(t, dir, { fetch: async () => {
-    now = 25
-    return response
-  } })
-  importer.start({ kind: 'lichess', username: 'ada' })
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(importer.status().games, 0)
-  importer.stop()
-  const { run, games } = await importer.finish()
-  assert.deepEqual([run.state, run.imported, games], ['interrupted', 1, 1])
+  for (const [elapsed, saved] of [[25, 0], [250, 1]]) {
+    now = 0
+    const importer = open(t, await profile(t), { fetch: async () => {
+      now = elapsed
+      return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } })
+    } })
+    importer.start({ kind: 'lichess', username: 'ada' })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(importer.status().games, saved)
+    importer.stop()
+    const { run, games } = await importer.finish()
+    assert.deepEqual([run.state, run.imported, games], ['interrupted', 1, 1])
+  }
 })
 
 test('stopping or crashing keeps committed games and only an explicit retry continues', async t => {
