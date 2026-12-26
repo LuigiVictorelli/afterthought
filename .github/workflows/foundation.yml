@@ -29,7 +29,7 @@ jobs:
       - run: npm.cmd ci
       - run: npm.cmd run setup
       - if: matrix.suite == 'source'
-        run: npm.cmd test -- --packaging
+        run: npm.cmd test -- --startup-only
         env:
           # Keep the SQLite test databases on the runner's work drive to reduce disk latency.
           TEMP: ${{ runner.temp }}

@@ -5,6 +5,7 @@ import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
+import claude from '../build/claude.js'
 import { createCoach } from '../build/coach.js'
 import { advance, decide, present, restore } from '../build/drill.js'
 import { positionAt, sample } from '../build/position.js'
@@ -173,19 +174,19 @@ test('boards face either side and offer captures and every promotion', () => {
   assert.equal(white.moves.find(move => move.uci === 'h7g8n').san, 'hxg8=N')
 })
 
-test('coach reuses only a completed search and stops the engine at review boundaries', async t => {
+function coachFixture(t) {
   const review = { root: sample.fen, rows: [] }
   const coach = createCoach(process.execPath)
   t.after(coach.reset)
   const score = () => coach.send(review, { kind: 'score', path: [] })
-  let hold = false
-  const searching = Promise.withResolvers()
+  let searching
+  const result = 'info depth 14 score cp 20 pv f6e4\nbestmove f6e4\n'
   const commands = []
   const hashes = t.mock.method(crypto, 'createHash', () => ({
     update() {},
     digest: () => '45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0'
   }))
-  t.mock.method(fs, 'createReadStream', () => [])
+  const reads = t.mock.method(fs, 'createReadStream', () => [])
   const launches = t.mock.method(childProcess, 'spawn', () => {
     const child = new EventEmitter()
     child.stdout = new PassThrough()
@@ -200,22 +201,32 @@ test('coach reuses only a completed search and stops the engine at review bounda
       if (command === 'uci') child.stdout.write('uciok\n')
       if (command === 'isready') child.stdout.write('readyok\n')
       if (command === 'go depth 14') {
-        if (hold) searching.resolve(child)
-        else child.stdout.write('info depth 14 score cp 20 pv f6e4\nbestmove f6e4\n')
+        if (searching) {
+          searching.resolve(child)
+          searching = undefined
+        } else child.stdout.write(result)
       }
     })
     return child
   })
 
+  function holdNext() {
+    searching = Promise.withResolvers()
+    return searching.promise
+  }
+  return { review, coach, score, commands, hashes, launches, holdNext, reads, result }
+}
+
+test('coach reuses only a completed search and stops the engine at review boundaries', async t => {
+  const { review, coach, score, commands, hashes, launches, holdNext } = coachFixture(t)
   const expected = { kind: 'score', score: '-0.20' }
   assert.deepEqual(await score(), expected)
   assert.deepEqual(await score(), expected)
   assert.equal(launches.mock.callCount(), 1)
   assert.equal(commands.filter(command => command === 'ucinewgame').length, 2)
-  hold = true
+  const searching = holdNext()
   const stale = score()
-  const busy = await searching.promise
-  hold = false
+  const busy = await searching
   assert.deepEqual(await score(), expected)
   assert.equal((await stale).kind, 'error')
   assert.equal(busy.kill.mock.callCount(), 1)
@@ -225,6 +236,37 @@ test('coach reuses only a completed search and stops the engine at review bounda
   assert.equal(hashes.mock.callCount(), 3)
   assert.equal(launches.mock.callCount(), 3)
   for (const { result } of launches.mock.calls) assert.equal(result.kill.mock.callCount(), 1)
+})
+
+test('PLAY reuses the display engine and keeps it when a concurrent score finishes later', async t => {
+  const { review, coach, score, commands, launches, holdNext, reads, result } = coachFixture(t)
+  t.mock.method(claude, 'claude', async (signal, { check }) => {
+    const [board] = await check(['ROOT'])
+    assert.equal(board.score, '-0.20')
+    return 'ANSWER Take the pawn.\nSHOW Nxe4'
+  })
+  const ask = () => coach.send(review, { kind: 'ask', path: [], question: 'Why?', model: 'Opus', effort: 'Low' })
+  assert.equal((await score()).kind, 'score')
+  const searching = holdNext()
+  const answer = ask()
+  const busy = await searching
+  assert.equal(launches.mock.callCount(), 1)
+
+  const hash = Promise.withResolvers()
+  reads.mock.mockImplementationOnce(() => [hash.promise])
+  const concurrent = score()
+  assert.equal(reads.mock.callCount(), 2)
+  busy.stdout.write(result)
+  assert.equal((await answer).kind, 'answer')
+  hash.resolve()
+  assert.equal((await concurrent).kind, 'score')
+  assert.equal(launches.mock.calls[1].result.kill.mock.callCount(), 1)
+  assert.equal(busy.kill.mock.callCount(), 0)
+  assert.equal((await ask()).kind, 'answer')
+  assert.equal(launches.mock.callCount(), 2)
+  assert.equal(commands.filter(command => command === 'ucinewgame').length, 4)
+  coach.reset()
+  assert.equal(busy.kill.mock.callCount(), 1)
 })
 
 test('Ask accepts check notation for mate and legal moves after a draw', async () => {
