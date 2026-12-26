@@ -238,16 +238,32 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
       const move = token.replace(/^(?:\d*\.+|\d+$)/, '').replace(/[+#!?]+$/, '')
       if (!move) continue
       if (!/^[A-Za-z0][\w=-]*$/.test(move)) return null
-      moves.push(move)
+      moves.push(move === '0-0' ? 'O-O' : move === '0-0-0' ? 'O-O-O' : move)
     }
   }
   return { moves, marker }
 }
 
 const canonicalSan = /^(?:O-O(?:-O)?|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8])$/
+const uci = /^[a-h][1-8][a-h][1-8][qrbn]?$/
 
 function replay(moves: string[], text: string) {
   const chess = new Chess()
+  if (moves.every(move => uci.test(move))) {
+    const san: string[] = []
+    try {
+      for (const move of moves) {
+        const promotion = move.slice(4)
+        const played = chess.move({ from: move.slice(0, 2), to: move.slice(2, 4), promotion })
+        // chess.js ignores a promotion supplied for an ordinary move.
+        if ((played.promotion ?? '') !== promotion) return null
+        san.push(played.san)
+      }
+    } catch {
+      return null
+    }
+    return { chess, moves: san.join(' ').replace(/[+#]/g, '') }
+  }
   try {
     chess.loadPgn(text, { strict: true })
     if (moves.every(move => canonicalSan.test(move))) return { chess, moves: text }
@@ -269,14 +285,22 @@ function replay(moves: string[], text: string) {
   return { chess, moves: played.join(' ').replace(/[+#]/g, '') }
 }
 
+// Bound total key text and cap Set overhead for short lines independently.
+const maxMoveChars = 2048
+const maxKeyChars = 512 * (maxMoveChars + ' 1/2-1/2'.length)
+const maxKeys = 8192
+
 export class MainlineCache {
   private previous = new Set<string>()
   private current = new Set<string>()
+  private currentChars = 0
 
   beginImport() {
-    // Keep the previous prefix available even when a long export starts with new games.
+    // An offline retry must not evict the last useful import.
+    if (!this.current.size) return
     this.previous = this.current
     this.current = new Set()
+    this.currentChars = 0
   }
 
   validate(moves: string[], marker: string, claimedWinner: Claims['winner']) {
@@ -284,9 +308,10 @@ export class MainlineCache {
     if (winner === undefined) return 'unfinished'
     if (!moves.length) return 'noMoves'
     const text = moves.join(' ')
-    const key = text.length <= 2048 ? [text, marker].join(' ') : null
+    const key = text.length <= maxMoveChars ? [text, marker].join(' ') : null
+    const inCurrent = key && this.current.has(key)
     let normalized = text
-    if (!key || (!this.current.has(key) && !this.previous.has(key))) {
+    if (!key || (!inCurrent && !this.previous.has(key))) {
       const played = replay(moves, text)
       if (!played) return 'illegal'
       const { chess } = played
@@ -295,7 +320,10 @@ export class MainlineCache {
       normalized = played.moves
     }
     if (claimedWinner !== undefined && claimedWinner !== winner) return 'resultConflict'
-    if (key && normalized === text && this.current.size < 512) this.current.add(key)
+    if (key && !inCurrent && normalized === text && this.current.size < maxKeys && this.currentChars + key.length <= maxKeyChars) {
+      this.current.add(key)
+      this.currentChars += key.length
+    }
     return { moves: normalized }
   }
 }
@@ -365,10 +393,11 @@ export function readGame(pgn: string, claims: Claims, lines = new MainlineCache(
   const declared = known(tags.get('result'))
   if (!marker) return declared === '*' ? 'unfinished' : 'cutOff'
   if (declared && declared !== marker) return 'resultConflict'
+  const identity = identify(claims, names)
+  if (!claims.accounts && identity === 'noPlayer' && moves.length && results.has(marker)) return identity
+
   const played = lines.validate(moves, marker, claims.winner)
   if (typeof played === 'string') return played
-
-  const identity = identify(claims, names)
   if (typeof identity === 'string') return identity
   const { white, black, sides } = identity
   const day = known(tags.get('utcdate'))
