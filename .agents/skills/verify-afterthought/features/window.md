@@ -1,6 +1,6 @@
 # Scripted offline window checks
 
-The app opens on **Choose games**. The tests cover the sample, synthetic imports, practice and review questions. In `npm.cmd run verify`, both windows run the startup and isolation test. The other window tests run in the extracted app and, with a live engine, also in the development app. To run them in the development app without an engine, use `npm.cmd test`.
+The app opens on **Choose games**. The tests cover the sample, synthetic imports, practice and review questions. In `npm.cmd run verify`, both windows run the startup and isolation test. The other window tests run in the extracted app and, with a live engine, also in the development app. To run them in the development app without an engine, use `npm.cmd test`. The development app always skips the [scan test](#practice-positions).
 
 ## Review questions
 

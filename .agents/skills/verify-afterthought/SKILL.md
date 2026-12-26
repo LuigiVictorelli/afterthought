@@ -57,7 +57,7 @@ The [driver](explore.mjs) extracts the ZIP and launches its sandboxed window wit
 | --- | --- |
 | `look` | Capture again without input, including after a transition or timeout. |
 | `click <name>` | Copy the full button name from the snapshot without quotes. Use the numbered text file if the terminal wraps it. |
-| `click-at <number> <name>` | For duplicate button names, count matches from 1 in snapshot order. For example, `click-at 2 Choose games` uses the return button on Import Games when the sidebar is visible. |
+| `click-at <number> <name>` | For duplicate button names, count matches from 1 in snapshot order. For example, `click-at 2 Choose games` uses the return button on Import Games when you opened it from Choose games and the sidebar is visible. |
 | `mark <square>` or `arrow <from> <to>` | After **Start**, right-click or right-drag on the board. Repeat the same command to remove that mark or arrow. Any `tap` clears them all. |
 | `tap <square>` or `drag <from> <to>` | Use lowercase coordinates. The driver follows the board orientation. White plays from the bottom for White positions. |
 | `scrub <from%> <to%>` | After choosing a calculated move, drag between confidence marks, for example `scrub 100% 0%`. Use 0%, 25%, 50%, 75% or 100%. |
