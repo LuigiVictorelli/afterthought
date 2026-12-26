@@ -69,10 +69,10 @@ async function capturePaintedLabelInk(window, areas) {
   }
 }
 
-async function launch(t, profile, port) {
+async function launch(t, profile, workerSetup) {
   let child, exited
   const library = join(profile, 'games.sqlite')
-  const deferWorker = port && existsSync(library)
+  const deferWorker = workerSetup && existsSync(library)
   if (deferWorker) await rename(library, library + '.held')
   t.after(async () => {
     // Playwright starts Electron through a shell, so a failed run must end the whole tree.
@@ -99,9 +99,9 @@ async function launch(t, profile, port) {
     new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const window = await app.browserWindow(page)
   page.setDefaultTimeout(8000)
-  if (port) {
+  if (workerSetup) {
     await page.getByRole('heading', { name: 'No games yet' }).waitFor()
-    await restrictWorkerToLoopback(app, port)
+    await wrapWorker(app, workerSetup)
     if (deferWorker) await rename(library + '.held', library)
   }
   const errors = []
@@ -550,26 +550,28 @@ const drawnGame = (sides, site, date, clock, line) =>
   `[Event "Synthetic"]\n[Site "${site}"]\n[White "${sides.includes('w') ? 'Ada' : 'Bo'}"]\n[Black "${sides.includes('b') ? 'Ada' : 'Bo'}"]\n`
   + `[Date "${date}"]\n[TimeControl "${clock}"]\n[Result "1/2-1/2"]\n\n${line} 1/2-1/2\n\n`
 
-async function restrictWorkerToLoopback(app, port) {
-  await app.evaluate((_electron, port) => {
+const loopback = port => `
+  require('node:tls').connect = () => { throw Error('Live traffic blocked') }
+  const send = globalThis.fetch
+  globalThis.fetch = (url, init) => {
+    const { host, pathname, search } = new URL(url)
+    return send('http://127.0.0.1:${port}/' + host + pathname + search, init)
+  }
+`
+async function wrapWorker(app, setup) {
+  await app.evaluate((_electron, setup) => {
     const threads = process.getBuiltinModule('node:worker_threads')
     const { Worker } = threads
     threads.Worker = class extends Worker {
       constructor(file, options) {
-        super(`require('node:tls').connect = () => { throw Error('Live traffic blocked') }
-          const send = globalThis.fetch
-          globalThis.fetch = (url, init) => {
-            const { host, pathname, search } = new URL(url)
-            return send('http://127.0.0.1:${port}/' + host + pathname + search, init)
-          }
-          require(${JSON.stringify(file)})`, { ...options, eval: true })
-        threads.Worker.routed = true
+        super(`${setup}\nrequire(${JSON.stringify(file)})`, { ...options, eval: true })
+        threads.Worker.wrapped = true
       }
     }
-  }, port)
+  }, setup)
 }
-async function confirmRouting(app) {
-  assert.equal(await app.evaluate(() => process.getBuiltinModule('node:worker_threads').Worker.routed), true)
+async function confirmWrapped(app) {
+  assert.equal(await app.evaluate(() => process.getBuiltinModule('node:worker_threads').Worker.wrapped), true)
 }
 const pickFiles = (app, filePaths) => app.evaluate(({ dialog }, filePaths) => {
   dialog.showOpenDialog = async () => ({ canceled: !filePaths.length, filePaths })
@@ -600,10 +602,10 @@ playthrough('imports', 'imports on request, keeps the drill playable and resumes
   await once(server, 'listening')
   const { port } = server.address()
   try {
-    const first = await launch(t, profile, port)
+    const first = await launch(t, profile, loopback(port))
     await importFiles(first, profile, requests)
     await first.close()
-    const second = await launch(t, profile, port)
+    const second = await launch(t, profile, loopback(port))
     await retryFiles(second, profile, requests)
     await importWhilePlaying(second, requests)
     await second.close()
@@ -622,7 +624,7 @@ async function importFiles({ app, window, page }, profile, requests) {
   await header.click()
   await page.getByRole('heading', { name: 'Import Games', exact: true }).waitFor()
   await page.locator('#libraryCount', { hasText: /^0 games$/ }).waitFor()
-  await confirmRouting(app)
+  await confirmWrapped(app)
   assert.ok(await page.getByText('not affiliated with or endorsed by Chess.com').isVisible())
   assert.ok(await page.locator('main').isHidden())
   assert.ok(await page.getByText('Sends the username and the app’s name and version.').isVisible())
@@ -703,7 +705,7 @@ async function retryFiles({ app, window, page }, profile, requests) {
   await resize(window, page, [1366, 768])
   await page.getByRole('button', { name: 'Import Games', exact: true }).click()
   await page.getByRole('heading', { name: 'Import incomplete' }).waitFor()
-  await confirmRouting(app)
+  await confirmWrapped(app)
   assert.equal(await page.getByRole('textbox', { name: 'Your name in the files' }).inputValue(), 'bo')
   assert.equal(await page.locator('#username').inputValue(), '', 'A PGN name never fills in a site username')
   const { x, y } = await page.getByRole('button', { name: 'Retry import' }).boundingBox()
@@ -754,13 +756,13 @@ async function importWhilePlaying({ window, page }, requests) {
 }
 
 async function reopenAndRetry(t, profile, port, requests) {
-  const third = await launch(t, profile, port)
+  const third = await launch(t, profile, loopback(port))
   const { app, page } = third
   const before = requests.length
   await page.getByText('Offline', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Import Games', exact: true }).click()
   await page.getByRole('heading', { name: 'Import stopped' }).waitFor()
-  await confirmRouting(app)
+  await confirmWrapped(app)
   assert.deepEqual(await totals(page), ['2', '2', '0', '1,505 games'])
   assert.deepEqual(await listRows(page, 'problems'), { 'Not finished': 'Game export' })
   assert.equal(await page.getByRole('textbox', { name: 'Lichess username' }).inputValue(), 'ada')
@@ -901,11 +903,15 @@ playthrough('imports', 'leaving the clock rotates positions, leaving Calculate k
 
 const noteIs = (page, note) => page.waitForFunction(note => document.getElementById('reason').value === note, note)
 
-async function calculateImported(t, name) {
+async function calculateImported(t, name, workerSetup) {
   const profile = await mkdtemp(join(profiles, name))
   seedCheckedLibrary(profile)
-  const app = await launch(t, profile)
+  const app = await launch(t, profile, workerSetup)
   const { page } = app
+  if (workerSetup) {
+    await page.locator('#openImports').click()
+    await page.locator('#closeImports').click()
+  }
   await page.locator('#practice').click()
   await page.locator('#start').click()
   await page.locator('#ring.live').waitFor()
@@ -1089,6 +1095,137 @@ playthrough('practice', 'closing while the library is locked waits for the edit 
   db.exec('ROLLBACK')
   assert.equal(saved.get().note, 'Saved while closing')
   await checkReopened(t, profile, 'Saved while closing')
+})
+
+// Runs in the worker. A fault strikes once, when Compare arrives or right after its commit.
+const compareFault = (moment, fault) => `
+  {
+    const { existsSync, writeFileSync } = require('node:fs')
+    const { DatabaseSync } = require('node:sqlite')
+    const { parentPort, workerData } = require('node:worker_threads')
+    const struck = workerData.file + '.struck'
+    const strike = () => {
+      writeFileSync(struck, '')
+      ;(${fault})()
+    }
+    let comparing = false
+    parentPort.on('message', ({ command }) => {
+      comparing = command?.action === 'compare' && !existsSync(struck)
+      if (comparing && '${moment}' === 'arrival') strike()
+      const stopped = workerData.file + '.stopped'
+      if (command?.note !== 'Stop the worker' || existsSync(stopped)) return
+      writeFileSync(stopped, '')
+      process.exit(1)
+    })
+    const { exec } = DatabaseSync.prototype
+    DatabaseSync.prototype.exec = function (sql) {
+      exec.call(this, sql)
+      if (sql !== 'COMMIT' || !comparing) return
+      comparing = false
+      strike()
+    }
+  }
+`
+const lockForThreeSeconds = `() => {
+  const other = new DatabaseSync(workerData.file)
+  other.exec('BEGIN EXCLUSIVE')
+  setTimeout(() => other.close(), 3000)
+}`
+const crash = '() => process.exit(1)'
+// Leaves the test time to lock the library before the worker is gone.
+const crashSlowly = `() => {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
+  process.exit(1)
+}`
+
+async function compareWithFault(t, name, setup) {
+  const app = await calculateImported(t, name, setup)
+  const { page, profile, waitUntilSaved } = app
+  await confirmWrapped(app.app)
+  await page.locator('#reason').fill('Compare this')
+  await waitUntilSaved('Compare this')
+  await page.locator('#scale button').last().click()
+  // Any claim that the save failed counts, however briefly it shows.
+  await page.evaluate(() => {
+    window.claims = []
+    new MutationObserver(() => {
+      for (const id of ['writeError', 'unsaved']) {
+        const el = document.getElementById(id)
+        if (!el.hidden) window.claims.push(el.textContent)
+      }
+    }).observe(document.getElementById('calculate').parentElement, { subtree: true, childList: true, attributes: true })
+  })
+  await page.locator('#compare').click()
+  const struck = () => existsSync(join(profile, 'games.sqlite.struck'))
+  async function checkCompared() {
+    await page.locator('#rows button').nth(2).or(page.locator('#writeError')).filter({ visible: true }).first().waitFor({ timeout: 40000 })
+    await shot(page, name + 'result')
+    assert.deepEqual(await page.evaluate(() => window.claims), [])
+    assert.ok(struck(), 'the fault never happened')
+    assert.ok(await page.locator('#review').isVisible())
+    assert.equal(await page.locator('#note').textContent(), 'Compare this')
+    assert.deepEqual((await drill(page, { kind: 'load' })).rows.slice(0, 2).map(row => row.uci), ['a2a3', 'a2a4'])
+  }
+  return { ...app, struck, checkCompared }
+}
+
+for (const [fault, setup] of [['lock', lockForThreeSeconds], ['crash', crash]]) {
+  playthrough('practice', `a ${fault} right after Compare is saved still opens the comparison`, async t => {
+    const { checkCompared, close } = await compareWithFault(t, `compare-${fault}-`, compareFault('commit', setup))
+    await checkCompared()
+    await close()
+  })
+}
+
+playthrough('practice', 'a saved Compare waits out a crash and a lock together and refuses typing meanwhile', async t => {
+  const { page, db, saved, struck, checkCompared, close } = await compareWithFault(t, 'compare-both-', compareFault('commit', crashSlowly))
+  while (!struck()) await sleep(5)
+  db.exec('BEGIN EXCLUSIVE')
+  await sleep(4000)
+  assert.ok(await page.locator('#comparing').isVisible())
+  await shot(page, 'compare-both-waiting')
+  await page.locator('#reason').evaluate(el => el.focus())
+  await page.keyboard.type('Too late')
+  assert.equal(await page.locator('#reason').inputValue(), 'Compare this')
+  db.exec('ROLLBACK')
+  await checkCompared()
+  await close()
+  assert.equal(saved.get().note, 'Compare this')
+})
+
+playthrough('practice', 'a Compare that a crash or a lock kept from saving says so and keeps the work', async t => {
+  const { page, db, saved, waitUntilSaved, struck, close } = await compareWithFault(t, 'compare-unsaved-', compareFault('arrival', crash))
+  const writeError = page.locator('#writeError')
+  const finished = db.prepare('SELECT finished FROM attempt')
+  await writeError.waitFor()
+  await shot(page, 'compare-unsaved')
+  assert.ok(struck())
+  assert.match(await writeError.textContent(), /Could not save your choices/)
+  assert.equal(finished.get().finished, null)
+  await page.locator('#reason').fill('Typed after the error')
+  await waitUntilSaved('Typed after the error')
+
+  db.exec('BEGIN IMMEDIATE')
+  await page.locator('#compare').click()
+  await writeError.waitFor({ state: 'hidden' })
+  await writeError.waitFor()
+  assert.equal(await page.locator('#reason').inputValue(), 'Typed after the error')
+
+  // A new worker cannot open the locked library, so it cannot have saved anything.
+  await page.locator('#reason').fill('Stop the worker')
+  await page.locator('#unsaved').waitFor()
+  await page.locator('#compare').click()
+  await writeError.waitFor({ state: 'hidden' })
+  await writeError.waitFor()
+  assert.equal(await page.locator('#reason').inputValue(), 'Stop the worker')
+  db.exec('ROLLBACK')
+  await waitUntilSaved('Stop the worker')
+  await page.locator('#compare').click()
+  await page.locator('#rows button').nth(2).waitFor({ timeout: 40000 })
+  assert.equal(await page.locator('#note').textContent(), 'Stop the worker')
+  await close()
+  assert.equal(saved.get().note, 'Stop the worker')
+  assert.notEqual(finished.get().finished, null)
 })
 
 playthrough('practice', 'an imported decision plays from the picker, survives reopening and clears on request', { timeout: 90000 }, async t => {
