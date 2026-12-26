@@ -97,8 +97,10 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     SELECT outcome FROM claimed c LEFT JOIN attempt a USING(position)
     WHERE a.stage IS NOT 'timed' ORDER BY c.rowid DESC LIMIT 12
   `)
+  const ranked = `${shuffled} CROSS JOIN practice p INDEXED BY practice_outcome ON p.game_id = g.id`
+  const sparse = `practice p INDEXED BY practice_outcome CROSS JOIN shuffle s ON s.game_id = p.game_id
+    CROSS JOIN game g INDEXED BY game_progress ON g.id = p.game_id`
   const eligible = `
-    FROM ${shuffled} CROSS JOIN practice p INDEXED BY practice_outcome ON p.game_id = g.id
     WHERE p.outcome = :outcome AND s.rank BETWEEN 0 AND :through AND ${matches}
       AND (g.scanned = g.user_sides OR EXISTS (
         SELECT 1 FROM practice later WHERE later.game_id = p.game_id AND later.ply = p.ply + 2
@@ -115,8 +117,15 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       )
       AND NOT EXISTS (SELECT 1 FROM claimed WHERE position = p.position)
   `
-  const available = db.prepare(`SELECT p.* ${eligible} AND p.priority >= :minimum ORDER BY s.rank, p.priority DESC, p.ply LIMIT 1`)
-  const reserve = db.prepare(`SELECT p.position, s.rank, g.id ${eligible} AND p.priority >= 0 ORDER BY s.rank`)
+  // For a handful of picks, sort at most 16 rows instead of walking the whole shuffle for a missing match.
+  const useShuffle = db.prepare('SELECT 1 FROM practice WHERE outcome = ? LIMIT 1 OFFSET 16')
+  const first = (source: string) => db.prepare(`
+    SELECT p.* FROM ${source} ${eligible} AND p.priority >= :minimum
+    ORDER BY s.rank, p.priority DESC, p.ply, s.game_id LIMIT 1
+  `)
+  const byRank = first(ranked)
+  const byOutcome = first(sparse)
+  const reserve = db.prepare(`SELECT p.position, s.rank, g.id FROM ${ranked} ${eligible} AND p.priority >= 0 ORDER BY s.rank`)
   const arrivals = `SELECT g.id FROM ${shuffled} WHERE s.rank = -1 AND ${matches}`
   const unranked = db.prepare(arrivals + ' LIMIT 1')
   const deal = db.prepare(`
@@ -252,7 +261,8 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       return transaction(() => {
         order(filter)
         const through = scanning ? explored(filter) : Infinity
-        const find = (outcome: 'good' | 'mistake', minimum = 0) => available.get({ ...params(filter), outcome, through, minimum })
+        const find = (outcome: 'good' | 'mistake', minimum = 0) =>
+          (useShuffle.get(outcome) ? byRank : byOutcome).get({ ...params(filter), outcome, through, minimum })
         const good = find('good') ?? (scanning ? undefined : find('good', -1))
         const mistake = find('mistake')
         const recent = latest.all().map(row => row.outcome === 'good' ? 'good' : 'mistake')
