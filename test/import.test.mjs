@@ -405,7 +405,7 @@ function sized(bytes, filler, tags = {}) {
   return head + (filler.repeat(100) + '\n').repeat(lines) + 'x'.repeat(room - lines * (100 * width + 1)) + tail
 }
 
-test('the 1 MiB limit counts the bytes of a PGN file, not its characters', async t => {
+test('the 1 MiB limit counts bytes, not characters, and is the same for either line ending', async t => {
   const next = '\n\n' + pgn({ White: 'Next' })
   for (const filler of ['x', 'é', '♞']) {
     const fits = sized(recordLimit - 1, filler), over = sized(recordLimit + 1, filler)
