@@ -21,14 +21,24 @@ function board(root: string, path: unknown) {
   return game
 }
 
-async function evaluate(engine: string, game: Chess, signal: AbortSignal) {
-  if (game.isGameOver()) return { score: game.isCheckmate() ? 'Checkmate' : 'Draw', reply: [] }
-  const fen = game.fen()
-  return withEngine(engine, signal, async search => {
-    const [best] = await search({ fen, depth: verifiedDepth, count: 1 })
-    if (!best) throw Error('engine')
-    return { score: whiteScore(best, game.turn()), reply: replay(fen, best.pv.slice(0, 7)).map(m => m.san) }
+async function evaluate(engine: string, games: (Chess | null)[], signal: AbortSignal) {
+  const live: { game: Chess; index: number }[] = []
+  const results: ({ illegal: true } | { fen: string; score: string; reply: string[] })[] = []
+  for (const [index, game] of games.entries()) {
+    if (!game) results[index] = { illegal: true }
+    else if (game.isGameOver()) {
+      results[index] = { fen: game.fen(), score: game.isCheckmate() ? 'Checkmate' : 'Draw', reply: [] }
+    } else live.push({ game, index })
+  }
+  if (live.length) await withEngine(engine, signal, async search => {
+    for (const { game, index } of live) {
+      const fen = game.fen()
+      const [best] = await search({ fen, depth: verifiedDepth, count: 1 })
+      if (!best) throw Error('engine')
+      results[index] = { fen, score: whiteScore(best, game.turn()), reply: replay(fen, best.pv.slice(0, 7)).map(m => m.san) }
+    }
   }).catch(() => { throw Error('engine') })
+  return results
 }
 
 function answer(root: string, text: string) {
@@ -69,7 +79,11 @@ export function createCoach(engine: string) {
       }
       if (!('path' in request)) throw Error('invalid')
       const game = board(root, request.path)
-      if (score) return { kind: 'score', score: (await evaluate(engine, game, signal)).score }
+      if (score) {
+        const [result] = await evaluate(engine, [game], signal)
+        if (!result || !('score' in result)) throw Error('engine')
+        return { kind: 'score', score: result.score }
+      }
       if (request.kind !== 'ask' || !('model' in request) || !('effort' in request) || !('question' in request)) throw Error('invalid')
       const { question, effort } = request
       const model = typeof request.model === 'string' && models.get(request.model)
@@ -81,11 +95,12 @@ export function createCoach(engine: string) {
         root, intuitive_calculated_game_best: reviewLines, history: history.slice(-12),
         path, displayed: game.fen(), question
       }).replaceAll('@', '\\u0040')
-      async function check(sequence: string) {
-        let trial
-        try { trial = board(root, sequence === 'ROOT' ? [] : sequence.split(/\s+/)) }
-        catch { return { illegal: true } }
-        return { fen: trial.fen(), ...await evaluate(engine, trial, signal) }
+      function check(lines: string[]) {
+        const games = lines.map(sequence => {
+          try { return board(root, sequence === 'ROOT' ? [] : sequence.split(/\s+/)) }
+          catch { return null }
+        })
+        return evaluate(engine, games, signal)
       }
       const result = await claude(signal, { model, effort: effort.toLowerCase(), prompt, check })
       signal.throwIfAborted()

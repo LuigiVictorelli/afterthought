@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import pkg from '../package.json' with { type: 'json' }
@@ -49,9 +50,23 @@ async function verify(dir) {
   const listing = execFileSync(tar, ['-tf', zip], { encoding: 'utf8' }).trimEnd().split(/\r?\n/)
   assert.deepEqual(listing.sort(), [...files.keys()].sort())
   execFileSync(tar, ['-xf', zip, '-C', dir])
+  const expected = Buffer.alloc(1024 * 1024)
+  const actual = Buffer.alloc(expected.length)
   for (const [file, source] of files) {
-    const expected = Buffer.isBuffer(source) ? source : readFileSync(source)
-    assert.ok(readFileSync(join(dir, file)).equals(expected), `Unexpected bytes in ${file}`)
+    const target = join(dir, file)
+    const mismatch = `Unexpected bytes in ${file}`
+    if (Buffer.isBuffer(source)) {
+      assert.ok(readFileSync(target).equals(source), mismatch)
+      continue
+    }
+    await using original = await open(source)
+    await using extracted = await open(target)
+    for (;;) {
+      const size = readSync(original.fd, expected)
+      assert.equal(readSync(extracted.fd, actual), size, mismatch)
+      if (!size) break
+      assert.ok(expected.subarray(0, size).equals(actual.subarray(0, size)), mismatch)
+    }
   }
   console.log(`Verified ${files.size} ZIP entries. Launching extracted Afterthought.exe`)
   await runTests(join(dir, 'Afterthought.exe'))

@@ -513,6 +513,25 @@ test('a 429 pauses the provider for at least a minute, even after reopening', as
   assert.equal(waits.length, 2)
 })
 
+test('stopping between commits flushes only the games already parsed', async t => {
+  const dir = await profile(t)
+  const response = new Response(ndjson(lichess('aaaaaaaa'), lichess('bbbbbbbb')), {
+    headers: { 'Content-Type': 'application/x-ndjson' }
+  })
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const importer = open(t, dir, { fetch: async () => {
+    now = 25
+    return response
+  } })
+  importer.start({ kind: 'lichess', username: 'ada' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(importer.status().games, 0)
+  importer.stop()
+  const { run, games } = await importer.finish()
+  assert.deepEqual([run.state, run.imported, games], ['interrupted', 1, 1])
+})
+
 test('stopping keeps saved games, and only an explicit retry continues', async t => {
   const dir = await profile(t)
   let hold = true
