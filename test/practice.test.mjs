@@ -569,20 +569,21 @@ test('clearing progress is all or nothing and keeps games, checks and runs', asy
 test('late matches follow shuffle order through the last unchecked side', t => {
   const library = reopenable(t)
   library.reopen(`
-    WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n < 1000)
+    WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n < 1100)
     INSERT INTO game(id, source, fingerprint, white, black, date, result, moves, pgn, user_sides, speed, scanned)
       SELECT n, 'pgn', 'game' || n, 'Ada', 'Bo', '2024.02.29', '0-1', 'e4 e5', '', 3,
-        CASE WHEN n <= 10 THEN 'rapid' ELSE 'blitz' END, 1 FROM ids;
-    INSERT INTO shuffle SELECT (1000 - id) / 1000.0, id FROM game;
+        CASE WHEN n <= 513 THEN 'rapid' ELSE 'blitz' END, 1 FROM ids;
+    INSERT INTO shuffle SELECT (1100 - max(id, 2)) / 1100.0, id FROM game;
   `)
   const { store } = library
-  for (let id = 10; id > 0; id--) {
+  // The first match lies beyond both 512-row limits. The last two tie on rank.
+  for (const id of [...Array.from({ length: 511 }, (_, i) => 513 - i), 1, 2]) {
     const next = store.pending(rapid)
     assert.equal(next.id, id)
     store.finish(next)
   }
   assert.equal(store.pending(rapid), null)
-  assert.equal(store.pending({}).id, 1000)
+  assert.equal(store.pending({}).id, 1100)
 })
 
 test('the picker groups games by month and speed without sending the games', t => {
