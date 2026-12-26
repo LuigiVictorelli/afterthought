@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
+import crypto from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
+import { PassThrough } from 'node:stream'
 import test from 'node:test'
 import { createCoach } from '../build/coach.js'
 import { advance, decide, present, restore } from '../build/drill.js'
@@ -169,6 +174,60 @@ test('boards face either side and offer captures and every promotion', () => {
   assert.deepEqual(white.moves.filter(move => move.uci.startsWith('h7')).map(move => move.uci).sort(),
     ['h7g8b', 'h7g8n', 'h7g8q', 'h7g8r'])
   assert.equal(white.moves.find(move => move.uci === 'h7g8n').san, 'hxg8=N')
+})
+
+test('coach reuses only a completed search and stops the engine at review boundaries', async t => {
+  const review = { root: sample.fen, rows: [] }
+  const coach = createCoach(process.execPath)
+  t.after(coach.reset)
+  const score = () => coach.send(review, { kind: 'score', path: [] })
+  let hold = false
+  const searching = Promise.withResolvers()
+  const commands = []
+  const hashes = t.mock.method(crypto, 'createHash', () => ({
+    update() {},
+    digest: () => '45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0'
+  }))
+  t.mock.method(fs, 'createReadStream', () => [])
+  const launches = t.mock.method(childProcess, 'spawn', () => {
+    const child = new EventEmitter()
+    child.stdout = new PassThrough()
+    child.stdin = new PassThrough()
+    child.kill = t.mock.fn(() => {
+      child.stdout.end()
+      child.emit('close')
+    })
+    child.stdin.on('data', data => {
+      const command = data.toString().trim()
+      commands.push(command)
+      if (command === 'uci') child.stdout.write('uciok\n')
+      if (command === 'isready') child.stdout.write('readyok\n')
+      if (command === 'go depth 14') {
+        if (hold) searching.resolve(child)
+        else child.stdout.write('info depth 14 score cp 20 pv f6e4\nbestmove f6e4\n')
+      }
+    })
+    return child
+  })
+
+  const expected = { kind: 'score', score: '-0.20' }
+  assert.deepEqual(await score(), expected)
+  assert.deepEqual(await score(), expected)
+  assert.equal(launches.mock.callCount(), 1)
+  assert.equal(commands.filter(command => command === 'ucinewgame').length, 2)
+  hold = true
+  const stale = score()
+  const busy = await searching.promise
+  hold = false
+  assert.deepEqual(await score(), expected)
+  assert.equal((await stale).kind, 'error')
+  assert.equal(busy.kill.mock.callCount(), 1)
+  await coach.send(review, { kind: 'close' })
+  assert.deepEqual(await score(), expected)
+  coach.reset()
+  assert.equal(hashes.mock.callCount(), 3)
+  assert.equal(launches.mock.callCount(), 3)
+  for (const { result } of launches.mock.calls) assert.equal(result.kill.mock.callCount(), 1)
 })
 
 test('Ask accepts check notation for mate and legal moves after a draw', async () => {
