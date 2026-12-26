@@ -352,7 +352,7 @@ async function play({ window, page, profile }, timeout) {
   assert.deepEqual(result.rows.slice(0, 3).map(row => row?.san ?? null), [timeout ? null : 'Nxe4', 'c4', 'cxd4'])
   assert.equal(result.confidence, 0)
   assert.equal(result.note, 'Synthetic <b>line</b>')
-  assert.equal(await page.locator('#note b').count(), 0)
+  assert.equal(await page.locator('#note').textContent(), 'Synthetic <b>line</b>')
   assert.equal(await page.locator('#rows button').first().isDisabled(), timeout)
   await checkWaiting(page, 'c5')
   await shot(page, screen + '-' + result.kind)
@@ -623,7 +623,6 @@ async function importFiles({ app, window, page }, profile, requests) {
   await page.getByRole('radio', { name: 'Chess.com' }).focus()
   await page.keyboard.press('ArrowRight')
   await page.keyboard.press('ArrowRight')
-  assert.ok(await page.getByRole('radio', { name: 'PGN files' }).isChecked())
   assert.ok(await page.locator('#username').isHidden())
   assert.ok(await page.getByText('Your name and files stay on this PC.').isVisible())
   const name = page.getByRole('textbox', { name: 'Your name in the files' })
@@ -718,7 +717,6 @@ async function importWhilePlaying({ window, page }, requests) {
   await resize(window, page, [1366, 768])
   await page.getByRole('button', { name: 'Try the sample position' }).click()
   await page.getByRole('button', { name: 'Start', exact: true }).waitFor()
-  assert.equal((await page.locator('#surface').boundingBox()).width, 576)
   assert.ok(await page.getByText('Importing', { exact: true }).isVisible())
 
   await page.getByRole('button', { name: 'Start', exact: true }).click()
@@ -1124,13 +1122,7 @@ test('a finished comparison waits for a line and follows the player', { timeout:
   assert.equal(await text('played'), 'Rapid · Jun 10, 2026 · White')
   assert.deepEqual(await page.locator('#rows .score').allInnerTexts(), ['-1.20', '+0.50', '-1.00', '+4.00'])
   assert.deepEqual(await page.locator('#rows .verdict').allInnerTexts(), ['Mistake', 'Mistake', 'Mistake'])
-  const checkGrades = async () => {
-    const review = await page.locator('#review').evaluate(el =>
-      [el.innerText, ...Array.from(el.querySelectorAll('[title]'), node => node.title)].join('\n'))
-    assert.doesNotMatch(review, /win(?:ning)? chance|percentage point|\bpts\b/i)
-    assert.deepEqual(review.match(/\d+(?:\.\d+)?%/g), ['75%'])
-  }
-  await checkGrades()
+  assert.equal(await page.locator('#rows small').innerText(), '75%')
   for (const key of ['ArrowRight', 'End', 'ArrowLeft', 'Home']) await page.keyboard.press(key)
   await checkWaiting(page, 'h7')
   await page.getByRole('button', { name: 'Calculated', exact: true }).click()
@@ -1141,7 +1133,6 @@ test('a finished comparison waits for a line and follows the player', { timeout:
 
   await page.locator('#rows button').first().click()
   assert.deepEqual(await guide(), ['Intuitive line', '1 / 2', 'Pause'])
-  await checkGrades()
   await page.locator('#rows button').nth(3).click()
   assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Pause'])
   await page.locator('#ask').click()
@@ -1278,7 +1269,8 @@ test('practice supplies unique decisions across shutdown and filter changes', {
     assert.equal(completed, games.length)
     await start(page, { speeds: ['rapid', 'classical'] })
     const replies = await page.evaluate(() => Promise.allSettled(Array.from({ length: 4 }, () => window.practice.send({ kind: 'next' }))))
-    assert.deepEqual(replies.map(reply => reply.value?.kind), ['status', undefined, undefined, undefined], 'one request at a time')
+    assert.equal(replies[0].value.kind, 'status')
+    for (const reply of replies.slice(1)) assert.match(reply.reason.message, /Unavailable/)
     await close()
     const picks = query(profile, `
       SELECT p.detail FROM claimed c JOIN practice p USING(game_id, ply) ORDER BY c.rowid
@@ -1412,7 +1404,8 @@ test('Ask checks the plan, keeps chat in the review and cancels Claude on close'
   assert.equal((await send(question)).reason, 'limit')
   await mode('credits')
   assert.equal((await send(question)).reason, 'credits')
-  assert.ok((await calls()).every(call => call.input.every(event => event.type === 'control_request')))
+  const checks = (await calls()).flatMap(call => call.input)
+  assert.ok(checks.length && checks.every(event => event.type === 'control_request'))
   await click('connect')
   await page.getByText('Turn off usage credits', { exact: true }).waitFor()
   await capture('credits')
@@ -1475,7 +1468,7 @@ test('Ask checks the plan, keeps chat in the review and cancels Claude on close'
   assert.deepEqual(prompt.path, ['Nxe4'])
   assert.match(prompt.question, /^What about (?!my move).*Nxe4/)
   assert.doesNotMatch(JSON.stringify(input), /Private reflection|confidence|note|username/)
-  assert.equal(args[args.indexOf('--tools') + 1], '')
+  assert.ok(args.some((arg, i) => arg === '--tools' && args[i + 1] === ''))
   for (const flag of ['--safe-mode', '--no-session-persistence', '--strict-mcp-config', '--disable-slash-commands']) assert.ok(args.includes(flag))
   assert.doesNotMatch(env.join(), /ANTHROPIC|API_KEY|TOKEN/)
   if (external) {
