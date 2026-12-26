@@ -231,12 +231,13 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   }
   // After a rank prefix miss, a small filter can share its entire set of games
   // across both outcomes. Never restrict the search to a partial set.
+  const smallFilterLimit = 50
   const small = db.prepare(`
     SELECT json_group_array(id) ids, min(rank) FILTER (WHERE unchecked) AS through FROM (
       SELECT g.id, s.rank, g.scanned != g.user_sides AS unchecked
       FROM game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id
-      WHERE s.rank >= 0 AND ${matches} LIMIT 17
-    ) HAVING count(*) <= 16
+      WHERE s.rank >= 0 AND ${matches} LIMIT ${smallFilterLimit + 1}
+    ) HAVING count(*) <= ${smallFilterLimit}
   `)
   function explored(filter: Filter) {
     const selection = params(filter)
