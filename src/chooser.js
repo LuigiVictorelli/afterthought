@@ -310,9 +310,9 @@ async function findNext(id, autostart, action) {
     if (reply.state === 'idle' || reply.state === 'stopped') started = null
     else if (reply.state !== 'scanning') return showProblem(reply.state)
     else {
-      waited = true
       showSearching(reply)
-      await pause(500)
+      await pause(waited || library.games > 1000 ? 500 : 32)
+      waited = true
     }
   }
 }
