@@ -31,32 +31,39 @@ function fromPage(window: BrowserWindow, { sender, senderFrame }: IpcMainInvokeE
 }
 
 function connectLibrary(window: BrowserWindow) {
-  type Reply = Status | PracticeReply | AttemptReply
+  type Reply = Status | PracticeReply | AttemptReply | 'lost'
   const file = join(app.getPath('userData'), 'games.sqlite')
   let worker: Worker | null = null
   let lastId = 0
-  const waiting = new Map<number, (reply: Reply) => void>()
+  const waiting = new Map<number, { settle: (reply: Reply) => void; lost: Reply }>()
 
   function startWorker() {
     const started = new Worker(join(__dirname, 'import-worker.js'), { workerData: {
       file, engine,
       userAgent: `Afterthought/${app.getVersion()} (desktop chess trainer; player-requested game import)`
     } })
-    started.on('message', ({ id, reply }: { id: number; reply: Reply }) => {
-      waiting.get(id)?.(reply)
+    let opened = false
+    started.on('message', (message: 'opened' | { id: number; reply: Reply }) => {
+      if (message === 'opened') {
+        opened = true
+        return
+      }
+      const { id, reply } = message
+      waiting.get(id)?.settle(reply)
       waiting.delete(id)
     })
     started.on('error', () => {})
     started.on('exit', () => {
       worker = null
-      for (const settle of waiting.values()) settle(null)
+      for (const { settle, lost } of waiting.values()) settle(opened ? lost : null)
       waiting.clear()
     })
     return started
   }
-  function ask(message: Request) {
-    return new Promise<Reply>(resolve => {
-      waiting.set(++lastId, resolve)
+  // A worker that opened the library and then died may have done the work. The caller gets `lost`.
+  function ask(message: Request, lost: Reply = null) {
+    return new Promise<Reply>(settle => {
+      waiting.set(++lastId, { settle, lost })
       worker ??= startWorker()
       worker.postMessage({ id: lastId, ...message })
     })
@@ -121,9 +128,8 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     const reply = await ask({ kind: 'attempt', command })
     if (reply !== 'saved') throw Error('Not saved')
   }
-  async function loadAttempt(command: AttemptCommand & { action: 'latest' | 'compare' }) {
-    const reply = await ask({ kind: 'attempt', command })
-    if (!reply || reply === 'saved' || !('fen' in reply)) throw Error('Not saved')
+  function savedAttempt(reply: Awaited<ReturnType<typeof ask>>) {
+    if (!reply || typeof reply === 'string' || !('fen' in reply)) throw Error('Not saved')
     return reply
   }
   const imported = (fen: string): Saver => ({
@@ -131,8 +137,17 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     save: (first, { second, confidence, note }) =>
       saveAttempt({ action: 'save', fen, first, second: second?.uci ?? null, confidence, note }),
     compare: async ({ first, second, confidence, note }) => {
-      const saved = await loadAttempt({ action: 'compare', fen, first: first?.uci ?? null, second: second.uci, confidence, note })
-      return saved.finished!.played
+      let reply = await ask({
+        kind: 'attempt', command: { action: 'compare', fen, first: first?.uci ?? null, second: second.uci, confidence, note }
+      }, 'lost')
+      // Only the library knows whether a lost Compare was saved, so say nothing until it can be read.
+      if (reply === 'lost') do {
+        await sleep(500, undefined, { signal: lifetime.signal })
+        reply = await ask({ kind: 'attempt', command: { action: 'find', fen } }).catch(() => null)
+      } while (!reply)
+      const { finished } = savedAttempt(reply)
+      if (!finished) throw Error('Not saved')
+      return finished.played
     },
     complete: analysis => saveAttempt({ action: 'complete', fen, analysis })
   })
@@ -142,7 +157,7 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
   let restoring: Promise<unknown> | null = null
   async function restore() {
     if (!exists()) return
-    const saved = await loadAttempt({ action: 'latest' }).catch(() => null)
+    const saved = await ask({ kind: 'attempt', command: { action: 'latest' } }).then(savedAttempt).catch(() => null)
     if (saved) await session.replacePosition(async () => session.show(saved, imported(saved.fen)))
   }
 
@@ -157,7 +172,7 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
       await sleep(1000)
       if (!waiting) return
       const { response } = await dialog.showMessageBox(window, {
-        type: 'warning', title: 'Afterthought', message: 'Your latest change is not saved yet',
+        type: 'warning', title: 'Afterthought', message: 'Your latest change may not be saved yet',
         detail: 'Another program may be using your practice library. Afterthought keeps trying and closes once the change is saved. If you close now, you may lose it.',
         buttons: ['Keep open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true, signal: saved.signal
       })
