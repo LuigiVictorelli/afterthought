@@ -705,6 +705,10 @@ async function retryFiles({ app, window, page }, profile, requests) {
 }
 
 async function importWhilePlaying({ window, page }, requests) {
+  await page.evaluate(() => window.imports.send({ kind: 'start', source: { kind: 'lichess', username: 'nobody' } }))
+  const stopped = await page.evaluate(() => window.imports.send({ kind: 'stop' }))
+  assert.equal(stopped.run.state, 'interrupted')
+
   await page.getByRole('radio', { name: 'Lichess' }).check()
   await page.getByRole('textbox', { name: 'Lichess username' }).fill(' ada ')
   await page.getByRole('button', { name: 'Start import' }).click()
