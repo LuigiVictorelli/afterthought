@@ -156,9 +156,10 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   const select = db.prepare(`
     INSERT INTO selection VALUES (1, ?) ON CONFLICT DO UPDATE SET filter = excluded.filter WHERE filter != excluded.filter
   `)
+  const hasClaim = db.prepare('SELECT 1 FROM claimed LIMIT 1')
   const remix = db.prepare(`
     UPDATE shuffle SET rank = CAST(rank AS INTEGER) + random_unit()
-    WHERE rank >= 0 AND EXISTS (SELECT 1 FROM claimed)
+    WHERE rank >= 0
       AND game_id IN (SELECT g.id FROM game g INDEXED BY game_progress WHERE ${matches})
   `)
   const requeue = db.prepare('UPDATE shuffle SET rank = rank + 1 WHERE game_id = (SELECT game_id FROM claimed WHERE position = ?)')
@@ -245,7 +246,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     select(filter: Filter) {
       transaction(() => {
         const selection = params(filter)
-        if (select.run(JSON.stringify(selection)).changes) remix.run(selection)
+        if (select.run(JSON.stringify(selection)).changes && hasClaim.get()) remix.run(selection)
       })
     },
     stocked(filter: Filter) {
