@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync } from 'node:fs'
-import { access, constants, copyFile, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { access, constants, copyFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
@@ -413,7 +413,8 @@ async function withEngine(run) {
   try {
     return await run()
   } finally {
-    await unlink(neighbor)
+    // Windows can hold the executable briefly after chat stops the score engine.
+    await rm(neighbor, { recursive: true, maxRetries: 8 })
   }
 }
 
