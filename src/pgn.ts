@@ -74,35 +74,26 @@ function oversizedLine() {
 }
 
 export async function* readLines(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Line> {
-  let parts: Uint8Array[] = []
-  let batches = 0
+  const buffer = Buffer.allocUnsafe(recordLimit)
   let size = 0
   let overflow: ReturnType<typeof oversizedLine> | undefined
   function keep(part: Uint8Array) {
-    if (!part.length) return
+    const start = size
     size += part.length
     if (size <= recordLimit) {
-      parts.push(part)
-      // Pack tiny fragments once, leaving earlier batches untouched.
-      if (parts.length - batches === 1024) {
-        parts.push(Buffer.concat(parts.splice(batches)))
-        batches++
-      }
+      buffer.set(part, start)
       return
     }
     if (!overflow) {
       overflow = oversizedLine()
-      for (const bytes of parts) overflow.consume(bytes)
-      parts = []
+      overflow.consume(buffer.subarray(0, start))
     }
     overflow.consume(part)
   }
   function finish() {
     const line: Line = overflow
       ? { oversized: true, endsGame: overflow.endsGame() }
-      : decode(Buffer.concat(parts)).replace(/\r$/, '')
-    parts = []
-    batches = 0
+      : decode(buffer.subarray(0, size)).replace(/\r$/, '')
     size = 0
     overflow = undefined
     return line
