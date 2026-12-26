@@ -16,8 +16,9 @@ const position = positionAt(sample.fen)
 const { moves } = position
 const ready = { kind: 'ready' }
 const start = advance(ready, { kind: 'start', seconds: 5 }, 43, moves)
-const lock = { kind: 'lock', uci: 'f6e4' }
-const compare = { kind: 'compare', uci: 'c5c4', confidence: 0, note: ' Plan ' }
+const root = sample.fen
+const lock = { kind: 'lock', root, uci: 'f6e4' }
+const compare = { kind: 'compare', root, uci: 'c5c4', confidence: 0, note: ' Plan ' }
 
 test('only the first legal move strictly before the deadline counts', () => {
   assert.equal(start.deadline, 5043)
@@ -103,7 +104,7 @@ test('choices survive every failed save and reach storage before analysis', asyn
   failing = 'save'
   await send({ kind: 'start', seconds: 5 })
   assert.equal((await send(lock)).unsaved, true)
-  const draft = { kind: 'draft', uci: 'c5c4', confidence: null, note: '' }
+  const draft = { kind: 'draft', root, uci: 'c5c4', confidence: null, note: '' }
   assert.equal((await send(draft)).unsaved, true)
   failing = 'compare'
   assert.equal((await send({ ...draft, confidence: 25 })).unsaved, false)
@@ -131,7 +132,7 @@ test('a retry writes the newest draft and only its own save clears the unsaved m
     writes.push({ fail: () => reject(Error('locked')), land: () => { stored = note; resolve() } })
     return promise
   } })
-  const edit = note => session.send({ kind: 'draft', uci: 'c5c4', confidence: null, note })
+  const edit = note => session.send({ kind: 'draft', root, uci: 'c5c4', confidence: null, note })
   await session.send({ kind: 'start', seconds: 5 })
   const locking = session.send(lock)
   writes.shift().land()
@@ -154,6 +155,49 @@ test('a retry writes the newest draft and only its own save clears the unsaved m
   assert.equal(session.unsaved(), false)
   assert.deepEqual(await session.send({ kind: 'save' }), { unsaved: false })
   assert.equal(writes.length, 0, 'a stored draft is not written again')
+})
+
+test('a draft made for one position is never accepted or retried for another', async () => {
+  const session = createSession(() => 0, async () => analysis)
+  const stored = { a: [], b: [] }
+  let locked = false
+  const saverFor = name => ({
+    start: async () => {}, complete: async () => {}, compare: async () => assert.fail('a misplaced Compare was stored'),
+    save: async (first, { second, note }) => {
+      if (locked) throw Error('locked')
+      stored[name].push([first, second?.uci ?? null, note])
+    }
+  })
+  // The same moves are legal in both positions, so only their identity can tell them apart.
+  const [a, b] = ['4k3/8/8/8/8/8/P7/4K3 w - - 0 1', '4k3/7p/8/8/8/8/P7/4K3 w - - 0 1']
+  const saved = { ...unplayed, started: true, first: 'a2a3' }
+  const draft = { kind: 'draft', uci: 'a2a4', confidence: 50 }
+  session.show({ ...saved, fen: a, note: 'A' }, saverFor('a'))
+  await session.send({ ...draft, root: a, note: 'A edited' })
+  session.show({ ...saved, fen: b, note: 'B' }, saverFor('b'))
+  const before = session.view()
+
+  locked = true
+  for (const root of [a, undefined]) {
+    await assert.rejects(session.send({ ...draft, root, note: 'A, late' }))
+    await assert.rejects(session.send({ ...draft, kind: 'compare', root, note: 'A, late' }))
+  }
+  assert.deepEqual(session.view(), before)
+  locked = false
+  assert.deepEqual(await session.send({ kind: 'save' }), { unsaved: false })
+  assert.deepEqual(stored, { a: [['a2a3', 'a2a4', 'A edited']], b: [] })
+
+  locked = true
+  assert.equal((await session.send({ ...draft, root: b, note: 'B edited' })).unsaved, true)
+  await assert.rejects(session.send({ ...draft, root: a, note: 'A, later' }))
+  locked = false
+  assert.deepEqual(await session.send({ kind: 'save' }), { unsaved: false })
+  assert.deepEqual(stored.b, [['a2a3', 'a2a4', 'B edited']])
+
+  session.show({ ...unplayed, fen: a }, saverFor('a'))
+  await session.send({ kind: 'start', seconds: 5 })
+  await assert.rejects(session.send({ kind: 'lock', root: b, uci: 'a2a3' }))
+  assert.equal(session.view().kind, 'timed', 'a first move for another position leaves the clock running')
 })
 
 test('nothing before Compare names the game move, and other positions cannot interrupt the clock', async () => {

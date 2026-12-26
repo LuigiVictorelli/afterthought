@@ -1561,10 +1561,9 @@ playthrough('practice', 'practice supplies unique decisions across shutdown and 
   const send = (page, command) => page.evaluate(command => window.practice.send(command), command)
   const start = (page, filter = {}) => send(page, { kind: 'start', filter })
   async function finish(page, { side }) {
-    await drill(page, { kind: 'start', seconds: 5 })
-    await drill(page, { kind: 'lock', uci: null })
-    const { root, moves } = await drill(page, { kind: 'load' })
-    const { rows } = await drill(page, { kind: 'compare', uci: moves[0].uci, confidence: 50, note: '' })
+    const { root, moves } = await drill(page, { kind: 'start', seconds: 5 })
+    await drill(page, { kind: 'lock', root, uci: null })
+    const { rows } = await drill(page, { kind: 'compare', root, uci: moves[0].uci, confidence: 50, note: '' })
     return { fen: root, side, played: rows[2].uci, best: rows[3].uci, loss: rows[2].loss }
   }
   const snapshot = () => query(profile, 'SELECT game_id, ply, outcome FROM practice ORDER BY game_id, ply')

@@ -384,7 +384,7 @@ async function lock(move, dropped) {
   clearTimeout(alarm)
   closePromotion()
   hold()
-  const reply = window.drill.send({ kind: 'lock', uci: move?.uci ?? null })
+  const reply = window.drill.send({ kind: 'lock', root, uci: move?.uci ?? null })
   release()
   const state = await reply
   if (move && !state.timedOut) {
@@ -460,7 +460,7 @@ function choose(move, dropped) {
 $('change').onclick = () => choose(null)
 
 function saveDraft() {
-  const draft = { kind: 'draft', uci: calculated?.uci ?? null, confidence, note: $('reason').value }
+  const draft = { kind: 'draft', root, uci: calculated?.uci ?? null, confidence, note: $('reason').value }
   sendDraft(draft)
 }
 function sendDraft(command) {
@@ -481,7 +481,7 @@ $('thoughts').ontoggle = () => {
 }
 async function compare() {
   if (phase !== 'calculate' || !calculated || confidence === null) return
-  const choice = { kind: 'compare', uci: calculated.uci, confidence, note: $('reason').value }
+  const choice = { kind: 'compare', root, uci: calculated.uci, confidence, note: $('reason').value }
   $('compare').disabled = true
   $('compare').firstElementChild.textContent = 'Comparing…'
   $('comparing').hidden = false

@@ -63,7 +63,11 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
     if (command.kind === 'load') return view()
     if (!open) throw Error('Unavailable')
     const current = open
-    const { position: { moves }, saver } = current
+    const { position: { fen, moves }, saver } = current
+    // The page can still be answering for a position that is no longer open.
+    if (['lock', 'draft', 'compare'].includes(String(command.kind)) && !('root' in command && command.root === fen)) {
+      throw Error('Another position')
+    }
     switch (command.kind) {
       case 'start':
         advance(current.state, command, now, moves)
