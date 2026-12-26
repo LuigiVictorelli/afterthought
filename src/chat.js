@@ -65,10 +65,11 @@ let shownPath = null
 const escape = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 const nameMove = (path, i = path.length - 1) => `${moveNumber(i)} ${path[i]}`
 const here = () => chat.path.slice(0, chat.ply)
-function gameAt(path) {
+function position() {
   const game = new Chess(chat.root)
-  for (const san of path) game.move(san)
-  return game
+  let last
+  for (const san of here()) last = game.move(san)
+  return { game, last }
 }
 
 async function request(command) {
@@ -99,16 +100,14 @@ function setMoves(game) {
 }
 function moveTo(ply, animated, dropped) {
   chat.ply = ply
-  const path = here()
-  const game = gameAt(path)
-  const last = game.history({ verbose: true }).at(-1)
+  const { game, last } = position()
   board.settle()
   setMoves(game)
   board.draw(last ? { uci: last.lan, san: last.san, fen: last.after } : null, last && moveNumber(ply - 1), animated, dropped)
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate' : game.isDraw() ? 'Draw'
     : `${sideName(game.turn())} to move${game.inCheck() ? ' · Check' : ''}`
   if (ply === chat.path.length) stop()
-  refreshLine()
+  refreshLine(game)
 }
 function visit(ply) {
   stop()
@@ -168,7 +167,7 @@ function requestScore(id, path) {
   }, scoreDelay)
 }
 
-function refreshLine() {
+function refreshLine(game) {
   if (panelView !== 'connected') return
   const { path, ply, view, ownFrom } = chat
   if (shownPath !== path) {
@@ -189,7 +188,7 @@ function refreshLine() {
   $('offbook').hidden = ply <= ownFrom || !!work
   if (!$('offbook').hidden) $('ownMove').textContent = nameMove(path, ply - 1)
   refreshHelp()
-  showScore(gameAt(here()))
+  showScore(game ?? position().game)
 }
 function refreshHelp() {
   const playable = chatPlayable()
@@ -441,7 +440,7 @@ function openChat() {
   chat ??= { root: attempt.root, topics: suggestions(attempt), history: [], scores: new Map(), draft: '', scroll: 0, untouched: false }
   setLine(pausedReview.path, 'Review line')
   chat.ply = pausedReview.ply
-  setMoves(gameAt(here()))
+  setMoves(position().game)
   $('review').inert = true
   $('chat').inert = false
   $('panel').scrollTop = 0
