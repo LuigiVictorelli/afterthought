@@ -97,6 +97,7 @@ export function openLibrary(file: string, { timeout = 2000 } = {}) {
     ORDER BY (provider_id IS :providerId AND started IS :started AND round IS :round AND time_control IS :timeControl) DESC
     LIMIT 2
   `)
+  const hasSides = db.prepare('SELECT 1 FROM game WHERE fingerprint = ? AND user_sides & ? = ? LIMIT 1')
   const keepPgn = db.prepare('INSERT INTO merged_pgn SELECT ?, source, pgn FROM game WHERE id = ?')
   const removeCopy = db.prepare('DELETE FROM game WHERE id = ? AND provider_id IS NULL')
   const fill = db.prepare(`
@@ -147,10 +148,7 @@ export function openLibrary(file: string, { timeout = 2000 } = {}) {
         mergeUnlinkedCopy(saved, game, key)
       }
     }
-    const copies = saved ? [] : byContent.all({ fingerprint: game.fingerprint, providerId, started, round, timeControl })
-    const [copy, other] = copies
-    if (other && !providerId && copies.every(row => (Number(row.sides) & sides) === sides)
-      && !started && !round && !timeControl) return 'duplicate'
+    const [copy, other] = saved ? [] : byContent.all({ fingerprint: game.fingerprint, providerId, started, round, timeControl })
     const exact = copy && copy.providerId === providerId && copy.started === started && copy.round === round && copy.timeControl === timeControl
     const match = saved ?? (!other || exact ? copy : undefined)
     if (match) {
@@ -158,6 +156,8 @@ export function openLibrary(file: string, { timeout = 2000 } = {}) {
       refreshSpeed.run(Number(match.id))
       return 'duplicate'
     }
+    // Without rematch details, every game with this fingerprint is a candidate.
+    if (other && !providerId && !started && !round && !timeControl && hasSides.get(game.fingerprint, sides, sides)) return 'duplicate'
     const { lastInsertRowid } = insert.run({ source, ...game })
     refreshSpeed.run(lastInsertRowid)
     shuffle.run(lastInsertRowid)

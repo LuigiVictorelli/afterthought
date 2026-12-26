@@ -1223,6 +1223,43 @@ async function importGame({ app, page, profile }, date, clock, from = page.locat
   if (from) await page.getByText('Added 1 game to your library.').waitFor()
 }
 
+playthrough('imports', 'an import that finishes during a date drag updates the picker on release', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-drag-import-'))
+  seedCheckedLibrary(profile)
+  const run = await launch(t, profile)
+  const { window, page, close } = run
+  const read = () => Promise.all(['gamesTotal', 'dates', 'count'].map(id => page.locator('#' + id).innerText()))
+  await resize(window, page, [1366, 768])
+  await page.locator('#filters').waitFor()
+  async function hold(id, date, total, month) {
+    const handle = await page.locator('#' + id).boundingBox()
+    const plot = await page.locator('#plot').boundingBox()
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + 5)
+    await page.mouse.down()
+    if (month) await page.mouse.move(plot.x + plot.width * month, handle.y + 5, { steps: 5 })
+    const before = await read()
+    await importGame(run, date, '1800', null)
+    await page.locator('#libraryCount', { hasText: total }).waitFor({ state: 'attached' })
+    await page.locator('#latestTitle', { hasText: 'Import complete' }).waitFor({ state: 'attached' })
+    // The worker answers in order, so this reply follows the picker's own refresh.
+    await page.evaluate(() => window.practice.send({ kind: 'facets' }))
+    assert.deepEqual(await read(), before, 'The picker holds still during the drag')
+    await page.mouse.up()
+  }
+  assert.deepEqual(await read(), ['2 games', 'Jan 2026 – Jun 2026', '1 game selected'])
+  await hold('from', '2026.08.10', '3 games')
+  await page.locator('#gamesTotal', { hasText: '3 games' }).waitFor({ timeout: 5000 })
+  assert.deepEqual(await read(), ['3 games', 'Mar 2026 – Aug 2026', '2 games selected'])
+  assert.deepEqual(await page.locator('#types button').allInnerTexts(), ['Rapid', 'Blitz', 'Classical'])
+
+  // Mar 2025 – Aug 2026 has 18 months, so this keeps March through June 2026.
+  await hold('to', '2026.10.10', '4 games', 16 / 18)
+  await page.locator('#gamesTotal', { hasText: '4 games' }).waitFor({ timeout: 5000 })
+  assert.deepEqual(await read(), ['4 games', 'Mar 2026 – Jun 2026', '1 game selected'])
+  assert.equal(await page.locator('#hist i').count(), 20)
+  await close()
+})
+
 playthrough('practice', 'new games never change the time controls in use', async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-controls-'))
   const run = await launch(t, profile)

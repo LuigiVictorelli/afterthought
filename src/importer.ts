@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import { setImmediate as yieldToMessages } from 'node:timers/promises'
 import { skips, type Failure, type Provider, type Run, type Skip, type Source, type Status, type Unit } from './import'
 import type { Library } from './library'
-import { MainlineCache, oversized, providerId, readGame, readLines, splitGames, type Claims, type Game } from './pgn'
+import { lineText, MainlineCache, oversized, providerId, readGame, readLines, splitGames, tooLarge, type Claims, type Game } from './pgn'
 
 export type Network = {
   fetch: typeof fetch
@@ -54,6 +54,7 @@ function readChesscom(value: unknown, player: string, lines: MainlineCache): Gam
   if (typeof game?.rules !== 'string' || !game.rules) return 'unreadable'
   if (game.rules !== 'chess') return 'variant'
   if (typeof game.pgn !== 'string') return 'unreadable'
+  if (tooLarge(game.pgn)) return 'oversized'
   const white = object(game.white)
   const black = object(game.black)
   const claims: Claims = {
@@ -279,8 +280,9 @@ export function createImporter(library: Library, network: Network) {
         let broken = false, cut = false
         for await (const line of readLines(download('lichess', url, 'application/x-ndjson'))) {
           if (line === '') continue
-          const value = typeof line === 'string' ? parseJson(line) : null
-          const entry = typeof line === 'string' ? readLichess(value, username, lines) : 'oversized'
+          const whole = typeof line === 'string' || !('oversized' in line)
+          const value = whole ? parseJson(lineText(line)) : null
+          const entry = whole ? readLichess(value, username, lines) : 'oversized'
           broken ||= entry === 'unreadable' || entry === 'cutOff'
           cut = value === undefined
           await record(entry)

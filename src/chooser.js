@@ -20,6 +20,7 @@ let size = 0
 let left = 0
 let right = 0
 let dragging = null
+let missedRefresh = false
 let started = null
 let search = 0
 let seeking = false
@@ -192,9 +193,12 @@ window.addEventListener('focus', showDone)
 export async function refreshLibrary() {
   const reply = await send({ kind: 'facets' })
   if (reply.kind === 'unavailable' && page() !== 'choose') return
+  if (dragging) {
+    missedRefresh = true
+    return
+  }
   library = reply
   showDone()
-  if (dragging) return
   if (page() === 'choose' && $('session').hidden) return showFilters()
   if (library.kind !== 'facets') return
   layOut()
@@ -377,6 +381,9 @@ $('chart').onpointerleave = hideTip
 $('chart').onlostpointercapture = () => {
   if (dragging) $(dragging).classList.remove('moving')
   dragging = null
+  if (!missedRefresh) return
+  missedRefresh = false
+  refreshLibrary()
 }
 for (const id of ['from', 'to']) $(id).onkeydown = e => {
   const value = id === 'from' ? left : right
