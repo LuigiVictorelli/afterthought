@@ -587,18 +587,19 @@ test('late matches follow shuffle order through the last unchecked side', t => {
 })
 
 test('late filtered reserves and claims include ties only through the first unchecked rank', t => {
-  for (const count of [16, 17]) {
+  // The 51st match ranks ahead of the first 50, so a partial set would miss it.
+  for (const count of [50, 51]) {
     const library = reopenable(t)
     library.reopen(`
       WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n < 1100)
       INSERT INTO game(id, source, fingerprint, white, black, date, result, moves, pgn, user_sides, speed, scanned)
         SELECT n, 'pgn', 'game' || n, 'Ada', 'Bo', '2024.02.29', '0-1', 'e4 e5', '', 1,
           CASE WHEN n BETWEEN 513 AND 512 + ${count} THEN 'rapid' ELSE 'blitz' END, n != 513 FROM ids;
-      INSERT INTO shuffle SELECT CASE WHEN id <= 512 THEN 0.1 WHEN id <= 517 THEN 0.5 WHEN id = 529 THEN 0.4 ELSE 0.9 END, id FROM game;
+      INSERT INTO shuffle SELECT CASE WHEN id <= 512 THEN 0.1 WHEN id <= 517 THEN 0.5 WHEN id = 563 THEN 0.4 ELSE 0.9 END, id FROM game;
       INSERT INTO practice SELECT id, 1, 'position' || id, 'mistake', 10, '{}' FROM game WHERE id != 513;
     `)
     const { store } = library
-    if (count === 17) assert.equal(store.claim(rapid, true).gameId, 529)
+    if (count === 51) assert.equal(store.claim(rapid, true).gameId, 563)
     assert.equal(store.claim(rapid, true).gameId, 514)
     assert.equal(store.claim(rapid, true), null)
     // After engine failure, checked games beyond the unfinished game are available.
