@@ -10,6 +10,7 @@ import { createPractice } from './selector'
 const { file, userAgent, engine } = workerData as { file: string; userAgent: string; engine: string }
 const library = openLibrary(file)
 const practice = createPractice(library.practice, engine)
+parentPort?.postMessage('opened')
 const importer = createImporter(library, {
   fetch, now: Date.now, userAgent, idleLimit: 60_000,
   sleep: (ms, signal) => sleep(ms, undefined, { signal })

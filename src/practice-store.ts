@@ -57,6 +57,7 @@ const positionKey = (fen: string) => fen.split(' ', 4).join(' ')
 export type AttemptCommand =
   | { action: 'latest' }
   | { action: 'start'; fen: string }
+  | { action: 'find'; fen: string }
   | { action: 'save' | 'compare'; fen: string; first: string | null; second: string | null; confidence: number | null; note: string }
   | { action: 'complete'; fen: string; analysis: Evaluation[] }
 
@@ -359,6 +360,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     attempt(command: AttemptCommand, today: string): AttemptReply {
       if (command.action === 'latest') return restore(latestAttempt.get())
       const position = positionKey(command.fen)
+      if (command.action === 'find') return restore(byPosition.get(position))
       if (command.action === 'start') transaction(() => {
         releaseInterrupted()
         changeOne(startAttempt.run(position))
@@ -366,12 +368,15 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       else if (command.action === 'complete') changeOne(completeAttempt.run(JSON.stringify(command.analysis), position))
       else {
         const { action, first, second, confidence, note } = command
-        transaction(() => {
+        return transaction(() => {
           changeOne(saveChoices.run({ position, first, second, confidence, note, finished: action === 'compare' ? today : null }))
-          if (action === 'compare') requeue.run(position)
+          if (action === 'save') return 'saved'
+          requeue.run(position)
+          // Read before the commit. A lock taken after it must not look like a failed save.
+          return restore(byPosition.get(position))
         })
       }
-      return command.action === 'compare' ? restore(byPosition.get(position)) : 'saved'
+      return 'saved'
     },
     facets(today: string): Facets {
       const { games, done, unanalyzed } = totals.get(today) as { games: number; done: number; unanalyzed: number }
