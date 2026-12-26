@@ -90,7 +90,7 @@ export async function withEngine<T>(exe: string, signal: AbortSignal, work: Work
     }
   }
   async function run<R>(signal: AbortSignal, work: Work<R>): Promise<R> {
-    if (scores) delete scores.idle
+    if (scores?.idle === engine) delete scores.idle
     signal.addEventListener('abort', stop, { once: true })
     try {
       const result = await work(search)
@@ -98,7 +98,7 @@ export async function withEngine<T>(exe: string, signal: AbortSignal, work: Work
         signal.throwIfAborted()
         if (stopped) throw Error('Engine stopped')
         timer.refresh()
-        scores.idle = engine
+        if (!scores.idle) scores.idle = engine
       }
       return result
     } finally {
