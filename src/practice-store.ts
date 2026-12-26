@@ -60,6 +60,8 @@ export type AttemptCommand =
   | { action: 'save' | 'compare'; fen: string; first: string | null; second: string | null; confidence: number | null; note: string }
   | { action: 'complete'; fen: string; analysis: Evaluation[] }
 
+export type AttemptReply = 'saved' | SavedAttempt | null
+
 export type ScanGame = { id: number; moves: string; sides: number }
 
 const matches = `
@@ -83,10 +85,28 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     SELECT count(*) games, count(*) FILTER (WHERE scanned = user_sides) completed
     FROM game g INDEXED BY game_progress WHERE ${matches}
   `)
-  const pending = db.prepare(`
-    SELECT g.id, g.moves, g.user_sides AS sides, s.rank FROM ${shuffled}
-    WHERE s.rank >= 0 AND g.scanned != g.user_sides AND ${matches} ORDER BY s.rank LIMIT 1
+  // A short rank prefix keeps early hits cheap even for games late in the
+  // progress index. After a miss, use that index to collect a small tail.
+  // If the limit is reached, an unseen game could still rank first.
+  const findPending = (source: string, order = 'ORDER BY s.rank, s.game_id LIMIT 1') => db.prepare(`
+    SELECT g.id, g.moves, g.user_sides AS sides, s.rank FROM ${source}
+    WHERE s.rank >= 0 AND g.scanned != g.user_sides AND ${matches} ${order}
   `)
+  const pendingFront = findPending(`
+    (SELECT rank, game_id FROM shuffle WHERE rank >= 0 ORDER BY rank, game_id LIMIT 512) s
+    CROSS JOIN game g INDEXED BY game_progress ON g.id = s.game_id
+  `)
+  const pendingLimit = 8
+  const candidates = findPending('game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id',
+    `ORDER BY g.id LIMIT ${pendingLimit}`)
+  const pendingByRank = findPending(shuffled)
+  function pending(selection: ReturnType<typeof params>) {
+    const first = pendingFront.get(selection)
+    if (first) return first
+    const rows = candidates.all(selection)
+    if (rows.length === pendingLimit) return pendingByRank.get(selection)
+    return rows.sort((a, b) => Number(a.rank) - Number(b.rank))[0]
+  }
   const seen = db.prepare('SELECT ply FROM practice WHERE game_id = ?')
   const save = db.prepare(`
     INSERT INTO practice SELECT id, ?, ?, ?, ?, ? FROM game
@@ -97,8 +117,10 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     SELECT outcome FROM claimed c LEFT JOIN attempt a USING(position)
     WHERE a.stage IS NOT 'timed' ORDER BY c.rowid DESC LIMIT 12
   `)
+  const ranked = `${shuffled} CROSS JOIN practice p INDEXED BY practice_outcome ON p.game_id = g.id`
+  const sparse = `practice p INDEXED BY practice_outcome CROSS JOIN shuffle s ON s.game_id = p.game_id
+    CROSS JOIN game g INDEXED BY game_progress ON g.id = p.game_id`
   const eligible = `
-    FROM ${shuffled} CROSS JOIN practice p INDEXED BY practice_outcome ON p.game_id = g.id
     WHERE p.outcome = :outcome AND s.rank BETWEEN 0 AND :through AND ${matches}
       AND (g.scanned = g.user_sides OR EXISTS (
         SELECT 1 FROM practice later WHERE later.game_id = p.game_id AND later.ply = p.ply + 2
@@ -115,8 +137,16 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       )
       AND NOT EXISTS (SELECT 1 FROM claimed WHERE position = p.position)
   `
-  const available = db.prepare(`SELECT p.* ${eligible} AND p.priority >= :minimum ORDER BY s.rank, p.priority DESC, p.ply LIMIT 1`)
-  const reserve = db.prepare(`SELECT p.position, s.rank, g.id ${eligible} AND p.priority >= 0 ORDER BY s.rank`)
+  // Try the first 16 games before sorting up to 1024 candidates for an unbounded search.
+  const prefix = db.prepare('SELECT rank FROM shuffle WHERE rank >= 0 ORDER BY rank LIMIT 1 OFFSET 15')
+  const useShuffle = db.prepare('SELECT 1 FROM practice WHERE outcome = ? LIMIT 1 OFFSET 1024')
+  const first = (source: string) => db.prepare(`
+    SELECT p.* FROM ${source} ${eligible} AND p.priority >= :minimum
+    ORDER BY s.rank, p.priority DESC, p.ply, s.game_id LIMIT 1
+  `)
+  const byRank = first(ranked)
+  const byOutcome = first(sparse)
+  const reserve = db.prepare(`SELECT p.position, s.rank, g.id FROM ${ranked} ${eligible} AND p.priority >= 0 ORDER BY s.rank`)
   const arrivals = `SELECT g.id FROM ${shuffled} WHERE s.rank = -1 AND ${matches}`
   const unranked = db.prepare(arrivals + ' LIMIT 1')
   const deal = db.prepare(`
@@ -179,12 +209,12 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   function order(filter: Filter) {
     const selection = params(filter)
     if (!unranked.get(selection)) return
-    const next = pending.get(selection)
+    const next = pending(selection)
     const floor = next ? Number(next.rank) : Math.max(
       reserveRank(filter, 'mistake', 4, Infinity) ?? 0, reserveRank(filter, 'good', 2, Infinity) ?? 0)
     deal.run({ ...selection, floor, ceiling: Math.floor(floor) + 1 })
   }
-  const explored = (filter: Filter) => Number(pending.get(params(filter))?.rank ?? Infinity)
+  const explored = (filter: Filter) => Number(pending(params(filter))?.rank ?? Infinity)
 
   function restore(row: Record<string, SQLOutputValue> | undefined): SavedAttempt | null {
     if (!row) return null
@@ -229,7 +259,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     },
     pending(filter: Filter): ScanGame | null {
       order(filter)
-      const row = pending.get(params(filter))
+      const row = pending(params(filter))
       return row ? { id: Number(row.id), moves: String(row.moves), sides: Number(row.sides) } : null
     },
     seen: (game: ScanGame) => new Set(seen.all(game.id).map(row => Number(row.ply))),
@@ -252,7 +282,12 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       return transaction(() => {
         order(filter)
         const through = scanning ? explored(filter) : Infinity
-        const find = (outcome: 'good' | 'mistake', minimum = 0) => available.get({ ...params(filter), outcome, through, minimum })
+        const boundary = through === Infinity ? prefix.get()?.rank : undefined
+        const find = (outcome: 'good' | 'mistake', minimum = 0) => {
+          const args = { ...params(filter), outcome, through, minimum }
+          if (boundary === undefined) return byRank.get(args)
+          return byRank.get({ ...args, through: boundary }) ?? (useShuffle.get(outcome) ? byRank : byOutcome).get(args)
+        }
         const good = find('good') ?? (scanning ? undefined : find('good', -1))
         const mistake = find('mistake')
         const recent = latest.all().map(row => row.outcome === 'good' ? 'good' : 'mistake')
@@ -278,7 +313,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     replay: (position: string) => changeOne(replay.run(position)),
     unfinished: (filter: Filter) => restore(unfinished.get(params(filter))),
     unanalyzed: () => restore(oldestUnanalyzed.get()),
-    attempt(command: AttemptCommand, today: string): SavedAttempt | null {
+    attempt(command: AttemptCommand, today: string): AttemptReply {
       if (command.action === 'latest') return restore(latestAttempt.get())
       const position = positionKey(command.fen)
       if (command.action === 'start') transaction(() => {
@@ -293,7 +328,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
           if (action === 'compare') requeue.run(position)
         })
       }
-      return restore(byPosition.get(position))
+      return command.action === 'compare' ? restore(byPosition.get(position)) : 'saved'
     },
     facets(today: string): Facets {
       const { games, done, unanalyzed } = totals.get(today) as { games: number; done: number; unanalyzed: number }
