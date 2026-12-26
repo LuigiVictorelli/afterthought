@@ -502,21 +502,21 @@ test('one attempt resumes, finishes and keeps its result across restarts', async
   assert.equal(library.store.unfinished({ speeds: ['blitz'] }), null)
   const choices = { fen, first: null, second: 'g1f3', confidence: 0, note: 'Plan' }
   assert.throws(() => act({ action: 'save', ...choices }), 'choices need a started clock')
-  act({ action: 'start', fen })
-  act({ action: 'save', ...choices, first: 'd2d4', confidence: null })
+  assert.equal(act({ action: 'start', fen }), 'saved')
+  assert.equal(act({ action: 'save', ...choices, first: 'd2d4', confidence: null }), 'saved')
   library.reopen()
   assert.deepEqual(library.store.unfinished({}), { ...fresh, started: true, first: 'd2d4', second: 'g1f3', note: 'Plan' })
   assert.deepEqual(library.store.facets('2026-01-01').drafts.map(row => ({ ...row })), [{ month: '2024-02', speed: 'rapid' }])
 
   const finished = { played: { uci: 'e2e4', history: '', date: '2024-02-29', speed: 'rapid' }, analysis: null }
-  act({ action: 'compare', ...choices })
+  assert.deepEqual(act({ action: 'compare', ...choices }).finished, finished)
   library.reopen()
   assert.equal(library.store.unfinished({}), null)
   assert.deepEqual(library.store.unanalyzed(), { ...fresh, started: true, second: 'g1f3', confidence: 0, note: 'Plan', finished })
   for (const command of [{ action: 'start', fen }, { action: 'save', ...choices }, { action: 'compare', ...choices, second: 'a2a3' }]) {
     assert.throws(() => act(command), 'finished choices never change')
   }
-  act({ action: 'complete', fen, analysis })
+  assert.equal(act({ action: 'complete', fen, analysis }), 'saved')
   library.reopen()
   assert.equal(library.store.unanalyzed(), null)
   assert.deepEqual(act({ action: 'latest' }).finished, { ...finished, analysis })
@@ -564,6 +564,25 @@ test('clearing progress is all or nothing and keeps games, checks and runs', asy
   assert.equal(library.store.progress({}).completed, 1, 'checked games stay checked')
   assert.deepEqual(library.db.loadRun(), { state: 'done' })
   assert.equal(library.store.claim({}).fen, fen)
+})
+
+test('late matches follow shuffle order through the last unchecked side', t => {
+  const library = reopenable(t)
+  library.reopen(`
+    WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n < 1000)
+    INSERT INTO game(id, source, fingerprint, white, black, date, result, moves, pgn, user_sides, speed, scanned)
+      SELECT n, 'pgn', 'game' || n, 'Ada', 'Bo', '2024.02.29', '0-1', 'e4 e5', '', 3,
+        CASE WHEN n <= 10 THEN 'rapid' ELSE 'blitz' END, 1 FROM ids;
+    INSERT INTO shuffle SELECT (1000 - id) / 1000.0, id FROM game;
+  `)
+  const { store } = library
+  for (let id = 10; id > 0; id--) {
+    const next = store.pending(rapid)
+    assert.equal(next.id, id)
+    store.finish(next)
+  }
+  assert.equal(store.pending(rapid), null)
+  assert.equal(store.pending({}).id, 1000)
 })
 
 test('the picker groups games by month and speed without sending the games', t => {
@@ -625,6 +644,20 @@ test('early positions span every year and speed whichever way the games were imp
     assertMixed(played)
     assert.ok(Object.values(tally(played)).every(count => count >= 1 && count <= 8), JSON.stringify(tally(played)))
     assert.ok(scanned.length < 56, 'most games stay unchecked')
+  }
+})
+
+test('equal shuffle ranks, priorities and plies favor the lowest game ID in sparse and dense queues', t => {
+  for (const count of [1024, 1025]) {
+    const library = reopenable(t)
+    library.reopen(`
+      WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM ids WHERE n < ${count + 32})
+      INSERT INTO game(id, source, fingerprint, white, black, result, moves, pgn, user_sides, scanned)
+        SELECT n, 'pgn', 'game' || n, 'Ada', 'Bo', '0-1', 'f3 e5 g4', '', 1, 1 FROM ids;
+      INSERT INTO shuffle SELECT CASE WHEN id <= 32 THEN 0.1 ELSE 0.5 END, id FROM game;
+      INSERT INTO practice SELECT id, 3, 'position' || id, 'mistake', 10, '{}' FROM game WHERE id > 32;
+    `)
+    assert.equal(library.store.claim({}).gameId, 33, `${count} mistakes`)
   }
 })
 

@@ -8,7 +8,7 @@ import { analyze } from './engine'
 import { parseRequest, type Command, type Status } from './import'
 import type { Request } from './import-worker'
 import { localDate, parsePractice, type Facets, type PracticeReply, type SavedAttempt } from './practice'
-import type { AttemptCommand } from './practice-store'
+import type { AttemptCommand, AttemptReply } from './practice-store'
 import { createSession, type Saver } from './session'
 import { openStore } from './storage'
 
@@ -30,7 +30,7 @@ function fromPage(window: BrowserWindow, { sender, senderFrame }: IpcMainInvokeE
 }
 
 function connectLibrary(window: BrowserWindow) {
-  type Reply = Status | PracticeReply | SavedAttempt | null
+  type Reply = Status | PracticeReply | AttemptReply
   const file = join(app.getPath('userData'), 'games.sqlite')
   let worker: Worker | null = null
   let lastId = 0
@@ -116,17 +116,21 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
       return null
     }
   }
-  async function saveAttempt(command: AttemptCommand) {
-    const saved = await ask({ kind: 'attempt', command })
-    if (!saved || !('fen' in saved)) throw Error('Not saved')
-    return saved
+  async function saveAttempt(command: AttemptCommand & { action: 'start' | 'save' | 'complete' }) {
+    const reply = await ask({ kind: 'attempt', command })
+    if (reply !== 'saved') throw Error('Not saved')
+  }
+  async function loadAttempt(command: AttemptCommand & { action: 'latest' | 'compare' }) {
+    const reply = await ask({ kind: 'attempt', command })
+    if (!reply || reply === 'saved' || !('fen' in reply)) throw Error('Not saved')
+    return reply
   }
   const imported = (fen: string): Saver => ({
     start: () => saveAttempt({ action: 'start', fen }),
     save: (first, { second, confidence, note }) =>
       saveAttempt({ action: 'save', fen, first, second: second?.uci ?? null, confidence, note }),
     compare: async ({ first, second, confidence, note }) => {
-      const saved = await saveAttempt({ action: 'compare', fen, first: first?.uci ?? null, second: second.uci, confidence, note })
+      const saved = await loadAttempt({ action: 'compare', fen, first: first?.uci ?? null, second: second.uci, confidence, note })
       return saved.finished!.played
     },
     complete: analysis => saveAttempt({ action: 'complete', fen, analysis })
@@ -137,7 +141,7 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
   let restoring: Promise<unknown> | null = null
   async function restore() {
     if (!exists()) return
-    const saved = await saveAttempt({ action: 'latest' }).catch(() => null)
+    const saved = await loadAttempt({ action: 'latest' }).catch(() => null)
     if (saved) await session.replacePosition(async () => session.show(saved, imported(saved.fen)))
   }
 

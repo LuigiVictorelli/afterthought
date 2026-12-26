@@ -45,8 +45,8 @@ async function profile(t) {
   return dir
 }
 
-function open(t, dir, network = {}) {
-  const library = openLibrary(join(dir, 'games.sqlite'))
+function open(t, dir, network = {}, libraryOptions) {
+  const library = openLibrary(join(dir, 'games.sqlite'), libraryOptions)
   const importer = createImporter(library, {
     fetch: () => assert.fail('Unexpected request'), now: Date.now, sleep: () => assert.fail('Unexpected wait'),
     userAgent: 'Afterthought/test', idleLimit: 5000, ...network
@@ -358,6 +358,15 @@ test('a file cut inside its final result is reported as cut short', async t => {
   }
 })
 
+test('fragmented lines preserve split UTF-8 and game boundaries at the byte limit', async () => {
+  const line = 'x'.repeat((1 << 19) - 1) + '♞' + 'y'.repeat((1 << 19) - 2)
+  const bytes = Buffer.from(line + '\n{' + line + '} 1-0\nnext')
+  async function* chunks() {
+    for (let i = 0; i < bytes.length; i += 512) yield bytes.subarray(i, i + 512)
+  }
+  assert.deepEqual(await Array.fromAsync(readLines(chunks())), [line, { oversized: true, endsGame: true }, 'next'])
+})
+
 test('oversized games do not swallow later headerless games', async t => {
   for (const moves of ['1. d4 {' + 'x'.repeat(2 << 20) + '} d5 0-1',
     '1. e4 e5{' + 'x'.repeat(2 << 20) + '}0-1', '1. d4 {' + 'chunk\n'.repeat(200000) + '} d5 0-1']) {
@@ -504,6 +513,25 @@ test('a 429 pauses the provider for at least a minute, even after reopening', as
   assert.equal(waits.length, 2)
 })
 
+test('stopping between commits flushes only the games already parsed', async t => {
+  const dir = await profile(t)
+  const response = new Response(ndjson(lichess('aaaaaaaa'), lichess('bbbbbbbb')), {
+    headers: { 'Content-Type': 'application/x-ndjson' }
+  })
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const importer = open(t, dir, { fetch: async () => {
+    now = 25
+    return response
+  } })
+  importer.start({ kind: 'lichess', username: 'ada' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(importer.status().games, 0)
+  importer.stop()
+  const { run, games } = await importer.finish()
+  assert.deepEqual([run.state, run.imported, games], ['interrupted', 1, 1])
+})
+
 test('stopping keeps saved games, and only an explicit retry continues', async t => {
   const dir = await profile(t)
   let hold = true
@@ -561,7 +589,7 @@ test('a blocked library reports a storage failure and recovers', async t => {
     if (attempt === 1) db.exec('BEGIN IMMEDIATE')
     stream().end(ndjson(lichess('aaaaaaaa')))
   })
-  const importer = open(t, dir, { fetch: site.fetch })
+  const importer = open(t, dir, { fetch: site.fetch }, { timeout: 0 })
   const blocked = await importer.run({ kind: 'lichess', username: 'ada' })
   assert.deepEqual([blocked.run.state, states(blocked.run), blocked.run.imported, blocked.games], ['partial', ['storage'], 0, 0])
   assert.throws(() => importer.retry())
@@ -830,7 +858,7 @@ test('a locked, damaged or newer library is refused without a change', async t =
   const contents = () => ['sqlite_schema', 'game', 'latest_run'].map(table => db.prepare('SELECT * FROM ' + table).all())
   const old = contents()
   db.exec('PRAGMA user_version = 3; BEGIN IMMEDIATE')
-  assert.throws(() => openLibrary(file).close(), /locked/)
+  assert.throws(() => openLibrary(file, { timeout: 0 }).close(), /locked/)
   db.exec('ROLLBACK')
   assert.throws(() => openLibrary(file).close(), /shuffle already exists/)
   assert.deepEqual([db.prepare('PRAGMA user_version').get().user_version, contents()], [3, old])

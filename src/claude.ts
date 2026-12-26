@@ -30,7 +30,7 @@ function start(args: string[], signal: AbortSignal) {
   return child
 }
 
-type Question = { model: string; effort: string; prompt: string; check: (line: string) => Promise<unknown> }
+type Question = { model: string; effort: string; prompt: string; check: (lines: string[]) => Promise<unknown[]> }
 
 export async function claude(signal: AbortSignal, question?: Question, selected = question?.model): Promise<string> {
   const model = selected ?? 'claude-opus-5-6'
@@ -98,8 +98,7 @@ export async function claude(signal: AbortSignal, question?: Question, selected 
       const play = /^PLAY:?\s+(.+)$/.exec(result)
       if (!play?.[1]) return result
       if (n === 2) throw Error('invalid')
-      const results = []
-      for (const sequence of play[1].split('|').slice(0, 4)) results.push(await question.check(sequence.trim()))
+      const results = await question.check(play[1].split('|').slice(0, 4).map(line => line.trim()))
       prompt = 'Board results in order. ' + JSON.stringify(results) + (n ? ' Give ANSWER and SHOW now.' : '')
     }
   } finally {

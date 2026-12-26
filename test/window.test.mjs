@@ -1340,7 +1340,7 @@ function fakeClaude() {
       tools: [], mcp_servers: [], skills: [], plugins: [] })
     write({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', isUsingOverage: mode === 'overage' } })
     const result = mode === 'changed' ? 'PLAY --'
-      : mode === 'check' && !event.message.content.startsWith('Board results') ? 'PLAY Nxe4'
+      : mode === 'check' && !event.message.content.startsWith('Board results') ? 'PLAY Nxe4 | -- | Kh8 Kh1 Kg8 Kg1 Kh8 Kh1 Kg8 Kg1 | ROOT | c4'
       : mode === 'illegal' ? 'ANSWER Never display this.\nSHOW Nxe4 | e5 e5'
       : mode === 'pass' ? 'ANSWER Never pass.\nSHOW -- Nxc6 Qxc6'
       : mode === 'rank' ? 'ANSWER R8d6 covers the pawn.\nSHOW Rd5 Kh1 Rad8 Rf1 R8d6'
@@ -1478,7 +1478,18 @@ test('Ask checks the plan, keeps chat in the review and cancels Claude on close'
   assert.equal(args[args.indexOf('--tools') + 1], '')
   for (const flag of ['--safe-mode', '--no-session-persistence', '--strict-mcp-config', '--disable-slash-commands']) assert.ok(args.includes(flag))
   assert.doesNotMatch(env.join(), /ANTHROPIC|API_KEY|TOKEN/)
-  if (external) assert.match(input[2].message.content, /"score":".+","reply":\[/)
+  if (external) {
+    const results = JSON.parse(input[2].message.content.replace(/^Board results in order\. /, ''))
+    assert.equal(results.length, 4)
+    assert.equal(results[0].fen, prompt.displayed)
+    assert.deepEqual(results[1], { illegal: true })
+    assert.deepEqual(results[2], { fen: prompt.root.replace(/2 16$/, '10 20'), score: 'Draw', reply: [] })
+    assert.equal(results[3].fen, prompt.root)
+    for (const result of [results[0], results[3]]) {
+      assert.ok(result.score && result.reply.length)
+      replay(result.fen, result.reply)
+    }
+  }
   await click('ask')
   assert.equal(await page.locator('.turn').count(), 1)
   await mode('ok')
