@@ -942,12 +942,48 @@ playthrough('practice', 'an edit made while the library is locked saves by itsel
   await page.locator('#sample').click()
   await unsaved.waitFor()
   assert.equal(await page.locator('#reason').inputValue(), 'Newest edit', 'the sample cannot replace an unsaved draft')
+  await page.locator('#library').click()
+  await page.locator('#sample').click()
+  await page.locator('#resume').click()
+  await page.locator('#reason').fill('Edited while the sample waits')
   db.exec('ROLLBACK')
-  await waitUntilSaved('Newest edit')
+  await waitUntilSaved('Edited while the sample waits')
   await unsaved.waitFor({ state: 'hidden' })
   await close()
-  assert.equal(saved.get().note, 'Newest edit')
-  await checkReopened(t, profile, 'Newest edit')
+  assert.equal(saved.get().note, 'Edited while the sample waits')
+  await checkReopened(t, profile, 'Edited while the sample waits')
+})
+
+playthrough('practice', 'asking for another position saves a draft whose first move was never stored', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-locked-next-'))
+  seedCheckedLibrary(profile)
+  const app = await launch(t, profile)
+  const { page, close } = app
+  await page.locator('#practice').click()
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  const db = new DatabaseSync(join(profile, 'games.sqlite'), { timeout: 2000 })
+  t.after(() => db.isOpen && db.close())
+  db.exec('BEGIN IMMEDIATE')
+  await board(app, 'w').tap('a2', 'a3')
+  await page.locator('#calculate').waitFor()
+  // Hold back the one-second retry so that the next position is requested first.
+  await page.evaluate(() => {
+    const { setTimeout } = window
+    window.setTimeout = (run, ms, ...args) => ms === 1000 ? 0 : setTimeout(run, ms, ...args)
+  })
+  await board(app, 'w').tap('a2', 'a4')
+  await page.locator('#thoughts summary').click()
+  await page.locator('#reason').fill('Keep this position')
+  assert.deepEqual(await drill(page, { kind: 'save' }), { unsaved: true })
+  await page.locator('#library').click()
+  await page.locator('#from').press('Home')
+  db.exec('ROLLBACK')
+  await page.locator('#practice').click()
+  await page.locator('#session, #filters').filter({ visible: true }).waitFor({ state: 'detached' })
+  assert.deepEqual({ ...db.prepare("SELECT stage, first, second, note FROM attempt WHERE stage != 'ready'").get() },
+    { stage: 'locked', first: 'a2a3', second: 'a2a4', note: 'Keep this position' })
+  await close()
 })
 
 playthrough('practice', 'closing while the library is locked waits for the edit and never hides a loss', { timeout: 60000 }, async t => {
@@ -964,9 +1000,9 @@ playthrough('practice', 'closing while the library is locked waits for the edit 
       })
     }
   }, response)
-  async function waitUntilAsked(app) {
+  async function waitUntilAsked(app, times = 1) {
     for (const end = performance.now() + 8000; ;) {
-      const [asked] = await app.evaluate(() => globalThis.asked)
+      const asked = (await app.evaluate(() => globalThis.asked))[times - 1]
       if (asked) return asked
       assert.ok(performance.now() < end, 'closing never asked about the unsaved edit')
       await sleep(50)
@@ -976,10 +1012,12 @@ playthrough('practice', 'closing while the library is locked waits for the edit 
 
   await answerWith(app, 0)
   db.exec('BEGIN IMMEDIATE')
-  await page.locator('#reason').fill('Kept open')
+  for (const note of ['One', 'Two', 'Kept open']) await page.locator('#reason').fill(note)
   await requestClose(window)
   const { message, buttons } = await waitUntilAsked(app)
   assert.deepEqual([message, buttons], ['Your latest change is not saved yet', ['Keep open', 'Close anyway']])
+  await requestClose(window)
+  await waitUntilAsked(app, 2)
   db.exec('ROLLBACK')
   await waitUntilSaved('Kept open')
   assert.equal(await page.locator('#reason').inputValue(), 'Kept open')

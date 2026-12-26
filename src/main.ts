@@ -146,9 +146,12 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     if (saved) await session.replacePosition(async () => session.show(saved, imported(saved.fen)))
   }
 
-  const leaveDraft = (work: () => Promise<ReturnType<typeof session.view>>) =>
-    session.replacePosition(async () => await session.save() ? work() : session.view())
+  async function leaveDraft(work: () => Promise<ReturnType<typeof session.view>>) {
+    await session.save()
+    return session.unsaved() ? session.view() : session.replacePosition(work)
+  }
 
+  let closing = false
   async function closeWhenSaved() {
     const saved = new AbortController()
     let waiting = true
@@ -161,23 +164,22 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
         buttons: ['Keep open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true, signal: saved.signal
       })
       if (!waiting) return
-      waiting = false
+      waiting = closing = false
       if (response === 1) window.destroy()
     }
     void ask()
     while (waiting && session.unsaved()) if (!await session.save()) await sleep(500)
     if (!waiting) return
-    waiting = false
+    waiting = closing = false
     saved.abort()
     window.close()
   }
-  let closing = false
   window.on('close', event => {
     if (!session.unsaved()) return
     event.preventDefault()
     if (closing) return
     closing = true
-    void closeWhenSaved().finally(() => { closing = false })
+    void closeWhenSaved()
   })
 
   ipcMain.handle('coach', (event, command: unknown) => {
@@ -222,6 +224,10 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
         selecting = true
         offered = null
         try {
+          // Claiming a position discards one whose first move was never stored.
+          if (command.kind !== 'unanalyzed' && !await session.save()) {
+            return { kind: 'status', state: 'storage', games: 0, completed: 0 }
+          }
           const reply = await send()
           if (reply.kind !== 'pick') return reply
           offered = reply.pick
