@@ -1,6 +1,6 @@
 import { Chess } from 'chess.js'
 import { claude } from './claude'
-import { verifiedDepth, withEngine } from './engine'
+import { verifiedDepth, withEngine, type ScoreEngine } from './engine'
 import { replay } from './position'
 import { whiteScore } from './review'
 import type { reviewRows } from './review'
@@ -21,7 +21,7 @@ function board(root: string, path: unknown) {
   return game
 }
 
-async function evaluate(engine: string, games: (Chess | null)[], signal: AbortSignal) {
+async function evaluate(engine: string, games: (Chess | null)[], signal: AbortSignal, scores?: ScoreEngine) {
   const live: { game: Chess; index: number }[] = []
   const results: ({ illegal: true } | { fen: string; score: string; reply: string[] })[] = []
   for (const [index, game] of games.entries()) {
@@ -37,7 +37,7 @@ async function evaluate(engine: string, games: (Chess | null)[], signal: AbortSi
       if (!best) throw Error('engine')
       results[index] = { fen, score: whiteScore(best, game.turn()), reply: replay(fen, best.pv.slice(0, 7)).map(m => m.san) }
     }
-  }).catch(() => { throw Error('engine') })
+  }, scores).catch(() => { throw Error('engine') })
   return results
 }
 
@@ -53,10 +53,12 @@ function answer(root: string, text: string) {
 export function createCoach(engine: string) {
   const history: Turn[] = []
   let pending: AbortController | undefined
+  const scores: ScoreEngine = {}
   let scoring: AbortController | undefined
   function close() {
     pending?.abort()
     scoring?.abort()
+    scores.idle?.stop()
     pending = scoring = undefined
   }
   async function send(review: Review, request: unknown) {
@@ -80,7 +82,8 @@ export function createCoach(engine: string) {
       if (!('path' in request)) throw Error('invalid')
       const game = board(root, request.path)
       if (score) {
-        const [result] = await evaluate(engine, [game], signal)
+        const [result] = await evaluate(engine, [game], signal, scores)
+        signal.throwIfAborted()
         if (!result || !('score' in result)) throw Error('engine')
         return { kind: 'score', score: result.score }
       }

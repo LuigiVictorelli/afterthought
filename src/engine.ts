@@ -23,7 +23,12 @@ function scoreLine(info: string): Line {
   return { unit: match[1] === 'mate' ? 'mate' : 'cp', value: Number(match[2]), uci, pv }
 }
 
-export async function withEngine<T>(exe: string, signal: AbortSignal, work: (search: Search) => Promise<T>) {
+type Work<T> = (search: Search) => Promise<T>
+export type ScoreEngine = { idle?: { run<T>(signal: AbortSignal, work: Work<T>): Promise<T>; stop(): void } }
+
+export async function withEngine<T>(exe: string, signal: AbortSignal, work: Work<T>, scores?: ScoreEngine) {
+  signal.throwIfAborted()
+  if (scores?.idle) return scores.idle.run(signal, work)
   if (!exe || !isAbsolute(exe) || /^[\\/]{2}/.test(exe)) throw Error('Set a local engine path')
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(exe, { signal })) hash.update(chunk)
@@ -32,10 +37,23 @@ export async function withEngine<T>(exe: string, signal: AbortSignal, work: (sea
 
   const child = spawn(exe, [], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
   const closed = new Promise(resolve => child.once('close', resolve))
-  const stop = () => child.kill()
-  signal.addEventListener('abort', stop, { once: true })
+  const engine = { run, stop }
+  let stopped = false
+  function discard() {
+    stopped = true
+    if (scores?.idle === engine) delete scores.idle
+    clearTimeout(timer)
+  }
+  function stop() {
+    if (stopped) return
+    discard()
+    child.kill()
+  }
+  child.once('exit', discard)
+  child.once('close', discard)
   child.on('error', stop)
   child.stdin.on('error', stop)
+  child.stdout.on('error', stop)
   const timer = setTimeout(stop, 30000)
   const output = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]()
   const send = (command: string) => child.stdin.write(command + '\n')
@@ -48,7 +66,7 @@ export async function withEngine<T>(exe: string, signal: AbortSignal, work: (sea
     while (await read() !== marker) continue
   }
   const search: Search = async ({ fen, history, depth, count, only }) => {
-    signal.throwIfAborted()
+    if (stopped) throw Error('Engine stopped')
     timer.refresh()
     if (!only) send('ucinewgame')
     send('setoption name MultiPV value ' + count)
@@ -71,18 +89,34 @@ export async function withEngine<T>(exe: string, signal: AbortSignal, work: (sea
       }
     }
   }
-  try {
+  async function run<R>(signal: AbortSignal, work: Work<R>): Promise<R> {
+    if (scores) delete scores.idle
+    signal.addEventListener('abort', stop, { once: true })
+    try {
+      const result = await work(search)
+      if (scores) {
+        signal.throwIfAborted()
+        if (stopped) throw Error('Engine stopped')
+        timer.refresh()
+        scores.idle = engine
+      }
+      return result
+    } finally {
+      if (scores?.idle !== engine) {
+        if (scores) stop()
+        else child.stdin.end('quit\n')
+        await closed
+      }
+      signal.removeEventListener('abort', stop)
+    }
+  }
+  return run(signal, async search => {
     send('uci')
     await waitFor('uciok')
     send('setoption name Threads value 1')
     send('setoption name Hash value 32')
-    return await work(search)
-  } finally {
-    child.stdin.end('quit\n')
-    await closed
-    clearTimeout(timer)
-    signal.removeEventListener('abort', stop)
-  }
+    return work(search)
+  })
 }
 
 const mateScore = 1_000_000
