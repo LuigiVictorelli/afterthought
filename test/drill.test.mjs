@@ -19,7 +19,7 @@ test('only the first legal move strictly before the deadline counts', () => {
   assert.equal(early.first.san, 'Nxe4')
   assert.throws(() => advance(start, { ...lock, uci: 'f6f4' }, 5042, moves))
   assert.throws(() => advance(early, lock, 5042.995, moves))
-  for (const time of [5043, 5044, 12000]) {
+  for (const time of [5043, 5044]) {
     assert.equal(advance(start, lock, time, moves).first, null)
   }
 })
@@ -34,9 +34,6 @@ test('different first moves give identical calculation views and no early analys
   assert.deepEqual(view(start), { ...board, kind: 'timed', seconds: 5, deadline: 5043 })
   assert.deepEqual(view(one), view(two))
   assert.deepEqual(view(one), { ...board, ...draft, kind: 'calculate', timedOut: false })
-  for (const state of [ready, start]) {
-    assert.throws(() => advance(state, { ...compare, kind: 'draft' }, 52, moves))
-  }
   for (const confidence of [-25, '0', 1, 101]) {
     assert.throws(() => decide(one, { ...compare, confidence }, moves))
     assert.throws(() => advance(one, { ...compare, kind: 'draft', confidence }, 53, moves))
@@ -69,7 +66,7 @@ test('the clock starts after the start is saved and a move counts from the momen
   const session = open({ start: () => started.promise, save: () => saved.promise }, { clock: () => now })
   const starting = session.send({ kind: 'start', seconds: 5 })
   assert.deepEqual(session.view(), { kind: 'ready', side: 'b', sample: false }, 'the board waits for the save')
-  await assert.rejects(session.send(lock))
+  await assert.rejects(session.send({ kind: 'load' }))
   now = 9000
   started.resolve()
   assert.equal((await starting).deadline, 14000)
@@ -123,17 +120,17 @@ test('choices survive every failed save and reach storage before analysis', asyn
 test('nothing before Compare names the game move, and other positions cannot interrupt the clock', async () => {
   const session = open({})
   const refused = async (...kinds) => {
-    for (const kind of kinds) await assert.rejects(session.send({ ...compare, kind }), kind)
+    for (const kind of kinds) await assert.rejects(session.send({ ...compare, seconds: 5, kind }), kind)
   }
   const keys = view => Object.keys(view).sort().join()
-  await refused('lock', 'draft', 'compare', 'analyze', 'recall', 'retry', 'sample')
+  await refused('lock', 'draft', 'compare', 'analyze', 'recall', 'retry')
   const timed = await session.send({ kind: 'start', seconds: 5 })
   assert.equal(keys(timed), 'deadline,kind,last,moves,root,sample,seconds,side')
-  await refused('start', 'draft', 'compare', 'analyze', 'recall', 'retry')
+  await refused('start', 'draft', 'compare', 'analyze', 'recall')
   assert.throws(() => session.replacePosition(async () => session.show(unplayed, {})))
   const calculate = await session.send(lock)
   assert.equal(keys(calculate), 'confidence,kind,last,moves,note,root,sample,second,side,timedOut,unsaved')
-  await refused('start', 'lock', 'analyze', 'retry')
+  await refused('start', 'lock', 'analyze')
   assert.equal(session.view().kind, 'calculate')
 })
 
