@@ -3,6 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+// The helper belongs to the source it verifies, even when a worker starts in a subdirectory.
+process.chdir(join(import.meta.dirname, '../../..'))
+
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
 const lines = value => value.trimEnd().split(/\r?\n/)
 const expected = lines(readFileSync('.gitignore', 'utf8'))
