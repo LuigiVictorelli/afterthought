@@ -16,11 +16,19 @@ const writeFailed = { kind: 'writeFailed' } as const
 const succeeds = (work: Promise<unknown>) => work.then(() => true, () => false)
 
 export function createSession(clock: () => number, analyze: Analyze, resetReview = () => {}) {
+  const reviews = new WeakMap<Attempt, ReturnType<typeof present>>()
   let open: Open | null = null
   let busy = false
 
   function view() {
-    return open ? { ...present(open.state, open.position), sample: 'reset' in open.saver } : { kind: 'none' as const }
+    if (!open) return { kind: 'none' as const }
+    const { state, position, saver } = open
+    let shown = reviews.get(state)
+    if (!shown) {
+      shown = present(state, position)
+      if (state.kind === 'review') reviews.set(state, shown)
+    }
+    return { ...shown, sample: 'reset' in saver }
   }
   async function exclusive<T>(work: () => Promise<T>) {
     if (busy) throw Error('Unavailable')

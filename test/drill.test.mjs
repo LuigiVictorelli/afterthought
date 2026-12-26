@@ -152,6 +152,22 @@ test('a saved attempt reopens where it stopped', () => {
   assert.equal(restore({ ...chosen, finished: { ...played, analysis } }, moves).kind, 'review')
 })
 
+test('review rows belong to one completed attempt even when the board repeats', async () => {
+  const saved = { ...unplayed, started: true, first: lock.uci, second: compare.uci, confidence: 50,
+    finished: { played: sample.played, analysis } }
+  const session = open({}, { saved })
+  const original = session.view()
+  assert.equal((await session.send({ kind: 'load' })).rows, original.rows)
+
+  const other = session.show({ ...saved, first: null, note: 'Another game' }, { reset: async () => {} })
+  assert.equal(other.rows[0], null)
+  assert.equal(other.note, 'Another game')
+  assert.equal((await session.send({ kind: 'retry' })).kind, 'ready')
+  assert.deepEqual(session.show(saved, {}), original)
+  session.clear()
+  assert.deepEqual(session.view(), { kind: 'none' })
+})
+
 test('reviews grade each move, show scores for White and put the best line last', () => {
   assert.deepEqual([25, -150, 0].map(value => whiteScore({ unit: 'cp', value }, 'w')), ['+0.25', '-1.50', '0.00'])
   assert.deepEqual([25, -150, 0].map(value => whiteScore({ unit: 'cp', value }, 'b')), ['-0.25', '+1.50', '0.00'])
