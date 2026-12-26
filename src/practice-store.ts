@@ -88,24 +88,31 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   // A short rank prefix keeps early hits cheap even for games late in the
   // progress index. After a miss, use that index to collect a small tail.
   // If the limit is reached, an unseen game could still rank first.
-  const findPending = (source: string, order = 'ORDER BY s.rank, s.game_id LIMIT 1') => db.prepare(`
+  const unchecked = `WHERE s.rank >= 0 AND g.scanned != g.user_sides AND ${matches}`
+  const findPending = (source: string) => db.prepare(`
     SELECT g.id, g.moves, g.user_sides AS sides, s.rank FROM ${source}
-    WHERE s.rank >= 0 AND g.scanned != g.user_sides AND ${matches} ${order}
+    ${unchecked} ORDER BY s.rank, s.game_id LIMIT 1
   `)
   const pendingFront = findPending(`
     (SELECT rank, game_id FROM shuffle WHERE rank >= 0 ORDER BY rank, game_id LIMIT 512) s
     CROSS JOIN game g INDEXED BY game_progress ON g.id = s.game_id
   `)
-  const pendingLimit = 8
-  const candidates = findPending('game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id',
-    `ORDER BY g.id LIMIT ${pendingLimit}`)
+  const pendingLimit = 512
+  const tail = db.prepare(`
+    WITH candidates AS (
+      SELECT g.id, s.rank FROM game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id
+      ${unchecked} ORDER BY g.id LIMIT ${pendingLimit}
+    ), best AS (
+      SELECT id, rank, count(*) OVER () AS total FROM candidates ORDER BY rank, id LIMIT 1
+    )
+    SELECT id, moves, user_sides AS sides, rank, total FROM best JOIN game USING(id)
+  `)
   const pendingByRank = findPending(shuffled)
   function pending(selection: ReturnType<typeof params>) {
     const first = pendingFront.get(selection)
     if (first) return first
-    const rows = candidates.all(selection)
-    if (rows.length === pendingLimit) return pendingByRank.get(selection)
-    return rows.sort((a, b) => Number(a.rank) - Number(b.rank))[0]
+    const best = tail.get(selection)
+    return best?.total === pendingLimit ? pendingByRank.get(selection) : best
   }
   const seen = db.prepare('SELECT ply FROM practice WHERE game_id = ?')
   const save = db.prepare(`
