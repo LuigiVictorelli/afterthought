@@ -45,8 +45,8 @@ async function profile(t) {
   return dir
 }
 
-function open(t, dir, network = {}) {
-  const library = openLibrary(join(dir, 'games.sqlite'))
+function open(t, dir, network = {}, libraryOptions) {
+  const library = openLibrary(join(dir, 'games.sqlite'), libraryOptions)
   const importer = createImporter(library, {
     fetch: () => assert.fail('Unexpected request'), now: Date.now, sleep: () => assert.fail('Unexpected wait'),
     userAgent: 'Afterthought/test', idleLimit: 5000, ...network
@@ -580,7 +580,7 @@ test('a blocked library reports a storage failure and recovers', async t => {
     if (attempt === 1) db.exec('BEGIN IMMEDIATE')
     stream().end(ndjson(lichess('aaaaaaaa')))
   })
-  const importer = open(t, dir, { fetch: site.fetch })
+  const importer = open(t, dir, { fetch: site.fetch }, { timeout: 0 })
   const blocked = await importer.run({ kind: 'lichess', username: 'ada' })
   assert.deepEqual([blocked.run.state, states(blocked.run), blocked.run.imported, blocked.games], ['partial', ['storage'], 0, 0])
   assert.throws(() => importer.retry())
@@ -849,7 +849,7 @@ test('a locked, damaged or newer library is refused without a change', async t =
   const contents = () => ['sqlite_schema', 'game', 'latest_run'].map(table => db.prepare('SELECT * FROM ' + table).all())
   const old = contents()
   db.exec('PRAGMA user_version = 3; BEGIN IMMEDIATE')
-  assert.throws(() => openLibrary(file).close(), /locked/)
+  assert.throws(() => openLibrary(file, { timeout: 0 }).close(), /locked/)
   db.exec('ROLLBACK')
   assert.throws(() => openLibrary(file).close(), /shuffle already exists/)
   assert.deepEqual([db.prepare('PRAGMA user_version').get().user_version, contents()], [3, old])
