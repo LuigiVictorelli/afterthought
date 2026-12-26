@@ -105,7 +105,7 @@ Extract the entire ZIP before opening `Afterthought.exe`. Keep its files togethe
 
 Use the [verification skill](.agents/skills/verify-afterthought/SKILL.md) for an isolated source copy and local screenshots. The literal file entries in `.gitignore` define the public inventory. Add each intended source file there. Keep local evidence outside the repository. Use synthetic data only.
 
-The **Windows foundation** job runs on every pull request targeting `main` and every push to `main`. Require that exact check in branch rules when the remote is set up. The workflow has read-only contents access and uploads nothing.
+The **Windows foundation** checks run in parallel on every pull request targeting `main` and every push to `main`. Require all five checks in branch rules. The source job runs the rules and development startup tests. Each of the drill, imports, practice and review jobs builds and verifies its own ZIP before running its share of the extracted window tests. The workflow has read-only contents access and uploads nothing.
 
 See the [architecture](docs/architecture.md) for scope and process boundaries.
 

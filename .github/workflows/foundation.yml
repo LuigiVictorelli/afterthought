@@ -11,7 +11,11 @@ permissions:
 
 jobs:
   foundation:
-    name: Windows foundation
+    name: Windows foundation (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [source, drill, imports, practice, review]
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
@@ -24,8 +28,15 @@ jobs:
           package-manager-cache: false
       - run: npm.cmd ci
       - run: npm.cmd run setup
-      - run: npm.cmd run verify
+      - if: matrix.suite == 'source'
+        run: npm.cmd test -- --packaging
         env:
           # Keep the SQLite test databases on the runner's work drive to reduce disk latency.
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+      - if: matrix.suite != 'source'
+        run: npm.cmd run package && npm.cmd run verify:zip
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+          AFTERTHOUGHT_ZIP_SUITE: ${{ matrix.suite }}
