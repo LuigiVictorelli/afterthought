@@ -7,10 +7,11 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Chess } from 'chess.js'
 import { parseRequest } from '../build/import.js'
 import { createImporter, isLocalFile } from '../build/importer.js'
 import { openLibrary } from '../build/library.js'
-import { readLines, splitGames } from '../build/pgn.js'
+import { MainlineCache, readLines, splitGames } from '../build/pgn.js'
 
 const mate = '1. f3 e5 2. g4 Qh4#'
 function pgn(tags = {}, movetext = mate + ' 0-1') {
@@ -473,6 +474,54 @@ test('Lichess streams one bounded record at a time and reports damage', async t 
   const html = await provider(t, ({ response }) => response.writeHead(200, { 'Content-Type': 'text/html' }).end('<p>\n<p>'))
   const { run } = await open(t, await profile(t), { fetch: html.fetch }).run({ kind: 'lichess', username: 'ada' })
   assert.deepEqual([states(run), reasons(run.skipped)], [['badResponse'], {}])
+})
+
+test('an offline retry keeps the last useful import until another one replaces it', async t => {
+  const original = ndjson(lichess('aaaaaaaa'))
+  let body = original
+  const importer = open(t, await profile(t), {
+    async fetch() {
+      if (!body) throw new Error('Offline')
+      return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson' } })
+    }
+  })
+  await importer.run({ kind: 'lichess', username: 'Ada' })
+  body = ''
+  assert.deepEqual(states((await importer.again()).run), ['network'])
+  const replay = t.mock.method(Chess.prototype, 'loadPgn')
+  body = original
+  assert.equal((await importer.again()).run.skipped.duplicate, 1)
+  assert.equal(replay.mock.callCount(), 0)
+  body = ndjson(lichess('bbbbbbbb', {}, { pgn: pgn({}, '1. e4 e5 0-1') }))
+  assert.equal((await importer.again()).run.imported, 1)
+  body = original
+  await importer.again()
+  assert.equal(replay.mock.callCount(), 2)
+})
+
+test('each import budgets distinct keys by both count and total characters', t => {
+  const replay = t.mock.method(Chess.prototype, 'loadPgn', () => {})
+  for (const limit of [8192, 512]) {
+    const lines = new MainlineCache()
+    function validate(i) {
+      const moves = [...i.toString(2).padStart(14, '0')].map(bit => bit === '0' ? 'Nf3' : 'Nc3')
+      // 512 three-character moves with one extra disambiguation character fill 2,048.
+      if (limit === 512) moves.push(...Array(497).fill('Nf6'), 'Nbd2')
+      lines.validate(moves, '1/2-1/2')
+    }
+    validate(0)
+    for (let i = 0; i <= limit; i++) validate(i)
+    replay.mock.resetCalls()
+    validate(limit - 1)
+    assert.equal(replay.mock.callCount(), 0)
+    validate(limit)
+    assert.equal(replay.mock.callCount(), 1)
+    lines.beginImport()
+    validate(limit - 1)
+    validate(limit)
+    validate(limit)
+    assert.equal(replay.mock.callCount(), 2)
+  }
 })
 
 test('a retry checks fresh claims, tags and result markers even for the same moves', async t => {
