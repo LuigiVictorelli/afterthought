@@ -65,6 +65,12 @@ let shownPath = null
 const escape = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 const nameMove = (path, i = path.length - 1) => `${moveNumber(i)} ${path[i]}`
 const here = () => chat.path.slice(0, chat.ply)
+function position() {
+  const game = new Chess(chat.root)
+  let last
+  for (const san of here()) last = game.move(san)
+  return { game, last }
+}
 
 async function request(command) {
   try {
@@ -89,26 +95,19 @@ function stop() {
   timer = 0
   chat.untouched = false
 }
-function seek(ply) {
-  const { game, steps, path } = chat
-  while (steps.length > ply) {
-    game.undo()
-    steps.pop()
-  }
-  while (steps.length < ply) steps.push(game.move(path[steps.length]))
-  chat.ply = ply
+function setMoves(game) {
   board.setMoves(game.isGameOver() ? [] : game.moves({ verbose: true }).map(({ lan, san, after }) => ({ uci: lan, san, fen: after })))
-  return steps.at(-1)
 }
 function moveTo(ply, animated, dropped) {
+  chat.ply = ply
+  const { game, last } = position()
   board.settle()
-  const last = seek(ply)
-  const { game } = chat
+  setMoves(game)
   board.draw(last ? { uci: last.lan, san: last.san, fen: last.after } : null, last && moveNumber(ply - 1), animated, dropped)
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate' : game.isDraw() ? 'Draw'
     : `${sideName(game.turn())} to move${game.inCheck() ? ' · Check' : ''}`
   if (ply === chat.path.length) stop()
-  refreshLine()
+  refreshLine(game)
 }
 function visit(ply) {
   stop()
@@ -126,8 +125,8 @@ function togglePlay() {
   if (chat.ply === chat.path.length) moveTo(0, false)
   run()
 }
-function setLine(path, view) {
-  Object.assign(chat, { path, view, ownFrom: Infinity, game: new Chess(chat.root), steps: [] })
+function setLine(path, view, ownFrom = Infinity) {
+  Object.assign(chat, { path, view, ownFrom })
 }
 function playAnswer(turn, index, from) {
   stop()
@@ -142,9 +141,7 @@ export function pauseChat() {
   refreshLine()
 }
 export function tryMove({ san }, dropped) {
-  chat.path = [...here(), san]
-  chat.view = 'Your line'
-  chat.ownFrom = Math.min(chat.ownFrom, chat.ply)
+  setLine([...here(), san], 'Your line', Math.min(chat.ownFrom, chat.ply))
   moveTo(chat.ply + 1, true, dropped)
 }
 
@@ -170,7 +167,7 @@ function requestScore(id, path) {
   }, scoreDelay)
 }
 
-function refreshLine() {
+function refreshLine(game) {
   if (panelView !== 'connected') return
   const { path, ply, view, ownFrom } = chat
   if (shownPath !== path) {
@@ -191,7 +188,7 @@ function refreshLine() {
   $('offbook').hidden = ply <= ownFrom || !!work
   if (!$('offbook').hidden) $('ownMove').textContent = nameMove(path, ply - 1)
   refreshHelp()
-  showScore(chat.game)
+  showScore(game ?? position().game)
 }
 function refreshHelp() {
   const playable = chatPlayable()
@@ -442,7 +439,8 @@ function openChat() {
   pausedReview = { ...holdPlayer(), restoreAnnotations: keepAnnotations(), scroll: $('panel').scrollTop }
   chat ??= { root: attempt.root, topics: suggestions(attempt), history: [], scores: new Map(), draft: '', scroll: 0, untouched: false }
   setLine(pausedReview.path, 'Review line')
-  seek(pausedReview.ply)
+  chat.ply = pausedReview.ply
+  setMoves(position().game)
   $('review').inert = true
   $('chat').inert = false
   $('panel').scrollTop = 0
