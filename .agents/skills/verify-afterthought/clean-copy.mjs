@@ -27,11 +27,9 @@ for (const actual of [inventory(), visible]) {
 
 const proof = mkdtempSync(join(tmpdir(), 'afterthought-proof-'))
 const source = join(proof, 'Afterthought [1] ~')
-mkdirSync(source)
 process.env.GIT_INDEX_FILE = join(proof, 'index')
 process.env.GIT_OBJECT_DIRECTORY = join(proof, 'objects')
 mkdirSync(process.env.GIT_OBJECT_DIRECTORY)
-git('read-tree', '--empty')
 git('add', '--', ...expected)
 git('checkout-index', '--all', '--prefix=' + source.replaceAll('\\', '/') + '/')
 if (inventory(source).join('\n') !== expected.map(file => source + '/' + file).join('\n')) {

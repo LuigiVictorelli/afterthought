@@ -25,3 +25,7 @@ jobs:
       - run: npm.cmd ci
       - run: npm.cmd run setup
       - run: npm.cmd run verify
+        env:
+          # Keep the SQLite test databases on the runner's work drive to reduce disk latency.
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}

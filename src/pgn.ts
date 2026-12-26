@@ -1,8 +1,12 @@
 import { createHash } from 'node:crypto'
 import { Chess, DEFAULT_POSITION } from 'chess.js'
-import type { Skip } from './import'
+import { accountPattern, isPlaceholder, normalName, type Skip } from './import'
+import { speedFor } from './practice'
 
+export const userSides = { white: 1, black: 2, both: 3 } as const
+type Sides = typeof userSides[keyof typeof userSides]
 export type Game = {
+  sides: Sides
   providerId: string | null
   fingerprint: string
   started: string | null
@@ -12,27 +16,40 @@ export type Game = {
   date: string | null
   result: string
   timeControl: string | null
+  speedLabel: string | null
   moves: string
   pgn: string
 }
-export type Claims = { providerId?: string | null; winner?: 'white' | 'black' | null }
+type Names = { white: string[]; black: string[] }
+export type Claims = {
+  player: string
+  accounts?: Names
+  providerId?: string | null
+  timeControl?: string | null
+  speedLabel?: string | null
+  winner?: 'white' | 'black' | null
+}
 
 const recordLimit = 1 << 20
 const tagLimit = 8192
 const moveLimit = 40
 const results = new Map<string, Claims['winner']>([['1-0', 'white'], ['0-1', 'black'], ['1/2-1/2', null]])
 const utf8 = new TextDecoder('utf-8', { fatal: true })
+const windows1252 = new TextDecoder('windows-1252')
 
 function decode(line: Buffer) {
   try {
     return utf8.decode(line)
   } catch {
-    return line.toString('latin1')
+    return windows1252.decode(line)
   }
 }
 
 export const oversized = Symbol('oversized')
+const titleLine = /^\s*\[\s*Event\s+"/i
 const resultAtEnd = /(?:^|\s)(?:1-0|0-1|1\/2-1\/2|\*)\s*$/
+const tagBlock = /(?:\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]\s*)+/
+const tagsOrIgnored = new RegExp(/^%.*|\{[^}]*\}?|;.*/.source + '|' + tagBlock.source, 'g')
 type Line = string | { oversized: true; endsGame: boolean }
 
 function oversizedLine() {
@@ -94,6 +111,25 @@ export async function* readLines(chunks: AsyncIterable<Uint8Array>): AsyncGenera
   if (size) yield finish()
 }
 
+function separateTags(line: string, comment: boolean) {
+  if (!line.includes('[')) return [line]
+  const start = line.trimStart()
+  if (!comment && start.startsWith('[')) {
+    const tags = tagBlock.exec(start)
+    if (tags?.index !== 0 || start[tags[0].length] === '[') return [line]
+  }
+  const opened = comment ? '{' : ''
+  const parts = (opened + line).replace(tagsOrIgnored, part => part.startsWith('[') ? `\n${part}` : part)
+    .slice(opened.length).split('\n').filter(part => part.trim())
+  return parts.length > 1 ? parts : [line]
+}
+
+function header(line: string) {
+  if (/"\s*\]\s*$/.test(line)) return line
+  const tags = tagBlock.exec(line)
+  return tags?.index === 0 ? tags[0] : line
+}
+
 export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<string | typeof oversized> {
   let record: string[] = []
   let size = 0
@@ -118,6 +154,27 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     }
     return text
   }
+  function* add(line: string) {
+    const title = titleLine.test(line)
+    const tag = title || (!comment && /^\s*\[\s*\w+\s/.test(line))
+    const newGame = title && (titled || comment)
+    if (newGame || (tag && (moved || !tagged))) yield* finish()
+    if (!tag && !comment && line.startsWith('%')) return
+    size += line.length + 1
+    if (size <= recordLimit) record.push(line)
+    else record = []
+    if (tag) {
+      tagged = true
+      titled ||= title
+      line = line.trimStart()
+      line = line.slice(header(line).length)
+    }
+    const text = outsideComments(line)
+    if (!text.trim()) return
+    moved = true
+    depth += text.split('(').length - text.split(')').length
+    if (!depth && !comment && resultAtEnd.test(text)) yield* finish()
+  }
 
   for await (const line of lines) {
     if (typeof line !== 'string') {
@@ -127,53 +184,47 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
       if (line.endsGame) yield* finish()
       continue
     }
-    const title = /^\s*\[\s*Event\s+"/i.test(line)
-    const tag = title || (!comment && /^\s*\[\s*\w+\s/.test(line))
-    const newGame = title && (titled || comment)
-    if (newGame || (tag && (moved || !tagged))) yield* finish()
-    if (!tag && !comment && line.startsWith('%')) continue
-    size += line.length + 1
-    if (size <= recordLimit) record.push(line)
-    else record = []
-    if (tag) {
-      tagged = true
-      titled ||= title
-      continue
-    }
-    const text = outsideComments(line)
-    if (!text.trim()) continue
-    moved = true
-    depth += text.split('(').length - text.split(')').length
-    if (!depth && !comment && resultAtEnd.test(text)) yield* finish()
+    for (const part of separateTags(line, comment && !titleLine.test(line))) yield* add(part)
   }
   yield* finish()
 }
 
 function readTags(pgn: string) {
   const tags = new Map<string, string>()
+  const names: Names = { white: [], black: [] }
   let rest = pgn
   for (;;) {
     const [line = '', end = ''] = /^([^\r\n]*)(\r?\n|\r|$)/.exec(rest)?.slice(1) ?? []
-    const text = line.trim()
-    if (text && !text.startsWith('[')) break
+    const trimmed = line.trimStart()
+    if (trimmed && !trimmed.startsWith('[')) break
+    const text = header(trimmed).trimEnd()
     if (text.length > tagLimit) return null
     // Some exporters leave quotes unescaped, so a value ends at a quote that closes its bracket.
     const pairs = [...text.matchAll(/\[\s*(\w+)\s+"(.*?)"\s*\]\s*(?=\[|$)/g)]
     if (pairs.map(([pair]) => pair).join('') !== text) return null
     for (const [, name = '', value = ''] of pairs) {
-      tags.set(name.toLowerCase(), value.replace(/\\(["\\])/g, '$1').trim())
+      const key = name.toLowerCase()
+      const tag = value.replace(/\\(["\\])/g, '$1').trim()
+      tags.set(key, tag)
+      if (key === 'white' || key === 'black') names[key].push(isPlaceholder(tag) ? '?' : tag)
+    }
+    if (text.length < trimmed.trimEnd().length) {
+      rest = rest.slice(line.length - trimmed.length + text.length)
+      break
     }
     rest = rest.slice(line.length + end.length)
     if (!end) break
   }
-  return { tags, movetext: rest }
+  return { tags, names, movetext: rest }
 }
 
 function readMainline(movetext: string): { moves: string[]; marker: string | null } | null {
   const moves: string[] = []
   let marker: string | null = null
   let depth = 0
-  for (const [token] of movetext.matchAll(/\{[^}]*(?:\}|$)|;[^\r\n]*|\$\d*|[()]|[^\s(){};$]+/g)) {
+  const text = movetext.replace(/(?<![\w-])((?:[a-h][2-7]?[x-]?)?[a-h][18])=?\(([QRBN])\)/g, '$1=$2')
+  for (const match of text.matchAll(/\{[^}]*(?:\}|$)|;[^\r\n]*|\$\d*|[()]|[^\s(){};$]+/g)) {
+    const [token] = match
     if (/^[{;$]/.test(token)) continue
     if (token === '(') depth++
     else if (token === ')') {
@@ -184,6 +235,7 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
         marker = token
         continue
       }
+      if (match.index + token.length === text.length && [...results.keys()].some(result => result.startsWith(token))) break
       const move = token.replace(/^(?:\d*\.+|\d+$)/, '').replace(/[+#!?]+$/, '')
       if (!move) continue
       if (!/^[A-Za-z0][\w=-]*$/.test(move)) return null
@@ -193,11 +245,14 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
   return { moves, marker }
 }
 
+const canonicalSan = /^(?:O-O(?:-O)?|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8])$/
+
 function replay(moves: string[]) {
   const chess = new Chess()
   const text = moves.join(' ')
   try {
     chess.loadPgn(text, { strict: true })
+    if (moves.every(move => canonicalSan.test(move))) return { chess, moves: text }
   } catch {
     try {
       chess.loadPgn(text)
@@ -205,7 +260,15 @@ function replay(moves: string[]) {
       return null
     }
   }
-  return { chess, moves: chess.history().join(' ').replace(/[+#]/g, '') }
+  const played = chess.history()
+  // chess.js picks a knight when it cannot read the promotion piece.
+  const plain = (move = '') => move.replace('=', '').toLowerCase().replace(/ch$/, '')
+  const guessed = played.some((san, i) => {
+    const promotion = /..=./.exec(san)?.[0]
+    return promotion && !plain(moves[i]).endsWith(plain(promotion))
+  })
+  if (guessed) return null
+  return { chess, moves: played.join(' ').replace(/[+#]/g, '') }
 }
 
 export function providerId(url: string | undefined) {
@@ -218,19 +281,49 @@ export function providerId(url: string | undefined) {
 
 const known = (value: string | undefined) => value && !/^[?.\-\s]*$/.test(value) ? value : null
 
-export function fingerprint({ white, black, date, result, moves }: Pick<Game, 'white' | 'black' | 'date' | 'result' | 'moves'>) {
-  const name = (player: string) => player.toLowerCase().replace(/\s+/g, ' ')
-  return createHash('sha256').update(JSON.stringify([name(white), name(black), date, result, moves])).digest('hex')
+export function gameSpeed(source: string, id: string, pgn: string, clock: string | null, apiLabel: string | null) {
+  if (id.startsWith('chesscom:daily:')) return null
+  const tags = readTags(pgn)?.tags
+  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')?.toLowerCase())
+  const host = site?.replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
+  const provider = host === 'chesscom' || host === 'chess.com' ? 'chesscom'
+    : host === 'lichess' || host === 'lichess.org' ? 'lichess' : null
+  const event = provider === 'lichess' ? tags?.get('event')?.match(/^(?:rated|casual) (ultrabullet|bullet|blitz|rapid|classical|correspondence)\b/i)?.[1] : null
+  return speedFor(provider, clock, apiLabel ?? tags?.get('timeclass') ?? tags?.get('speed') ?? event?.toLowerCase() ?? null)
 }
 
-export function readGame(pgn: string, claims: Claims = {}): Game | Skip {
+export function fingerprint({ white, black, date, result, moves }: Pick<Game, 'white' | 'black' | 'date' | 'result' | 'moves'>) {
+  return createHash('sha256').update(JSON.stringify([normalName(white), normalName(black), date, result, moves])).digest('hex')
+}
+
+function identify({ player, accounts }: Claims, names: Names) {
+  const evidence = (color: keyof Names) => {
+    const tags = names[color]
+    const knownTags = tags.every(tag => tag === '?') ? [] : tags
+    return [...accounts?.[color] ?? [], ...knownTags]
+  }
+  const white = evidence('white')
+  const black = evidence('black')
+  if ([white, black].some(side => new Set(side.map(normalName)).size > 1)) return 'playerConflict'
+  const requested = normalName(player)
+  const mine = (side: string[]) => side.length > 0 && side.every(name =>
+    (!accounts || accountPattern.test(name)) && normalName(name) === requested)
+  const asWhite = mine(white)
+  const asBlack = mine(black)
+  if (!asWhite && !asBlack) return 'noPlayer'
+  if (asWhite && asBlack && accounts) return 'playerConflict'
+  const sides = asWhite && asBlack ? userSides.both : asWhite ? userSides.white : userSides.black
+  return { white: white[0] ?? '?', black: black[0] ?? '?', sides }
+}
+
+export function readGame(pgn: string, claims: Claims): Game | Skip {
   if (pgn.length > recordLimit) return 'oversized'
   const header = readTags(pgn)
   if (!header) {
     const lastLine = pgn.trimEnd().split('\n').at(-1)?.trimStart()
     return lastLine?.startsWith('[') && !lastLine.endsWith(']') ? 'cutOff' : 'unreadable'
   }
-  const { tags, movetext } = header
+  const { tags, names, movetext } = header
   const variant = known(tags.get('variant'))?.toLowerCase() ?? 'standard'
   if (!['standard', 'chess', 'normal', 'from position'].includes(variant)) return 'variant'
   const fen = known(tags.get('fen'))?.replace(/\s+/g, ' ')
@@ -252,18 +345,21 @@ export function readGame(pgn: string, claims: Claims = {}): Game | Skip {
   const forced = chess.isCheckmate() ? (chess.turn() === 'w' ? 'black' : 'white') : chess.isStalemate() ? null : winner
   if (winner !== forced || (claims.winner !== undefined && claims.winner !== winner)) return 'resultConflict'
 
-  const white = known(tags.get('white')) ?? '?'
-  const black = known(tags.get('black')) ?? '?'
+  const identity = identify(claims, names)
+  if (typeof identity === 'string') return identity
+  const { white, black, sides } = identity
   const day = known(tags.get('utcdate'))
   const time = known(tags.get('utctime')) ?? known(tags.get('starttime')) ?? known(tags.get('time'))
   const date = (known(tags.get('date')) ?? day)?.replace(/[-/]/g, '.') ?? null
   return {
+    sides,
     providerId: claims.providerId ?? providerId(tags.get('link')) ?? providerId(tags.get('site')),
     fingerprint: fingerprint({ white, black, date, result: marker, moves: played.moves }),
     started: time,
     round: known(tags.get('round')),
     white, black, date, result: marker,
-    timeControl: known(tags.get('timecontrol')),
+    timeControl: known(tags.get('timecontrol')) ?? claims.timeControl ?? null,
+    speedLabel: claims.speedLabel ?? null,
     moves: played.moves, pgn
   }
 }

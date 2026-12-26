@@ -45,28 +45,44 @@ function save(write: () => void) {
   }
 }
 
-function readChesscom(value: unknown): Game | Skip {
+const accountNames = (...values: unknown[]) =>
+  values.filter((name): name is string => typeof name === 'string' && /[\p{L}\p{N}]/u.test(name))
+
+function readChesscom(value: unknown, player: string): Game | Skip {
   const game = object(value)
-  if (!game) return 'unreadable'
-  if (typeof game.rules !== 'string' || !game.rules) return 'unreadable'
+  if (typeof game?.rules !== 'string' || !game.rules) return 'unreadable'
   if (game.rules !== 'chess') return 'variant'
   if (typeof game.pgn !== 'string') return 'unreadable'
-  const claims: Claims = { providerId: providerId(text(game.url)) }
-  const white = object(game.white)?.result
-  const black = object(game.black)?.result
-  if (white && black) claims.winner = white === 'win' ? 'white' : black === 'win' ? 'black' : null
+  const white = object(game.white)
+  const black = object(game.black)
+  const claims: Claims = {
+    player, providerId: providerId(text(game.url)),
+    speedLabel: text(game.time_class) ?? null, timeControl: text(game.time_control) ?? null,
+    accounts: { white: accountNames(white?.username), black: accountNames(black?.username) }
+  }
+  if (white?.result && black?.result) {
+    claims.winner = white.result === 'win' ? 'white' : black.result === 'win' ? 'black' : null
+  }
   return readGame(game.pgn, claims)
 }
 
-function readLichess(value: unknown): Game | Skip {
+function readLichess(value: unknown, player: string): Game | Skip {
   const game = object(value)
-  if (!game) return 'unreadable'
-  if (typeof game.variant !== 'string' || !game.variant) return 'unreadable'
+  if (typeof game?.variant !== 'string' || !game.variant) return 'unreadable'
   if (game.variant === 'fromPosition') return 'customStart'
   if (game.variant !== 'standard') return 'variant'
   if (['created', 'started', 'aborted', 'noStart'].includes(String(game.status))) return 'unfinished'
   if (typeof game.pgn !== 'string') return 'unreadable'
+  const names = (side: 'white' | 'black') => {
+    const user = object(object(object(game.players)?.[side])?.user)
+    return accountNames(user?.name, user?.id)
+  }
+  const clock = object(game.clock)
   return readGame(game.pgn, {
+    player, accounts: { white: names('white'), black: names('black') },
+    speedLabel: text(game.speed) ?? null,
+    timeControl: clock && Number.isInteger(clock.initial) && Number.isInteger(clock.increment)
+      ? `${clock.initial}+${clock.increment}` : null,
     providerId: providerId('https://lichess.org/' + text(game.id)),
     winner: game.winner === 'white' || game.winner === 'black' ? game.winner : null
   })
@@ -233,7 +249,7 @@ export function createImporter(library: Library, network: Network) {
           if (!Array.isArray(games)) throw new Failed('badResponse')
           let broken = false
           for (const game of games) {
-            const entry = readChesscom(game)
+            const entry = readChesscom(game, username)
             broken ||= entry === 'unreadable' || entry === 'cutOff'
             await record(entry)
           }
@@ -254,7 +270,7 @@ export function createImporter(library: Library, network: Network) {
         for await (const line of readLines(download('lichess', url, 'application/x-ndjson'))) {
           if (line === '') continue
           const value = typeof line === 'string' ? parseJson(line) : null
-          const entry = typeof line === 'string' ? readLichess(value) : 'oversized'
+          const entry = typeof line === 'string' ? readLichess(value, username) : 'oversized'
           broken ||= entry === 'unreadable' || entry === 'cutOff'
           cut = value === undefined
           await record(entry)
@@ -276,7 +292,7 @@ export function createImporter(library: Library, network: Network) {
       }
     }
 
-    async function importFiles(files: string[]) {
+    async function importFiles(files: string[], player: string) {
       const local = (file: string) => /^[a-z]:[\\/]/i.test(file)
       const sizes = await Promise.all(files.map(file => local(file) ? stat(file).then(({ size }) => size, () => 0) : 0))
       const progress = run.progress = { done: 0, total: sizes.reduce((sum, size) => sum + size, 0) }
@@ -285,10 +301,10 @@ export function createImporter(library: Library, network: Network) {
       for (const [i, unit] of units.entries()) {
         await scan(unit, async () => {
           const file = files[i]!
-          if (!local(file)) throw new Failed('file')
+          if (!local(file)) throw new Failed('share')
           let last: Game | Skip | null = null
           for await (const pgn of splitGames(readLines(readFile(file, progress)))) {
-            last = pgn === oversized ? 'oversized' : readGame(pgn)
+            last = pgn === oversized ? 'oversized' : readGame(pgn, { player })
             await record(last)
           }
           if (last === 'cutOff') throw new Failed('truncated')
@@ -297,7 +313,7 @@ export function createImporter(library: Library, network: Network) {
     }
 
     try {
-      if (source.kind === 'pgn') await importFiles(source.files)
+      if (source.kind === 'pgn') await importFiles(source.files, source.player)
       else if (source.kind === 'chesscom') await importChesscom(source.username)
       else await importLichess(source.username)
       run.state = run.units.every(({ state }) => state === 'done') ? 'done' : 'partial'
@@ -329,11 +345,9 @@ export function createImporter(library: Library, network: Network) {
     stop() { stopping.abort() },
     finished: () => finished,
     status(): Status {
-      if (!run) return { kind: 'library', games: library.count(), run }
-      const { source } = run
       return {
         kind: 'library', games: library.count(),
-        run: { ...run, source: source.kind === 'pgn' ? { kind: source.kind } : source }
+        run: run && { ...run, source: run.source.kind === 'pgn' ? { kind: 'pgn', player: run.source.player } : run.source }
       }
     }
   }

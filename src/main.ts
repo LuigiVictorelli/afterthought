@@ -1,23 +1,24 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, type IpcMainInvokeEvent } from 'electron'
+import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
-import { advance, present } from './drill'
+import { createCoach } from './coach'
 import { analyze } from './engine'
 import { parseRequest, type Command, type Status } from './import'
-import { game, moves, root } from './position'
+import type { Request } from './import-worker'
+import { localDate, parsePractice, type Facets, type PracticeReply, type SavedAttempt } from './practice'
+import type { AttemptCommand } from './practice-store'
+import { createSession, type Saver } from './session'
 import { openStore } from './storage'
 
 const home = 'afterthought://app/'
+const engine = join(dirname(process.execPath), 'stockfish-windows-x86-64-universal.exe')
 const assets = new Map([
   [home, { file: 'build/index.html', type: 'text/html' }],
   [home + 'style.css', { file: 'src/style.css', type: 'text/css' }],
   [home + 'renderer.js', { file: 'build/renderer.js', type: 'text/javascript' }]
 ])
-
-function localAsset(url: string) {
-  return assets.get(url.replace(/#.*$/, ''))
-}
 
 app.enableSandbox()
 protocol.registerSchemesAsPrivileged([
@@ -28,71 +29,20 @@ function fromPage(window: BrowserWindow, { sender, senderFrame }: IpcMainInvokeE
   return sender === window.webContents && senderFrame === window.webContents.mainFrame && senderFrame.url === home
 }
 
-function connectDrill(window: BrowserWindow) {
-  const engine = join(dirname(process.execPath), 'stockfish-windows-x86-64-universal.exe')
-  const store = openStore(join(app.getPath('userData'), 'drill.sqlite'))
-  let state = store.load()
-  const lifetime = new AbortController()
-  let analyzing = false
-  window.once('closed', () => {
-    lifetime.abort()
-    ipcMain.removeHandler('drill')
-    store.close()
-  })
-
-  ipcMain.handle('drill', async (event, command: unknown) => {
-    if (!fromPage(window, event) || analyzing) throw Error('Unavailable')
-    if (command && typeof command === 'object' && 'kind' in command && command.kind === 'load') {
-      return present(state, root, moves, game)
-    }
-    const next = advance(state, command, performance.timeOrigin + performance.now(), moves)
-    if (next.kind === 'pending') {
-      if (state.kind === 'calculate') {
-        try {
-          store.save(next.choices)
-        } catch {
-          return { kind: 'writeFailed' }
-        }
-      }
-      state = next
-      analyzing = true
-      const result = await analyze(engine, next.choices, lifetime.signal).catch(() => null)
-      analyzing = false
-      if (lifetime.signal.aborted) return
-      if (result) {
-        try {
-          store.complete(result)
-        } catch {
-          return { ...present(next, root, moves, game), storageError: true }
-        }
-        state = { kind: 'review', result }
-      }
-    } else {
-      if (next.kind === 'ready') {
-        try {
-          store.reset()
-        } catch {
-          return { kind: 'writeFailed' }
-        }
-      }
-      state = next
-    }
-    return present(state, root, moves, game)
-  })
-}
-
-function connectImports(window: BrowserWindow) {
+function connectLibrary(window: BrowserWindow) {
+  type Reply = Status | PracticeReply | SavedAttempt | null
+  const file = join(app.getPath('userData'), 'games.sqlite')
   let worker: Worker | null = null
   let lastId = 0
-  const waiting = new Map<number, (status: Status | null) => void>()
+  const waiting = new Map<number, (reply: Reply) => void>()
 
   function startWorker() {
     const started = new Worker(join(__dirname, 'import-worker.js'), { workerData: {
-      file: join(app.getPath('userData'), 'games.sqlite'),
+      file, engine,
       userAgent: `Afterthought/${app.getVersion()} (desktop chess trainer; player-requested game import)`
     } })
-    started.on('message', ({ id, status }: { id: number; status: Status | null }) => {
-      waiting.get(id)?.(status)
+    started.on('message', ({ id, reply }: { id: number; reply: Reply }) => {
+      waiting.get(id)?.(reply)
       waiting.delete(id)
     })
     started.on('error', () => {})
@@ -103,11 +53,11 @@ function connectImports(window: BrowserWindow) {
     })
     return started
   }
-  function ask(command: Command) {
-    return new Promise<Status | null>(resolve => {
+  function ask(message: Request) {
+    return new Promise<Reply>(resolve => {
       waiting.set(++lastId, resolve)
       worker ??= startWorker()
-      worker.postMessage({ id: lastId, command })
+      worker.postMessage({ id: lastId, ...message })
     })
   }
   async function toCommand(value: unknown): Promise<Command> {
@@ -119,18 +69,142 @@ function connectImports(window: BrowserWindow) {
       title: 'Choose PGN files', properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'PGN games', extensions: ['pgn'] }]
     })
-    return filePaths.length ? { kind: 'start', source: { kind: 'pgn', files: filePaths } } : { kind: 'status' }
+    return filePaths.length ? { kind: 'start', source: { ...source, files: filePaths } } : { kind: 'status' }
   }
 
   ipcMain.handle('imports', async (event, value: unknown) => {
     if (!fromPage(window, event)) throw Error('Unavailable')
     const command = await toCommand(value)
     if (window.isDestroyed()) return
-    return await ask(command) ?? { kind: 'unavailable' }
+    return await ask({ kind: 'imports', command }) ?? { kind: 'unavailable' }
+  })
+  app.once('will-quit', event => {
+    const active = worker
+    if (!active) return
+    event.preventDefault()
+    const timer = setTimeout(() => void active.terminate(), 5000)
+    active.once('exit', () => {
+      clearTimeout(timer)
+      app.quit()
+    })
+    active.postMessage({ kind: 'close' })
+  })
+  return { ask, exists: () => worker !== null || existsSync(file) }
+}
+
+function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof connectLibrary>) {
+  const store = openStore(join(app.getPath('userData'), 'drill.sqlite'))
+  const coach = createCoach(engine)
+  const lifetime = new AbortController()
+  const session = createSession(() => performance.timeOrigin + performance.now(),
+    (fen, played, choices) => analyze(engine, fen, played, choices, lifetime.signal), coach.reset)
+  const sample: Saver = {
+    start: async () => {},
+    save: async () => {},
+    compare: async choices => {
+      store.save(choices)
+      return store.load().finished!.played
+    },
+    complete: async analysis => store.complete(analysis),
+    reset: async () => store.reset()
+  }
+  function sampleState() {
+    try {
+      const { finished } = store.load()
+      return finished ? finished.analysis ? 'review' : 'pending' : 'ready'
+    } catch {
+      return null
+    }
+  }
+  async function saveAttempt(command: AttemptCommand) {
+    const saved = await ask({ kind: 'attempt', command })
+    if (!saved || !('fen' in saved)) throw Error('Not saved')
+    return saved
+  }
+  const imported = (fen: string): Saver => ({
+    start: () => saveAttempt({ action: 'start', fen }),
+    save: (first, { second, confidence, note }) =>
+      saveAttempt({ action: 'save', fen, first, second: second?.uci ?? null, confidence, note }),
+    compare: async ({ first, second, confidence, note }) => {
+      const saved = await saveAttempt({ action: 'compare', fen, first: first?.uci ?? null, second: second.uci, confidence, note })
+      return saved.finished!.played
+    },
+    complete: analysis => saveAttempt({ action: 'complete', fen, analysis })
+  })
+
+  let selecting = false
+  let offered: SavedAttempt | null = null
+  let restoring: Promise<unknown> | null = null
+  async function restore() {
+    if (!exists()) return
+    const saved = await saveAttempt({ action: 'latest' }).catch(() => null)
+    if (saved) await session.replacePosition(async () => session.show(saved, imported(saved.fen)))
+  }
+
+  ipcMain.handle('coach', (event, command: unknown) => {
+    if (!fromPage(window, event)) throw Error('Unavailable')
+    const review = session.view()
+    if (review.kind !== 'review') throw Error('Unavailable')
+    return coach.send(review, command)
+  })
+  window.webContents.on('render-process-gone', coach.reset)
+  ipcMain.handle('drill', async (event, command: unknown) => {
+    if (!fromPage(window, event)) throw Error('Unavailable')
+    const kind = command && typeof command === 'object' && 'kind' in command ? command.kind : null
+    if (kind === 'load') await (restoring ??= restore())
+    if (kind === 'accept') return session.replacePosition(async () => {
+      if (!offered) throw Error('No pending position')
+      const pick = offered
+      offered = null
+      return session.show(pick, imported(pick.fen))
+    })
+    if (kind === 'sample') return session.replacePosition(async () => session.show(store.load(), sample))
+    return session.send(command)
+  })
+  ipcMain.handle('practice', async (event, value: unknown) => {
+    if (!fromPage(window, event)) throw Error('Unavailable')
+    const command = parsePractice(value)
+    const send = async () => {
+      const reply = await ask({ kind: 'practice', command }) as PracticeReply | null
+      return reply ?? { kind: 'unavailable' as const }
+    }
+    switch (command.kind) {
+      case 'facets': {
+        const nothing: Facets = {
+          kind: 'facets', games: 0, buckets: [], drafts: [], unanalyzed: 0, done: { date: localDate(), count: 0 }
+        }
+        const reply = exists() ? await send() : nothing
+        return { ...reply, sample: sampleState() }
+      }
+      case 'next':
+      case 'replay':
+      case 'unanalyzed':
+        if (selecting || !session.canSelect()) throw Error('Unavailable')
+        selecting = true
+        offered = null
+        try {
+          const reply = await send()
+          if (reply.kind !== 'pick') return reply
+          offered = reply.pick
+          return { kind: 'pick' }
+        } finally {
+          selecting = false
+        }
+      case 'clear':
+        if (selecting) throw Error('Unavailable')
+        offered = null
+        return session.replacePosition(async () => {
+          const reply = await send()
+          if (reply.kind === 'facets') session.clear()
+          return reply
+        })
+      default: return send()
+    }
   })
   window.once('closed', () => {
-    ipcMain.removeHandler('imports')
-    void worker?.terminate()
+    coach.reset()
+    lifetime.abort()
+    store.close()
   })
 }
 
@@ -141,9 +215,9 @@ async function openWindow() {
   await local.setProxy({ mode: 'direct' })
   local.setPermissionRequestHandler((_contents, _permission, respond) => respond(false))
   local.setPermissionCheckHandler(() => false)
-  local.webRequest.onBeforeRequest(({ url }, respond) => respond({ cancel: !localAsset(url) }))
+  local.webRequest.onBeforeRequest(({ url }, respond) => respond({ cancel: !assets.has(url) }))
   local.protocol.handle('afterthought', async request => {
-    const asset = localAsset(request.url)
+    const asset = assets.get(request.url)
     if (!asset || request.method !== 'GET') return new Response(null, { status: 404 })
     const body = await readFile(join(app.getAppPath(), asset.file), 'utf8')
     return new Response(body, { headers: {
@@ -166,13 +240,11 @@ async function openWindow() {
   })
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
-  connectDrill(window)
-  connectImports(window)
+  connectDrill(window, connectLibrary(window))
   await window.loadURL(home)
   window.show()
 }
 
-app.on('window-all-closed', () => app.quit())
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     const [window] = BrowserWindow.getAllWindows()

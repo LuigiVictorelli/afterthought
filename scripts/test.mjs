@@ -4,9 +4,8 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-// Allow about three times a live run, reserving the last 10 seconds for shutdown.
-const limit = 150_000
-const cleanup = 10_000
+const overallLimitMs = 168_000
+const shutdownReserveMs = 10_000
 const testArgs = ['--test', '--import', './scripts/test-progress.mjs']
 
 function stopTree(child) {
@@ -23,7 +22,7 @@ function stopTree(child) {
 }
 
 export async function runTests(executable) {
-  const deadline = performance.now() + limit - cleanup
+  const deadline = performance.now() + overallLimitMs - shutdownReserveMs
   const root = mkdtempSync(join(tmpdir(), 'afterthought-tests-'))
   const env = { ...process.env, TEMP: root, TMP: root }
 
@@ -32,7 +31,7 @@ export async function runTests(executable) {
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      console.error(`Afterthought ${label} timed out (${limit / 1000}s overall limit including cleanup).`)
+      console.error(`Afterthought ${label} timed out (${overallLimitMs / 1000}s overall limit including cleanup).`)
       stopTree(child)
     }, deadline - performance.now())
     try {
@@ -61,7 +60,7 @@ export async function runTests(executable) {
         env.ELECTRON_OVERRIDE_DIST_PATH = join(root, 'Afterthought [1] ~')
         cpSync('node_modules/electron/dist', env.ELECTRON_OVERRIDE_DIST_PATH, { recursive: true })
       }
-      await run('source tests', [...testArgs, 'test/drill.test.mjs', 'test/import.test.mjs', 'test/window.test.mjs'])
+      await run('source tests', [...testArgs, 'test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs', 'test/window.test.mjs'])
     }
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 8 })

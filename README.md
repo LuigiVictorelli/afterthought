@@ -1,6 +1,6 @@
 # Afterthought
 
-Play one synthetic middlegame as Black on Windows x64. Start the clock, play a move, then reconsider from the original position. Pick a confidence level and choose **Compare** to run Stockfish. Reopen the app to review the same comparison. **Retry** clears it.
+Practice positions from your own games on Windows x64. Play once against the clock, reconsider, then compare both moves with your game and Stockfish.
 
 ## Play from the ZIP
 
@@ -9,7 +9,9 @@ Play one synthetic middlegame as Black on Windows x64. Start the clock, play a m
 3. Copy `stockfish-windows-x86-64-universal.exe` beside `Afterthought.exe`. Keep the original filename.
 4. Double-click `Afterthought.exe`. Use the same shortcut or executable on later launches.
 
-Compare verifies the engine's SHA-256 before each launch. The accepted digest is `45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0`. If the file is missing or different, your choices stay saved. Put the verified file in place and choose **Analyze again**. A completed review reopens without the engine. No shell setup is needed.
+Afterthought verifies the engine's SHA-256 before each launch. The accepted digest is `45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0`. If the file is missing or different, your choices stay saved. Put the verified file in place and choose **Analyze again**. A completed review reopens without the engine. No shell setup is needed.
+
+Review scores are from White's side. A plus sign is better for White and a minus sign is better for Black. `#3` means White mates in 3 moves, and `#-3` means Black does.
 
 ## Import your games
 
@@ -19,15 +21,53 @@ Choose **Import Games** in the header. Pick a source, then start.
 | --- | --- | --- |
 | Chess.com | A username | Reads the public archive list, then each listed month in turn |
 | Lichess | A username | Streams the public game export |
-| PGN files | One or more files | Reads them on this PC and sends nothing |
+| PGN files | Your name in the files, then one or more files | Reads them on this PC and sends nothing |
 
 The library keeps completed standard games at every time control, from bullet to daily. The summary counts each skipped game under one reason, such as a variant, a custom starting position, an illegal move or a copy you already have. There is no limit on the number of games.
 
+Each saved game records whether you played White, Black or both, so practice looks only at your own moves. For a site, your side is the one with the username you entered. For PGN files, type your name as the White or Black tag spells it. Capital letters and extra spaces do not matter, but `Ada Bo` does not match `Bo, Ada`. The app never guesses. It skips a game if neither side has your name or if the names in the record disagree. If you import the same game under both players' names, the library marks one copy as both. If several rematches fit, it can keep a separate copy to avoid changing the wrong game.
+
+Use UTF-8 or Windows-1252 for PGN files. If your name uses accents or punctuation, include them as they appear in the file. Copy files from a network share to this PC first. The app does not open them there.
+
+Use **Open the sample review** or **Finish the sample analysis** to return to your saved drill.
+
 You can go back to the drill while an import runs. **Stop import** keeps the games already added. If a month fails, a file is cut short or you close the app, the summary says so. **Retry import** reads the source again and skips the games you have. Nothing resumes until you choose it. If a site asks for a pause, the import waits for at least a minute. For a pause over five minutes, it stops and shows when to retry.
 
-The app contacts a site only while your import from it runs. It sends the username and the app's name and version. It uses no sign-in, uploads or telemetry. Games stay in `games.sqlite` in the app's profile, separate from the drill. For **Retry import**, that file also remembers the username or file paths of your latest import. The drill still uses its synthetic position.
+The app contacts Chess.com or Lichess only during an import from that site. It sends the username and the app's name and version. It uses no sign-in, uploads or telemetry. Games stay in `games.sqlite` in the app's profile, separate from the drill. For **Retry import**, that file also remembers your latest import's username, or its PGN name and file paths. A PGN name is never sent to a site.
 
 Afterthought is not affiliated with or endorsed by Chess.com or Lichess.
+
+## Practice your games
+
+1. Open **Import Games** and add games with your name on either side.
+2. Open **Choose games**. Select one or more time controls. Drag either end of the date range, or use the arrow keys. **All time** includes games without dates.
+3. Choose **Start practice**. Stockfish checks your moves in random games from the whole selection. It includes both mistakes and good moves, even when one move stands out. Positions with only one legal move stay out.
+4. Choose a time limit. Press **Start** to reveal the board, with your pieces at the bottom. Your first legal move locks in. If time runs out, you can still calculate.
+5. Play a move again from the starting position. Choose your confidence, including **0%** if you guessed. You can add a note under **Reasoning**.
+6. Choose **Compare**. The app saves your choices before Stockfish evaluates them. It keeps looking for more positions while you review.
+7. Choose **Next position** when you are ready for the clock to start again.
+
+Review opens on the starting position and waits. Select any row to play that line once. Pause it, or use the left and right arrow keys to step through it. **Home** returns to the starting position. **End** shows the last move.
+
+**Game** is the move you played in the imported game. **Best** is Stockfish's top choice. The scores favor White when positive and Black when negative. **Good** means the move lost less than five percentage points of winning chances compared with the best move. If you can checkmate in one move, any move that leaves the game going counts as a **Mistake**, even if you still have a winning position.
+
+If the selection runs out, widen the dates or select another time control. If Stockfish is missing, follow the setup steps above. Your games stay on this computer.
+
+If you switch away or close the app during the clock, that position goes back in the pool. You get a different position next when one is available. Leaving during calculation keeps your draft. Choose **Resume calculation** with matching filters, or **Back to drill** to reopen the last saved attempt.
+
+**Clear progress** removes practice drafts and results after confirmation. Your games and the separate sample drill stay on this PC.
+
+## Ask about a review
+
+1. Open a completed review and choose **Ask a question**.
+2. Choose **Connect Claude**. Afterthought checks the native Windows Claude Code installation in `%USERPROFILE%\.local\bin\claude.exe`. Sign in to your Claude subscription in Claude Code itself.
+3. Choose a model and effort, then **Start chat**. The defaults are Opus 5.6 and Medium. Select the model above the chat to change either setting.
+4. Type a question about the board, choose a suggestion about the original position, or play a move and choose **Ask about this move**. Claude can be wrong. Replay the line and check the Stockfish score.
+5. Press Escape or close chat to stop a pending answer and return to your review. Reopen chat to continue. Starting another position or quitting clears the conversation. **Disconnect** leaves Claude Code signed in.
+
+Only connecting or asking starts Claude Code. It checks your subscription once per question when usage credits are off. If credits are enabled but Claude says they cannot pay, chat opens normally. In that case, Afterthought checks again before sending Stockfish results because your balance or monthly limit can change automatically. If credits can pay, Ask stops even when plan time remains. In Claude, open **Settings** then **Usage**, turn off **Usage credits** and retry. Keep them off while asking. Claude Code cannot lock the billing setting between the check and the request. Practice still works if the check fails. Afterthought never uses an API key.
+
+Anthropic receives your question, recent chat, the position, moves and engine analysis. Afterthought leaves out names, saved notes and files. Keep personal details out of your questions. Afterthought saves the picker settings and connection preference locally. It disables Claude Code session storage. Anthropic's own data policies apply.
 
 ## Run locally
 
@@ -41,9 +81,9 @@ npm.cmd run verify
 
 Install and setup need network access for locked npm packages and Electron's checksum-verified Windows runtime. The project disables dependency lifecycle scripts. Setup explicitly runs the local Electron installer. No global packages, browser download, accounts, or keys are needed.
 
-Verification checks the TypeScript rules and builds the app. It tests imports against synthetic loopback servers and PGN files, never a live site. It tests the development window, builds a ZIP, checks every extracted file, and repeats the test on the packaged executable. Each run checks visible content at launch and at laptop and desktop sizes, renderer isolation, and clean shutdown. The test driver uses temporary profiles and loopback debugging ports. The default run covers the missing-engine prompt and saved choices without requiring Stockfish.
+Verification checks the TypeScript rules and builds the app. It tests Ask with a fake Claude Code process and imports against synthetic loopback servers and PGN files, never a live site. It tests the development window, builds a ZIP, checks every extracted file, and repeats the test on the packaged executable. Each run checks visible content at launch and at laptop and desktop sizes, renderer isolation, and clean shutdown. The test driver uses temporary profiles and loopback debugging ports. The default run covers the missing-engine prompt and saved choices without requiring Stockfish.
 
-For the separate live check, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of the downloaded executable before running `npm.cmd run verify` in a clean copy. Only the test driver reads this variable. It places a temporary copy beside each executable and removes it after testing. The app receives no engine variable. The live run checks Stockfish scores, restored reviews, and recovery after the engine returns.
+For the separate live check, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of the downloaded executable before running `npm.cmd run verify` in a clean copy. Only the test driver reads this variable. It places a temporary copy beside each executable and removes it after testing. The app receives no engine variable. The live run checks Stockfish scores, restored reviews, recovery after the engine returns, and practice picks from synthetic games with known mistakes.
 
 For interactive development with analysis, put the same Stockfish executable beside `node_modules/electron/dist/electron.exe`. Run `npm.cmd start` for an interactive window. Close it with the title bar or Alt+F4.
 

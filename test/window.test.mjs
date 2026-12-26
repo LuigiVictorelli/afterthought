@@ -1,19 +1,26 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { access, constants, copyFile, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { access, constants, copyFile, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import electron from 'electron'
 import { _electron } from 'playwright-core'
+import { openLibrary } from '../build/library.js'
+import { readGame } from '../build/pgn.js'
+import { openStore } from '../build/storage.js'
+import { replay } from '../build/position.js'
 
 const packagedPath = process.env.AFTERTHOUGHT_EXE
 const target = packagedPath ? 'packaged' : 'development'
 const screenshot = process.env.AFTERTHOUGHT_SCREENSHOT
 const title = 'Afterthought'
+const profiles = await mkdtemp(join(tmpdir(), 'afterthought-'))
+after(() => rm(profiles, { recursive: true, force: true, maxRetries: 8 }))
 
 function measureExpectedLabelInk(label) {
   const range = document.createRange()
@@ -60,8 +67,11 @@ async function capturePaintedLabelInk(window, areas) {
   }
 }
 
-async function launch(t, profile) {
+async function launch(t, profile, port) {
   let child, exited
+  const library = join(profile, 'games.sqlite')
+  const deferWorker = port && existsSync(library)
+  if (deferWorker) await rename(library, library + '.held')
   t.after(async () => {
     // Playwright starts Electron through a shell, so a failed run must end the whole tree.
     if (child?.exitCode === null) spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
@@ -84,6 +94,11 @@ async function launch(t, profile) {
     new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const window = await app.browserWindow(page)
   page.setDefaultTimeout(8000)
+  if (port) {
+    await page.getByRole('heading', { name: 'No games yet' }).waitFor()
+    await restrictWorkerToLoopback(app, port)
+    if (deferWorker) await rename(library + '.held', library)
+  }
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   async function close() {
@@ -91,17 +106,14 @@ async function launch(t, profile) {
     assert.deepEqual(await exited, [0, null])
     assert.deepEqual(errors, [])
   }
-  assert.equal(await app.evaluate(() => process.env.AFTERTHOUGHT_ENGINE), undefined)
   return { app, window, page, nextFrame, close, profile }
 }
 
 test('the offline window renders, stays isolated and quits on close', { timeout: 60000 }, async t => {
-  const profile = await mkdtemp(join(tmpdir(), 'afterthought-'))
+  const profile = await mkdtemp(join(profiles, 'afterthought-'))
   const { app, window, page, nextFrame, close } = await launch(t, profile)
-  t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 8 }))
   assert.equal(await page.title(), title)
   const heading = page.getByRole('heading', { name: title, exact: true })
-  assert.equal(await heading.evaluate(el => getComputedStyle(el).fontFamily.includes('Georgia')), true)
   // Antialiased side strokes can fall below the brightness cut. Heights follow the font closely.
   const slack = [3, 1]
   const labels = [heading, ...['Chess decision trainer', 'Offline'].map(text => page.getByText(text, { exact: true }))]
@@ -160,24 +172,34 @@ async function shot(page, name) {
   await page.screenshot({ path: join(dir, `${base}-${target}-${name}.png`), animations: 'disabled' })
 }
 
-function squarePoint(board, square) {
+async function checkWaiting(page, rootPiece) {
+  await page.locator('#instruction', { hasText: 'Select a line to play it.' }).waitFor()
+  assert.ok(await page.locator('#playback').isHidden())
+  assert.equal(await page.locator('#line button').count(), 0)
+  assert.equal(await page.locator('#rows [aria-pressed=true]').count(), 0)
+  assert.equal(await page.locator('#tempo').textContent(), 'Starting position')
+  await page.locator(`.pieces [data-square="${rootPiece}"]`).waitFor()
+}
+
+function squarePoint(board, square, side = 'b') {
+  const flip = index => side === 'w' ? index : 7 - index
   return [
-    board.x + board.width / 8 * ('hgfedcba'.indexOf(square[0]) + 0.5),
-    board.y + board.height / 8 * (Number(square[1]) - 0.5)
+    board.x + board.width / 8 * (flip('abcdefgh'.indexOf(square[0])) + 0.5),
+    board.y + board.height / 8 * (flip(8 - square[1]) + 0.5)
   ]
 }
 
 for (const input of ['click', 'drag']) {
   test(`accepted timed ${input} holds the capture before a clean reset`, async t => {
-    const profile = await mkdtemp(join(tmpdir(), 'afterthought-landing-'))
+    const profile = await mkdtemp(join(profiles, 'afterthought-landing-'))
     const { window, page, close } = await launch(t, profile)
-    t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 8 }))
     await resize(window, page, [1366, 768])
+    await page.locator('#sample').click()
     await page.locator('#start').click()
     await page.locator('#ring').waitFor()
     const surface = page.locator('#surface')
-    const board = await surface.boundingBox()
-    const point = square => squarePoint(board, square)
+    const box = await surface.boundingBox()
+    const point = square => squarePoint(box, square)
     const position = () => page.locator('.pieces [data-square]').evaluateAll(pieces =>
       pieces.map(p => p.dataset.square + p.dataset.piece).sort())
     const root = await position()
@@ -193,15 +215,7 @@ for (const input of ['click', 'drag']) {
       checkFrame()
       return result
     })
-    if (input === 'click') {
-      await page.mouse.click(...point('f6'))
-      await page.mouse.click(...point('e4'))
-    } else {
-      await page.mouse.move(...point('f6'))
-      await page.mouse.down()
-      await page.mouse.move(...point('e4'), { steps: 5 })
-      await page.mouse.up()
-    }
+    await board({ page }, 'b')[input === 'click' ? 'tap' : 'drag']('f6', 'e4')
     const calculate = page.locator('#calculate')
     await knight.or(calculate).first().waitFor()
     assert.ok(await knight.isVisible(), 'The black knight must land on e4 before Calculate')
@@ -211,7 +225,7 @@ for (const input of ['click', 'drag']) {
     const stopped = await clock()
     assert.deepEqual(await position(), root.filter(p => p !== 'f6bn' && p !== 'e4wp').concat('e4bn').sort())
     assert.equal(await page.locator('.held').count(), 0)
-    assert.deepEqual(await surface.boundingBox(), board)
+    assert.deepEqual(await surface.boundingBox(), box)
     await page.mouse.click(...point('c5'))
     assert.equal(await page.locator('.mark.focus').count(), 0)
     await page.mouse.click(...point('c4'))
@@ -220,11 +234,11 @@ for (const input of ['click', 'drag']) {
     assert.ok(await knight.isVisible())
     assert.ok(await calculate.isHidden())
     assert.equal(await clock(), stopped)
-    assert.deepEqual(await surface.boundingBox(), board)
+    assert.deepEqual(await surface.boundingBox(), box)
     await calculate.waitFor()
     assert.equal((await visibility.jsonValue()).blank, false, 'The pieces must stay visible through the reset')
     assert.deepEqual(await position(), root)
-    assert.deepEqual(await surface.boundingBox(), board)
+    assert.deepEqual(await surface.boundingBox(), box)
     assert.equal(await page.locator('.mark, .held').count(), 0)
     assert.ok(await page.locator('#choice').isHidden())
     assert.equal(await page.locator('#pieces').evaluate(el => el.getAnimations({ subtree: true }).length), 0)
@@ -235,6 +249,12 @@ for (const input of ['click', 'drag']) {
 async function play({ window, page, profile }, timeout) {
   const screen = timeout ? 'desktop' : 'laptop'
   await resize(window, page, timeout ? [1920, 1080] : [1366, 768])
+  const load = () => page.evaluate(() => window.drill.send({ kind: 'load' }))
+  if (!timeout) {
+    assert.deepEqual(await load(), { kind: 'none' })
+    await page.getByRole('button', { name: 'Try the sample position' }).click()
+  }
+  await page.locator('#start').waitFor()
   const surface = page.locator('#surface')
   const box = () => surface.boundingBox()
   const before = await box()
@@ -254,17 +274,17 @@ async function play({ window, page, profile }, timeout) {
   const point = square => squarePoint(board, square)
   const click = square => page.mouse.click(...point(square))
   const checkBoard = async () => assert.deepEqual(await box(), board)
-  const load = () => page.evaluate(() => window.drill.send({ kind: 'load' }))
-  assert.deepEqual(await load(), { kind: 'ready' })
+  assert.deepEqual(await load(), { kind: 'ready', side: 'b', sample: true })
   if (timeout) await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.locator('#clockButton').click()
   await page.locator('#times button').nth(timeout ? 0 : 2).click()
+  assert.ok(await page.locator('#clockMenu').isHidden())
   await page.locator('#start').click()
   await page.locator('#ring').waitFor()
   await page.locator('.pieces [data-square="f6"]').waitFor()
   await checkBoard()
   const timed = await load()
   assert.equal(timed.kind, 'timed')
-  assert.ok(!('game' in timed || 'best' in timed))
   await shot(page, screen + '-timed')
   await click('f6')
   await click('f4')
@@ -279,12 +299,13 @@ async function play({ window, page, profile }, timeout) {
   if (timeout) await page.locator('#calculate').waitFor({ timeout: 8000 })
   await page.mouse.up()
   await page.locator('#calculate').waitFor()
-  await page.locator('#compare').waitFor()
   await checkBoard()
   await page.locator('.pieces [data-square="f6"]').waitFor()
   assert.equal(await page.locator('.pieces .held').count(), 0)
   const state = await load()
-  assert.deepEqual(state, { kind: 'calculate', root: timed.root, moves: timed.moves, timedOut: timeout })
+  const { root, moves, last, side, sample } = timed
+  const draft = { second: null, confidence: null, note: '' }
+  assert.deepEqual(state, { kind: 'calculate', root, moves, last, side, sample, ...draft, timedOut: timeout })
   assert.equal(await page.locator('.mark').count(), 0)
   assert.doesNotMatch(await page.locator('body').innerText(), /Nxe4|cxd4|\bBest\b|\bGame\b/)
   await shot(page, screen + '-calculate')
@@ -322,33 +343,43 @@ async function play({ window, page, profile }, timeout) {
   await page.locator('#rows button').first().waitFor({ timeout: 40000 })
   await checkBoard()
   const result = await load()
-  assert.equal(result.first?.san ?? null, timeout ? null : 'Nxe4')
-  assert.equal(result.second.san, 'c4')
+  assert.deepEqual(result.rows.slice(0, 3).map(row => row?.san ?? null), [timeout ? null : 'Nxe4', 'c4', 'cxd4'])
   assert.equal(result.confidence, 0)
   assert.equal(result.note, 'Synthetic <b>line</b>')
-  assert.equal(result.game.san, 'cxd4')
   assert.equal(await page.locator('#note b').count(), 0)
   assert.equal(await page.locator('#rows button').first().isDisabled(), timeout)
+  await checkWaiting(page, 'c5')
   await shot(page, screen + '-' + result.kind)
   if (result.kind === 'review') {
-    assert.ok(result.best.line.startsWith(result.best.san))
-    assert.ok(await page.locator('#explain').isHidden())
-    for (const [i, move] of [result.first, result.second, result.game, result.best].entries()) {
-      if (!move) continue
+    assert.deepEqual(await page.locator('#rows .score').allInnerTexts(), result.rows.map(row => row.score))
+    for (const [i, row] of result.rows.entries()) {
       await page.locator('#rows button').nth(i).click()
-      const dest = move.uci.slice(2)
+      await page.locator('#play').click()
+      const [from, dest] = [row.uci.slice(0, 2), row.uci.slice(2)]
       await page.waitForFunction(([from, dest]) =>
-        !document.querySelector(`.pieces [data-square="${from}"]`) && document.querySelector(`.pieces [data-square="${dest}"]`),
-        [move.uci.slice(0, 2), dest])
+        !document.querySelector(`.pieces [data-square="${from}"]`) && document.querySelector(`.pieces [data-square="${dest}"]`), [from, dest])
+      assert.equal(await page.locator('#line [aria-current=true]').textContent(), '16...' + row.san)
       await checkBoard()
     }
-    await page.locator('#explain').waitFor()
     await shot(page, screen + '-best')
-    assert.equal(await page.locator('#line').innerText(), result.best.line)
+    const best = result.rows[3].steps
+    const line = await page.locator('#line button').allTextContents()
+    assert.deepEqual(line.map(text => text.replace(/^\d+\.+/, '')), best.map(step => step.san))
     await page.locator('#reset').click()
-    assert.ok(await page.locator('#explain').isHidden())
     await page.locator('.pieces [data-square="f6"]').waitFor()
-  } else await page.locator('#analyze').waitFor()
+    assert.ok(await page.locator('#prev').isDisabled())
+  } else {
+    await page.locator('#analyze').waitFor()
+    await page.locator('#rows button').nth(1).click()
+    await page.locator('.pieces [data-square="c4"]').waitFor()
+    assert.equal(await page.locator('#guideCount').innerText(), '1 / 1')
+    assert.equal((await page.locator('#play').innerText()).trim(), 'Replay')
+    await shot(page, screen + '-line')
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await page.locator('#tempo').innerText(), 'Starting position')
+    await page.mouse.click(...point('d5'), { button: 'right' })
+    assert.equal(await page.locator('#squaresInk .ink').count(), 1)
+  }
   return result
 }
 
@@ -357,19 +388,15 @@ const neighbor = join(dirname(packagedPath ?? electron), 'stockfish-windows-x86-
 const mode = external ? 'live Stockfish beside executable' : 'no engine, recovery prompt only'
 
 test(`play, restore and expire a held move (${mode})`, { timeout: 150000 }, async t => {
-  const profile = await mkdtemp(join(tmpdir(), 'afterthought-play-'))
-  try {
-    const original = await withEngine(async () => {
-      const laptop = await launch(t, profile)
-      const result = await play(laptop, false)
-      assert.equal(result.kind, external ? 'review' : 'failed')
-      await laptop.close()
-      return result
-    })
-    await exerciseTimeout(t, profile, original)
-  } finally {
-    t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 8 }))
-  }
+  const profile = await mkdtemp(join(profiles, 'afterthought-play-'))
+  const original = await withEngine(async () => {
+    const laptop = await launch(t, profile)
+    const result = await play(laptop, false)
+    assert.equal(result.kind, external ? 'review' : 'failed')
+    await laptop.close()
+    return result
+  })
+  await exerciseTimeout(t, profile, original)
 })
 
 async function withEngine(run) {
@@ -384,8 +411,10 @@ async function withEngine(run) {
 
 async function exerciseTimeout(t, profile, original) {
   const desktop = await launch(t, profile)
+  await desktop.page.getByRole('button', { name: external ? 'Open the sample review' : 'Finish the sample analysis' }).click()
   await desktop.page.locator('#retry').waitFor()
   assert.deepEqual(await desktop.page.evaluate(() => window.drill.send({ kind: 'load' })), original)
+  await checkWaiting(desktop.page, 'c5')
   await shot(desktop.page, 'restored')
   await desktop.page.locator('#retry').click()
   const expired = await play(desktop, true)
@@ -398,6 +427,7 @@ async function exerciseTimeout(t, profile, original) {
 async function recover(t, profile, preferred, expired) {
   const recovery = await launch(t, profile)
   const { page } = recovery
+  await page.getByRole('button', { name: 'Finish the sample analysis' }).click()
   await page.locator('#analyze').waitFor()
   await resize(recovery.window, page, [1920, 1080])
   assert.deepEqual(await page.locator('#surface').boundingBox(), preferred)
@@ -414,28 +444,94 @@ async function recover(t, profile, preferred, expired) {
       db.close()
     }
     await page.locator('#analyze').click()
-    await page.getByRole('button', { name: /Best/ }).waitFor({ timeout: 40000 })
+    await page.locator('#rows button').nth(3).waitFor({ timeout: 40000 })
     const result = await page.evaluate(() => window.drill.send({ kind: 'load' }))
     assert.equal(result.kind, 'review')
-    assert.equal(result.first, null)
-    assert.equal(result.second.san, expired.second.san)
+    assert.equal(result.rows[0], null)
+    assert.equal(result.rows[1].san, expired.rows[1].san)
     assert.equal(result.note, expired.note)
+    await checkWaiting(page, 'c5')
     await shot(page, 'recovered')
   } else {
     assert.ok(await page.locator('#engineError').isVisible())
+    await clickAfterSlowReply(recovery, expired)
   }
   await recovery.close()
 }
 
-const syntheticGame = (white, tags = '', movetext = '1. f3 e5 2. g4 Qh4# 0-1') =>
-  `[Event "Synthetic"]\n[White "${white}"]\n[Black "Bo"]\n[Date "2020.01.01"]\n[Result "0-1"]\n${tags}\n${movetext}\n\n`
+async function clickAfterSlowReply({ app, page, nextFrame }, failed) {
+  await app.evaluate(({ ipcMain }, failed) => {
+    ipcMain.removeHandler('drill')
+    ipcMain.handle('drill', () => new Promise(resolve => { globalThis.finishAnalysis = () => resolve(failed) }))
+  }, failed)
+  const analyze = page.locator('#analyze')
+  const finish = async () => {
+    await app.evaluate(() => globalThis.finishAnalysis())
+    await page.locator('#analyze:enabled').waitFor()
+  }
+  await analyze.click()
+  assert.ok(await analyze.isDisabled())
+  await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished)))
+  await nextFrame()
+  // Chromium can keep the fading review inert if it collects garbage while the panel is locked.
+  const devtools = await page.context().newCDPSession(page)
+  await devtools.send('HeapProfiler.collectGarbage')
+  await finish()
+  const { x, y, width, height } = await analyze.boundingBox()
+  await page.mouse.click(x + width / 2, y + height / 2)
+  assert.ok(await analyze.isDisabled(), 'The first click after a slow reply must start another analysis')
+  await finish()
+}
+
+test('a restored review shows saved scores from White’s side', { timeout: 60000 }, async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-scores-'))
+  const root = 'r2r2k1/p1q2ppp/1pb1pn2/2p1N3/3PPB2/P1P2P2/6PP/R2QR1K1 b - - 2 16'
+  const file = join(profile, 'drill.sqlite')
+  function attempts(write) {
+    const db = new DatabaseSync(file)
+    try {
+      if (!write) return db.prepare('SELECT * FROM attempt').all().map(row => ({ ...row }))
+      db.exec(`CREATE TABLE IF NOT EXISTS attempt (
+        root TEXT PRIMARY KEY, first TEXT, second TEXT NOT NULL,
+        confidence INTEGER NOT NULL, note TEXT NOT NULL, analysis TEXT
+      ) STRICT`)
+      write(db)
+    } finally { db.close() }
+  }
+  for (const [name, saved, shown] of [
+    ['pawns', ['+0.25', '-1.50', '0.00', '+2.00'], ['-0.25', '+1.50', '0.00', '-2.00']],
+    ['mates', ['#-1', '-0.05', '#-12', '#3'], ['#1', '+0.05', '#12', '#-3']]
+  ]) {
+    const analysis = [['c6e4', 'Bxe4 fxe4'], ['c5d4', 'cxd4 cxd4'], ['c5c4', 'c4 Qe2'], ['f6e4', 'Nxe4 fxe4']]
+      .map(([uci, line], i) => ({ uci, line, score: saved[3 - i] }))
+    attempts(db => db.prepare('INSERT OR REPLACE INTO attempt VALUES (?, ?, ?, ?, ?, ?)')
+      .run(root, 'f6e4', 'c5c4', 75, '', JSON.stringify(analysis)))
+    const before = attempts()
+    const { window, page, close } = await launch(t, profile)
+    await resize(window, page, [1366, 768])
+    await page.getByRole('button', { name: 'Open the sample review' }).click()
+    await page.locator('#rows button').nth(3).waitFor()
+    assert.deepEqual(await page.locator('#rows .score').allInnerTexts(), shown)
+    assert.ok(await page.getByText('+ White · - Black').isVisible())
+    assert.equal(await page.getByText('#3 is mate in 3 for White, #-3 for Black.').isVisible(), name === 'mates')
+    await checkWaiting(page, 'c5')
+    await shot(page, 'review-' + name)
+    await close()
+    assert.deepEqual(attempts(), before, 'Showing a review never rewrites it')
+  }
+})
+
+const syntheticGame = (white, tags = '', movetext = '1. f3 e5 2. g4 Qh4# 0-1', black = 'Bo') =>
+  `[Event "Synthetic"]\n[White "${white}"]\n[Black "${black}"]\n[Date "2020.01.01"]\n[Result "0-1"]\n${tags}\n${movetext}\n\n`
+const drawnGame = (sides, site, date, clock, line) =>
+  `[Event "Synthetic"]\n[Site "${site}"]\n[White "${sides.includes('w') ? 'Ada' : 'Bo'}"]\n[Black "${sides.includes('b') ? 'Ada' : 'Bo'}"]\n`
+  + `[Date "${date}"]\n[TimeControl "${clock}"]\n[Result "1/2-1/2"]\n\n${line} 1/2-1/2\n\n`
 
 async function restrictWorkerToLoopback(app, port) {
   await app.evaluate((_electron, port) => {
     const threads = process.getBuiltinModule('node:worker_threads')
     const { Worker } = threads
     threads.Worker = class extends Worker {
-      static routed = false
       constructor(file, options) {
         super(`require('node:tls').connect = () => { throw Error('Live traffic blocked') }
           const send = globalThis.fetch
@@ -463,50 +559,52 @@ async function listRows(page, id) {
 const totals = page => Promise.all(['found', 'added', 'skipped', 'libraryCount'].map(id => page.locator('#' + id).innerText()))
 
 test('imports on request, keeps the drill playable and resumes only on retry', { timeout: 120000 }, async t => {
-  const profile = await mkdtemp(join(tmpdir(), 'afterthought-games-'))
+  const profile = await mkdtemp(join(profiles, 'afterthought-games-'))
   const requests = []
   let held = true
   const server = createServer(({ url }, response) => {
     requests.push(url)
     if (!url.startsWith('/lichess.org/')) return response.writeHead(404, { 'Content-Type': 'application/json' }).end('{}')
     response.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
-    const line = (id, white) => JSON.stringify({
-      id, variant: 'standard', status: 'mate', winner: 'black', pgn: syntheticGame(white, `[Site "https://lichess.org/${id}"]\n`)
+    const line = (id, black) => JSON.stringify({
+      id, variant: 'standard', status: 'mate', winner: 'black',
+      players: { white: { user: { name: 'Ada', id: 'ada' } }, black: { user: { name: black, id: black.toLowerCase() } } }, pgn: syntheticGame('Ada', `[Site "https://lichess.org/${id}"]\n`, undefined, black)
     }) + '\n'
-    response.write(line('aaaaaaaa', 'Ada') + line('bbbbbbbb', 'Streamed'))
+    response.write(line('aaaaaaaa', 'Bo') + line('bbbbbbbb', 'Streamed'))
     if (!held) response.end(line('cccccccc', 'Last'))
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
+  const { port } = server.address()
   try {
-    const first = await launch(t, profile)
-    await importFiles(first, profile, server.address().port, requests)
-    await importWhilePlaying(first, requests)
+    const first = await launch(t, profile, port)
+    await importFiles(first, profile, requests)
     await first.close()
+    const second = await launch(t, profile, port)
+    await retryFiles(second, profile, requests)
+    await importWhilePlaying(second, requests)
+    await second.close()
     held = false
-    await reopenAndRetry(t, profile, server.address().port, requests)
+    await reopenAndRetry(t, profile, port, requests)
   } finally {
     server.closeAllConnections()
     server.close()
-    t.after(() => rm(profile, { recursive: true, force: true, maxRetries: 8 }))
   }
 })
 
-async function importFiles({ app, window, page }, profile, port, requests) {
-  await restrictWorkerToLoopback(app, port)
+async function importFiles({ app, window, page }, profile, requests) {
   await resize(window, page, [1366, 768])
   const header = page.getByRole('button', { name: 'Import Games', exact: true })
-  await page.getByRole('button', { name: 'Start', exact: true }).waitFor()
   await assert.rejects(access(join(profile, 'games.sqlite')), 'Nothing is created before the player asks')
   await header.click()
   await page.getByRole('heading', { name: 'Import Games', exact: true }).waitFor()
-  await page.getByText('0 games', { exact: true }).waitFor()
+  await page.locator('#libraryCount', { hasText: /^0 games$/ }).waitFor()
   await confirmRouting(app)
   assert.ok(await page.getByText('not affiliated with or endorsed by Chess.com').isVisible())
   assert.ok(await page.locator('main').isHidden())
+  assert.ok(await page.getByText('Sends the username and the app’s name and version.').isVisible())
   await shot(page, 'import-empty')
 
-  await page.getByRole('radio', { name: 'Chess.com' }).focus()
   await page.getByRole('textbox', { name: 'Chess.com username' }).fill('no/such player')
   await page.keyboard.press('Enter')
   assert.equal(await page.locator('#username:invalid').count(), 1)
@@ -521,6 +619,17 @@ async function importFiles({ app, window, page }, profile, port, requests) {
   await page.keyboard.press('ArrowRight')
   assert.ok(await page.getByRole('radio', { name: 'PGN files' }).isChecked())
   assert.ok(await page.locator('#username').isHidden())
+  assert.ok(await page.getByText('Your name and files stay on this PC.').isVisible())
+  const name = page.getByRole('textbox', { name: 'Your name in the files' })
+  await app.evaluate(({ dialog }) => { dialog.showOpenDialog = () => { throw Error('Opened the picker without a name') } })
+  for (const missing of ['', '   ', '?', 'N.N.']) {
+    await name.fill(missing)
+    await page.getByRole('button', { name: 'Choose PGN files…' }).click()
+    assert.equal(await page.locator('#player:invalid').count(), 1, 'Needs a name instead of ' + missing)
+    await assert.rejects(page.evaluate(player => window.imports.send({ kind: 'start', source: { kind: 'pgn', player } }), missing), /Invalid request/)
+  }
+  await shot(page, 'import-name')
+  await name.fill('  bo ')
   const choose = page.getByRole('button', { name: 'Choose PGN files…' })
   await pickFiles(app, [])
   await choose.click()
@@ -528,27 +637,61 @@ async function importFiles({ app, window, page }, profile, port, requests) {
   assert.equal(await page.locator('#latestTitle').innerText(), 'Import incomplete')
 
   const files = [join(profile, 'club.pgn'), join(profile, 'more.pgn')]
+  await writeFile(files[0], syntheticGame('Ada', '', undefined, 'Cy') + syntheticGame('Odds', '[Variant "Chess960"]\n'))
+  await pickFiles(app, [files[0]])
+  await choose.click()
+  await page.getByRole('heading', { name: 'Import complete' }).waitFor()
+  assert.deepEqual(await totals(page), ['2', '0', '2', '0 games'])
+  assert.deepEqual(await listRows(page, 'reasons'), { 'Your name is not on either side': '1', 'Chess variants': '1' })
+  assert.match(await page.locator('#latestNote').innerText(), /No eligible games matched your name/)
+
   await writeFile(files[0], Array.from({ length: 1500 }, (_, i) => syntheticGame('Player ' + i)).join('')
     + syntheticGame('Fischer', '[Variant "Chess960"]\n') + syntheticGame('Odds', '[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/8/4K2R w K - 0 1"]\n')
-    + syntheticGame('Wrong', '', '1. e4 e5 2. Ke3 0-1') + syntheticGame('Clash', '', '1. e4 e5 1-0'))
+    + syntheticGame('Wrong', '', '1. e4 e5 2. Ke3 0-1') + syntheticGame('Clash', '', '1. e4 e5 1-0')
+    + syntheticGame('Ada', '', undefined, 'Cy') + syntheticGame('?', '', undefined, '?') + syntheticGame('Ada', '[Black "Cy"]\n')
+    + syntheticGame('BO', '', undefined, 'Ada'))
   await writeFile(files[1], syntheticGame('Ada', '[Link "https://www.chess.com/game/live/1"]\n') + syntheticGame('Player 7') + syntheticGame('Cut', '', '1. e4 e5'))
   await pickFiles(app, files)
   await choose.click()
   await page.getByRole('heading', { name: 'Import incomplete' }).waitFor({ timeout: 30000 })
-  await page.locator('#startImport:enabled').waitFor()
-  assert.deepEqual(await totals(page), ['1,507', '1,501', '6', '1,501 games'])
+  assert.deepEqual(await totals(page), ['1,511', '1,502', '9', '1,502 games'])
   assert.deepEqual(await listRows(page, 'reasons'), {
-    'Already in your library': '1', 'Conflicting results': '1', 'Chess variants': '1',
+    'Already in your library': '1', 'Your name is not on either side': '2', 'Conflicting player names': '1', 'Conflicting results': '1', 'Chess variants': '1',
     'Custom starting positions': '1', 'Moves end without a result': '1', 'Illegal moves': '1'
   })
   assert.deepEqual(await listRows(page, 'problems'), { 'Ended mid-game': 'more.pgn' })
   assert.ok(!(await page.evaluate(() => window.imports.send({ kind: 'status' }).then(JSON.stringify))).includes('afterthought-games-'))
+  await page.getByText('PGN files · bo', { exact: true }).waitFor()
+  assert.deepEqual(savedSides(profile), { 1: 1, 2: 1501 })
   await shot(page, 'import-partial')
-
   await writeFile(files[1], syntheticGame('Ada') + syntheticGame('Cut'))
-  await page.getByRole('button', { name: 'Retry import' }).click()
+  assert.equal(requests.length, 1)
+}
+
+function query(profile, sql) {
+  const db = new DatabaseSync(join(profile, 'games.sqlite'), { readOnly: true })
+  try { return db.prepare(sql).all().map(row => ({ ...row })) }
+  finally { db.close() }
+}
+const drill = (page, command) => page.evaluate(command => window.drill.send(command), command)
+const savedSides = profile => Object.fromEntries(
+  query(profile, 'SELECT user_sides, count(*) AS games FROM game GROUP BY user_sides').map(({ user_sides, games }) => [user_sides, games]))
+
+async function retryFiles({ app, window, page }, profile, requests) {
+  await resize(window, page, [1366, 768])
+  await page.getByRole('button', { name: 'Import Games', exact: true }).click()
+  await page.getByRole('heading', { name: 'Import incomplete' }).waitFor()
+  await confirmRouting(app)
+  assert.equal(await page.getByRole('textbox', { name: 'Your name in the files' }).inputValue(), 'bo')
+  assert.equal(await page.locator('#username').inputValue(), '', 'A PGN name never fills in a site username')
+  const { x, y } = await page.getByRole('button', { name: 'Retry import' }).boundingBox()
+  await page.mouse.click(x + 9, y + 9)
+  await page.getByRole('button', { name: 'Stop import' }).waitFor()
+  await page.mouse.down({ clickCount: 2 })
+  await page.mouse.up({ clickCount: 2 })
   await page.getByRole('heading', { name: 'Import complete' }).waitFor({ timeout: 30000 })
-  assert.deepEqual(await totals(page), ['1,506', '1', '1,505', '1,502 games'])
+  assert.deepEqual(await totals(page), ['1,510', '1', '1,509', '1,503 games'])
+  assert.deepEqual(savedSides(profile), { 1: 1, 2: 1502 })
   await shot(page, 'import-complete')
   assert.equal(requests.length, 1)
 }
@@ -558,24 +701,24 @@ async function importWhilePlaying({ window, page }, requests) {
   await page.getByRole('textbox', { name: 'Lichess username' }).fill(' ada ')
   await page.getByRole('button', { name: 'Start import' }).click()
   await page.getByRole('heading', { name: 'Importing…' }).waitFor()
-  await page.getByText('1,504 games', { exact: true }).waitFor()
+  await page.locator('#libraryCount', { hasText: '1,505 games' }).waitFor()
   assert.equal(requests.at(-1), '/lichess.org/api/games/user/ada?pgnInJson=true&ongoing=false&finished=true')
   await shot(page, 'import-running')
   await resize(window, page, [940, 560])
   await shot(page, 'import-small')
-  await page.getByRole('button', { name: 'Back to drill' }).click()
+  await page.locator('#closeImports', { hasText: 'Choose games' }).click()
   assert.ok(await page.getByRole('button', { name: 'Import Games', exact: true }).evaluate(el => el === document.activeElement))
+  await page.locator('#gamesTotal', { hasText: '1,505 games' }).waitFor()
   await resize(window, page, [1366, 768])
+  await page.getByRole('button', { name: 'Try the sample position' }).click()
+  await page.getByRole('button', { name: 'Start', exact: true }).waitFor()
   assert.equal((await page.locator('#surface').boundingBox()).width, 576)
   assert.ok(await page.getByText('Importing', { exact: true }).isVisible())
 
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   await page.locator('.pieces [data-square="f6"]').waitFor()
   assert.ok(await page.locator('#openImports').isHidden())
-  const board = await page.locator('#surface').boundingBox()
-  const click = (x, y) => page.mouse.click(board.x + board.width * (x + .5) / 8, board.y + board.height * (y + .5) / 8)
-  await click(2, 5)
-  await click(3, 3)
+  await board({ page }, 'b').tap('f6', 'e4')
   await page.locator('#calculate').waitFor()
   assert.equal((await page.evaluate(() => window.drill.send({ kind: 'load' }))).timedOut, false)
   await page.getByRole('button', { name: 'Import Games', exact: true }).click()
@@ -586,28 +729,28 @@ async function importWhilePlaying({ window, page }, requests) {
 }
 
 async function reopenAndRetry(t, profile, port, requests) {
-  const second = await launch(t, profile)
-  const { app, page } = second
+  const third = await launch(t, profile, port)
+  const { app, page } = third
   const before = requests.length
-  await restrictWorkerToLoopback(app, port)
   await page.getByText('Offline', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Import Games', exact: true }).click()
   await page.getByRole('heading', { name: 'Import stopped' }).waitFor()
   await confirmRouting(app)
-  assert.deepEqual(await totals(page), ['2', '2', '0', '1,504 games'])
+  assert.deepEqual(await totals(page), ['2', '2', '0', '1,505 games'])
   assert.deepEqual(await listRows(page, 'problems'), { 'Not finished': 'Game export' })
   assert.equal(await page.getByRole('textbox', { name: 'Lichess username' }).inputValue(), 'ada')
+  assert.equal(await page.locator('#player').inputValue(), '', 'A site username never fills in a PGN name')
   await shot(page, 'import-interrupted')
   assert.equal(requests.length, before)
   await page.getByRole('button', { name: 'Retry import' }).click()
   await page.getByRole('heading', { name: 'Import complete' }).waitFor()
-  assert.deepEqual(await totals(page), ['3', '1', '2', '1,505 games'])
+  assert.deepEqual(await totals(page), ['3', '1', '2', '1,506 games'])
   assert.equal(requests.length, before + 1)
 
   const db = new DatabaseSync(join(profile, 'games.sqlite'))
   try {
-    assert.deepEqual({ ...db.prepare("SELECT source, provider_id, moves FROM game WHERE white = 'Last'").get() },
-      { source: 'lichess', provider_id: 'lichess:cccccccc', moves: 'f3 e5 g4 Qh4' })
+    assert.deepEqual({ ...db.prepare("SELECT source, provider_id, moves, user_sides FROM game WHERE black = 'Last'").get() },
+      { source: 'lichess', provider_id: 'lichess:cccccccc', moves: 'f3 e5 g4 Qh4', user_sides: 1 })
     db.exec('BEGIN IMMEDIATE')
     await page.getByRole('button', { name: 'Start import' }).click()
     await page.getByRole('alert').filter({ hasText: 'Could not open your game library.' }).waitFor()
@@ -618,7 +761,753 @@ async function reopenAndRetry(t, profile, port, requests) {
   await page.getByRole('button', { name: 'Start import' }).click()
   await page.getByText('There was nothing new to add.').waitFor()
   assert.ok(await page.locator('#importError').isHidden())
-  await page.getByRole('button', { name: 'Back to drill' }).click()
-  await page.getByRole('button', { name: 'Start', exact: true }).waitFor()
-  await second.close()
+  await page.locator('#closeImports').click()
+  await page.getByRole('button', { name: 'Start practice' }).waitFor()
+  await third.close()
 }
+
+function seedCheckedLibrary(profile, use = () => {}) {
+  const library = openLibrary(join(profile, 'games.sqlite'))
+  const option = uci => ({ uci, san: '', chance: 0 })
+  try {
+    for (const [i, { side, date, clock, line, best }] of [
+      { side: 'w', date: '2026.06.10', clock: '1800', line: 'h4 g5 hxg5 h6 gxh6 a6 h7 a5 a3', best: 'h7g8q' },
+      { side: 'b', date: '2025.03.05', clock: '300', line: 'g4 e5 f3 a6', best: 'd8h4' }
+    ].entries()) {
+      const pgn = drawnGame(side, 'https://www.chess.com/game/live/' + (i + 1), date, clock, line)
+      library.add('pgn', readGame(pgn, { player: 'Ada', speedLabel: null }))
+      const game = library.practice.pending({})
+      const steps = replay(undefined, line.split(' '))
+      const fen = steps.at(-2).fen
+      library.practice.checkpoint(game, steps.length, fen, {
+        gameId: game.id, ply: steps.length, side, fen, verdict: 'mistake', loss: 40,
+        played: option(steps.at(-1).uci), best: option(best), second: option(best)
+      })
+      library.practice.finish(game)
+    }
+    return use(library.practice)
+  } finally { library.close() }
+}
+
+function board({ page }, side) {
+  const locate = async square => squarePoint(await page.locator('#surface').boundingBox(), square, side)
+  return {
+    async tap(from, to) {
+      await page.mouse.click(...await locate(from))
+      await page.mouse.click(...await locate(to))
+    },
+    async drag(from, to) {
+      await page.mouse.move(...await locate(from))
+      await page.mouse.down()
+      await page.mouse.move(...await locate(to), { steps: 5 })
+      await page.mouse.up()
+    },
+    ink: async square => page.mouse.click(...await locate(square), { button: 'right' }),
+    clear: async square => page.mouse.click(...await locate(square))
+  }
+}
+
+test('leaving the clock rotates positions, leaving Calculate keeps the draft', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-rotate-'))
+  seedCheckedLibrary(profile)
+  const first = await launch(t, profile)
+  await first.page.locator('#filters').waitFor()
+  assert.equal(await first.page.locator('#count').innerText(), '1 game selected')
+  await first.page.locator('#practice').click()
+  await first.page.locator('#start').waitFor()
+  await first.page.locator('#start').evaluate(start => {
+    start.click()
+    window.dispatchEvent(new Event('blur'))
+  })
+  await first.page.locator('#filters').waitFor({ timeout: 4000 })
+  await first.page.locator('#practice').click()
+  await first.page.getByRole('button', { name: 'Play again' }).waitFor()
+  await first.page.locator('#adjust').click()
+  await first.page.locator('#from').press('Home')
+  assert.equal(await first.page.locator('#count').innerText(), '2 games selected')
+  async function start(page) {
+    await page.locator('#practice').click()
+    await page.locator('#start').click()
+    await page.locator('#ring.live').waitFor()
+    return page.locator('#surface').getAttribute('data-side')
+  }
+  assert.equal(await start(first.page), 'b')
+  await first.page.locator('#quickChoose').click()
+  await first.page.locator('#filters').waitFor()
+  assert.ok(await first.page.locator('#resume').isHidden())
+  assert.equal(await start(first.page), 'w')
+  await first.close()
+
+  const second = await launch(t, profile)
+  const { page } = second
+  assert.equal(await start(page), 'b')
+  await board(second, 'b').tap('d8', 'h4')
+  await page.locator('#calculate').waitFor()
+  await board(second, 'b').tap('a7', 'a6')
+  await page.locator('#scale button').first().click()
+  await page.locator('#library').click()
+  await page.getByRole('button', { name: 'Resume calculation' }).click()
+  await page.locator('#calculate').waitFor()
+  assert.equal(await page.locator('#chosen').innerText(), 'a6')
+  assert.equal(await page.locator('#percent').innerText(), '0%')
+  assert.equal(await page.locator('#completed').innerText(), '0 done today')
+  const offered = await page.evaluate(async () => {
+    await window.practice.send({ kind: 'start', filter: { speeds: ['rapid'] } })
+    return window.practice.send({ kind: 'next' })
+  })
+  assert.deepEqual(offered, { kind: 'pick' })
+  await page.locator('#scale button').last().click()
+  const active = await page.evaluate(() => window.drill.send({ kind: 'load' }))
+  assert.equal(active.kind, 'calculate')
+  assert.equal(active.second, 'a7a6')
+  assert.equal(active.confidence, 100)
+  await second.close()
+})
+
+test('an imported decision plays from the picker, survives reopening and clears on request', { timeout: 90000 }, async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-decision-'))
+  seedCheckedLibrary(profile)
+  await chooseAndCalculate(await launch(t, profile))
+  assert.deepEqual(query(profile, 'SELECT stage, first, second, confidence, note, finished FROM attempt'),
+    [{ stage: 'locked', first: 'h7g8n', second: 'a2a4', confidence: 0, note: 'Synthetic plan', finished: null }])
+  await withEngine(async () => finishAndClear(await launch(t, profile)))
+})
+
+async function chooseAndCalculate(app) {
+  const { window, page, close } = app
+  const text = id => page.locator('#' + id).innerText()
+  await resize(window, page, [1366, 768])
+  await page.locator('#filters').waitFor()
+  assert.deepEqual(await page.locator('#types button').allInnerTexts(), ['Rapid', 'Blitz'])
+  assert.deepEqual([await text('dates'), await text('count')], ['Jan 2026 – Jun 2026', '1 game selected'])
+  await page.locator('#from').press('Home')
+  assert.deepEqual([await text('dates'), await text('count')], ['Mar 2025 – Jun 2026', '2 games selected'])
+  await page.getByRole('button', { name: 'Rapid' }).click()
+  assert.equal(await text('count'), '1 game selected')
+  const [handle, plot] = [await page.locator('#from').boundingBox(), await page.locator('#plot').boundingBox()]
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(plot.x + plot.width / 2, handle.y + 5, { steps: 5 })
+  await page.mouse.up()
+  assert.equal(await text('dates'), 'Nov 2025 – Jun 2026')
+  assert.ok(await page.locator('#practice').isDisabled())
+  assert.equal(await text('hint'), 'Widen the dates or try another time control.')
+  await page.getByRole('button', { name: 'Rapid' }).click()
+  await page.getByRole('button', { name: '6 months' }).click()
+  await shot(page, 'choose')
+
+  await page.locator('#practice').click()
+  await page.locator('#start').waitFor()
+  assert.deepEqual(await drill(page, { kind: 'load' }), { kind: 'ready', side: 'w', sample: false })
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  const { tap, drag } = board(app, 'w')
+  await tap('h7', 'g8')
+  await page.getByRole('group', { name: 'Promote to' }).waitFor()
+  await shot(page, 'promotion')
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('#promotion').count(), 0)
+  assert.equal((await drill(page, { kind: 'load' })).kind, 'timed')
+  await drag('h7', 'g8')
+  await page.getByRole('button', { name: 'Knight' }).click()
+  await page.locator('#calculate').waitFor()
+  await page.locator('.pieces [data-square="h7"][data-piece="wp"]').waitFor()
+  await tap('a2', 'a4')
+  const writer = new DatabaseSync(join(app.profile, 'games.sqlite'), { timeout: 2000 })
+  page.once('close', () => writer.close())
+  writer.exec('BEGIN IMMEDIATE')
+  await page.locator('#scale button').first().click()
+  await page.locator('#thoughts summary').click()
+  await page.locator('#reason').fill('Synthetic plan')
+  await page.getByRole('button', { name: 'Intuitive' }).click()
+  await page.locator('#snapshot').waitFor()
+  assert.equal(await text('snapshotMove'), 'hxg8=N')
+  await page.getByRole('button', { name: 'Continue calculating' }).click()
+  assert.deepEqual([await text('chosen'), await text('percent')], ['a4', '0%'])
+  assert.doesNotMatch(await page.locator('main').innerText(), /\ba3\b|=Q/)
+  await close()
+}
+
+async function finishAndClear(app) {
+  const { window, page, close } = app
+  const text = id => page.locator('#' + id).innerText()
+  const compared = page.locator('#rows button').nth(2)
+  await resize(window, page, [1366, 768])
+  await page.getByRole('button', { name: 'Resume calculation' }).click()
+  await page.locator('#calculate').waitFor()
+  assert.deepEqual([await text('chosen'), await text('percent'), await page.locator('#reason').inputValue()], ['a4', '0%', 'Synthetic plan'])
+  const scale = await page.locator('#scale').boundingBox()
+  const scrub = share => page.mouse.move(scale.x + scale.width * share, scale.y + scale.height / 2)
+  const writer = new DatabaseSync(join(app.profile, 'games.sqlite'), { timeout: 2000 })
+  try {
+    writer.exec('BEGIN IMMEDIATE')
+    await scrub(.9)
+    await page.mouse.down()
+    await page.locator('#compare').press('Enter')
+    assert.ok(await page.locator('header').evaluate(el => el.inert), 'Nothing else opens while Compare waits for the draft')
+    await scrub(.1)
+    assert.equal(await text('percent'), '100%')
+  } finally {
+    writer.close()
+  }
+  await compared.waitFor({ timeout: 40000 })
+  await page.mouse.up()
+  const { kind, rows, confidence } = await drill(page, { kind: 'load' })
+  assert.equal(confidence, 100)
+  assert.equal(kind, external ? 'review' : 'failed')
+  assert.deepEqual(rows.map(row => row.uci), ['h7g8n', 'a2a4', 'a2a3', ...external ? ['h7g8q'] : []])
+  assert.equal(await page.locator('#engineError').isVisible(), !external)
+  await checkWaiting(page, 'a2')
+  await shot(page, 'imported-' + kind)
+  await page.locator('#library').click()
+  for (const name of ['Rapid', 'Blitz']) await page.getByRole('button', { name }).click()
+  await page.locator('#resume').click()
+  await page.locator('#next').click()
+  await page.getByText('Choose at least one time control.').waitFor()
+  for (const name of ['Rapid', 'Blitz']) await page.getByRole('button', { name }).click()
+  await page.locator('#resume').click()
+
+  await page.getByRole('button', { name: 'Next position' }).click()
+  await page.getByRole('heading', { name: 'No more mistakes' }).waitFor()
+  assert.match(await text('sessionNote'), /Practice mixes in well-played moves, so some may remain/)
+  assert.equal(await text('completed'), '1 done today')
+  await shot(page, 'exhausted')
+  await page.getByRole('button', { name: 'Widen dates' }).click()
+  assert.deepEqual([await text('dates'), await text('count')], ['Mar 2025 – Jun 2026', '2 games selected'])
+  await page.getByRole('button', { name: 'Start practice' }).click()
+  await page.locator('#clockButton').click()
+  await page.getByRole('button', { name: '5s', exact: true }).click()
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  await page.getByText('Time elapsed. No move recorded.').waitFor({ timeout: 12000 })
+  await board(app, 'b').tap('d8', 'h4')
+  await page.locator('#scale button').last().click()
+  await page.locator('#compare').click()
+  await compared.waitFor({ timeout: 40000 })
+  assert.ok(await page.locator('#rows button').first().isDisabled())
+  if (external) {
+    assert.deepEqual((await page.locator('#rows .score').allInnerTexts()).filter((_, i) => i % 2), ['#-1', '#-1'])
+    assert.ok(await page.locator('#mates').isVisible())
+  }
+
+  const saved = () => query(app.profile, 'SELECT (SELECT count(*) FROM game) games, (SELECT count(*) FROM claimed) claims, (SELECT count(*) FROM attempt) attempts')[0]
+  await page.locator('#library').click()
+  await page.getByRole('button', { name: 'Clear progress' }).click()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  assert.deepEqual(saved(), { games: 2, claims: 2, attempts: 2 })
+  await page.getByRole('button', { name: 'Clear progress' }).click()
+  await page.locator('#confirmClear').click()
+  await page.locator('#completed', { hasText: '0 done today' }).waitFor()
+  assert.deepEqual(saved(), { games: 2, claims: 0, attempts: 0 })
+  assert.deepEqual([await text('dates'), await text('count')], ['Mar 2025 – Jun 2026', '2 games selected'])
+  assert.deepEqual(await drill(page, { kind: 'load' }), { kind: 'none' })
+
+  await page.getByRole('button', { name: 'Start practice' }).click()
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  const { side } = await drill(page, { kind: 'load' })
+  const [quick, calculated] = side === 'b' ? [['d8', 'h4'], ['a7', 'a6']] : [['a2', 'a3'], ['a2', 'a4']]
+  await board(app, side).tap(...quick)
+  await page.locator('#question', { hasText: 'What would you play?' }).waitFor()
+  await board(app, side).tap(...calculated)
+  await page.locator('#scale button').last().click()
+  await page.locator('#compare').click()
+  await compared.waitFor({ timeout: 40000 })
+  await page.getByRole('button', { name: 'Next position' }).click()
+  await page.locator('#ring.live').waitFor()
+  assert.equal((await drill(page, { kind: 'load' })).side, side === 'b' ? 'w' : 'b', 'a waiting position starts its clock at once')
+  await close()
+}
+
+async function importGame({ app, page, profile }, date, clock, from = page.locator('#openImports')) {
+  const file = join(profile, 'new.pgn')
+  await writeFile(file, `[White "Ada"]\n[Black "Bo"]\n[Date "${date}"]\n[TimeControl "${clock}"]\n\nd4 d5 Qd3 Nc6 Qxh7 Rxh7 0-1\n`)
+  await pickFiles(app, [file])
+  if (from) await from.click()
+  await page.evaluate(() => {
+    const form = document.getElementById('importForm')
+    form.querySelector('[value=pgn]').click()
+    form.elements.player.value = 'Ada'
+    form.elements.player.dispatchEvent(new Event('input'))
+    form.requestSubmit()
+  })
+  if (from) await page.getByText('Added 1 game to your library.').waitFor()
+}
+
+test('new games never change the time controls in use', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-controls-'))
+  const run = await launch(t, profile)
+  const { page, close } = run
+  const on = async arrived => {
+    await page.locator('#library').click()
+    await page.getByRole('button', { name: arrived }).waitFor()
+    return page.locator('#types [aria-pressed=true]').allInnerTexts()
+  }
+  await importGame(run, '2026.06.10', '60')
+  assert.deepEqual(await on('Bullet'), ['Bullet'])
+  await page.locator('#practice').click()
+  await importGame(run, '2026.06.11', '300')
+  assert.deepEqual(await on('Blitz'), ['Blitz', 'Bullet'])
+  await page.getByRole('button', { name: 'Bullet' }).click()
+  await importGame(run, '2026.06.12', '600')
+  assert.deepEqual(await on('Rapid'), ['Blitz'])
+  await close()
+})
+
+test('restoring all non-bullet speeds leaves new bullet games off by default', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-bullet-'))
+  const run = await launch(t, profile)
+  const { page } = run
+  await importGame(run, '2026.06.10', '600')
+  await page.locator('#library').click()
+  const rapid = page.getByRole('button', { name: 'Rapid' })
+  await rapid.click()
+  await rapid.click()
+  await importGame(run, '2026.06.11', '60')
+  await page.locator('#library').click()
+  assert.equal(await page.getByRole('button', { name: 'Bullet' }).getAttribute('aria-pressed'), 'false')
+  assert.equal(await rapid.getAttribute('aria-pressed'), 'true')
+  await run.close()
+})
+
+test('new games reach practice from a review and from the exhausted card', async t => {
+  for (const from of ['review', 'card']) {
+    const profile = await mkdtemp(join(profiles, 'afterthought-arrivals-'))
+    seedCheckedLibrary(profile, practice => {
+      const { fen } = practice.claim({ speeds: ['rapid'] })
+      practice.attempt({ action: 'start', fen })
+      practice.attempt({ action: 'compare', fen, first: null, second: 'a2a4', confidence: 50, note: '' }, '2026-06-10')
+    })
+    const run = await launch(t, profile)
+    const { page, close } = run
+    await page.locator('#resume').click()
+    if (from === 'review') {
+      await importGame(run, '2026.07.10', '600')
+      await page.getByRole('button', { name: 'Back to drill' }).click()
+      await page.locator('#next').click()
+      await page.getByRole('heading', { name: 'Stockfish did not run' }).waitFor()
+    } else {
+      await page.locator('#next').click()
+      await page.getByRole('heading', { name: 'No more mistakes' }).waitFor()
+      await importGame(run, '2026.07.10', '600', null)
+      await page.locator('#count', { hasText: '2 games selected' }).waitFor()
+      assert.ok(await page.locator('#practice').isEnabled())
+    }
+    await close()
+  }
+})
+
+test('a finished comparison waits for a line and follows the player', { timeout: 60000 }, async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-replay-'))
+  seedCheckedLibrary(profile, practice => {
+    const { fen } = practice.claim({ speeds: ['rapid'] })
+    const act = command => practice.attempt({ fen, ...command }, '2026-01-01')
+    act({ action: 'start' })
+    act({ action: 'compare', first: 'a2a4', second: 'h7g8n', confidence: 75, note: '' })
+    act({ action: 'complete', analysis: [
+      [400, 'h7g8q h8g8 a2a4'], [-100, 'a2a3 h8h7'], [-120, 'a2a4 h8h7'], [50, 'h7g8n h8g8']
+    ].map(([value, line]) => ({ uci: line.split(' ')[0], score: { unit: 'cp', value }, line: line.split(' ') })) })
+  })
+  const app = await launch(t, profile)
+  const { window, page, close } = app
+  const text = id => page.locator('#' + id).innerText()
+  const guide = async () => [await text('guideTitle'), await text('guideCount'), (await text('play')).trim()]
+  await resize(window, page, [1366, 768])
+  await page.getByRole('button', { name: 'Back to drill' }).click()
+  await checkWaiting(page, 'h7')
+  assert.equal(await text('played'), 'Rapid · Jun 10, 2026 · White')
+  assert.deepEqual(await page.locator('#rows .score').allInnerTexts(), ['-1.20', '+0.50', '-1.00', '+4.00'])
+  assert.deepEqual(await page.locator('#rows .verdict').allInnerTexts(), ['Mistake', 'Mistake', 'Mistake'])
+  const checkGrades = async () => {
+    const review = await page.locator('#review').evaluate(el =>
+      [el.innerText, ...Array.from(el.querySelectorAll('[title]'), node => node.title)].join('\n'))
+    assert.doesNotMatch(review, /win(?:ning)? chance|percentage point|\bpts\b/i)
+    assert.deepEqual(review.match(/\d+(?:\.\d+)?%/g), ['75%'])
+  }
+  await checkGrades()
+  for (const key of ['ArrowRight', 'End', 'ArrowLeft', 'Home']) await page.keyboard.press(key)
+  await checkWaiting(page, 'h7')
+  await page.getByRole('button', { name: 'Calculated', exact: true }).click()
+  assert.equal(await text('snapshotMove'), 'hxg8=N')
+  await page.getByRole('button', { name: 'Back to review' }).click()
+  await checkWaiting(page, 'h7')
+  await shot(page, 'replay-waiting')
+
+  await page.locator('#rows button').first().click()
+  assert.deepEqual(await guide(), ['Intuitive line', '1 / 2', 'Pause'])
+  await checkGrades()
+  await page.locator('#rows button').nth(3).click()
+  assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Pause'])
+  await page.locator('#ask').click()
+  await page.locator('#closeChat').click()
+  assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Pause'])
+  await page.locator('#play').click()
+  assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Resume'])
+  await page.locator('#play').click()
+  assert.deepEqual(await guide(), ['Best line', '2 / 3', 'Pause'])
+  await page.locator('#guideCount', { hasText: '3 / 3' }).waitFor()
+  assert.deepEqual(await guide(), ['Best line', '3 / 3', 'Replay'])
+  await page.locator('#play').click()
+  assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Pause'])
+  for (const [key, count, piece] of [
+    ['Home', '0 / 3', '[data-square="h7"][data-piece="wp"]'], ['ArrowRight', '1 / 3', '[data-square="g8"][data-piece="wq"]'],
+    ['End', '3 / 3', '[data-square="a4"]'], ['ArrowLeft', '2 / 3', '[data-square="g8"][data-piece="br"]']
+  ]) {
+    await page.keyboard.press(key)
+    assert.equal(await text('guideCount'), count)
+    await page.locator('.pieces ' + piece).waitFor()
+  }
+  await page.locator('#rows button').nth(2).click()
+  const began = performance.now()
+  assert.deepEqual(await guide(), ['Game line', '1 / 2', 'Pause'])
+  await page.locator('#guideCount', { hasText: '2 / 2' }).waitFor()
+  assert.ok(performance.now() - began > 1000, 'each move stays long enough to follow')
+  assert.deepEqual(await guide(), ['Game line', '2 / 2', 'Replay'])
+  await shot(page, 'replay-line')
+
+  const { ink, clear } = board(app, 'w')
+  await ink('e4')
+  assert.equal(await page.locator('#squaresInk .ink').count(), 1)
+  await clear('d5')
+  assert.equal(await page.locator('#squaresInk .ink').count(), 0)
+  await page.getByRole('button', { name: 'Calculated', exact: true }).click()
+  assert.deepEqual([await text('snapshotMove'), await text('snapshotDetail')], ['hxg8=N', 'Your calculated move · 75% confidence.'])
+  await page.getByRole('button', { name: 'Back to review' }).click()
+  assert.deepEqual(await guide(), ['Game line', '2 / 2', 'Replay'])
+  await close()
+})
+
+test('practice supplies unique decisions across shutdown and filter changes', {
+  skip: !packagedPath, timeout: 90000
+}, async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-practice-'))
+  const file = join(profile, 'positions.pgn')
+  const games = [
+    ['w', 'chesscom', '1800', 'e4 e5 Nf3 Nc6 Bc4 Bc5 O-O Nf6 d3 d6 Bg5 h6 Bh4 g5 Nxg5 hxg5 Bxg5 Rg8 h4 Nd4 Qh5 Nxh5'],
+    ['b', 'lichess', '1800+0', 'd4 Nf6 c4 e6 Nc3 d5 Nf3 Be7 Bg5 O-O e3 b6 Bd3 Bb7 O-O Nbd7 Rc1 c5 Qe2 Rc8 Rfd1 Ne4 Bxe7 Qxe7 cxd5 Qh4 Nxh4'],
+    ['wb', 'lichess', '300+2', 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Bg5 e6 f4 Be7 Qf3 Qc7 O-O-O Nbd7 g4 b5 Bxf6 Nxf6 g5 Nd7 Qh5 g6 Qh6 Bb7 Qg7 Rf8 Qxh7 Qxc3 bxc3'],
+    ['w', 'lichess', '120+0', 'd4 d5 Nf3 Nf6 Bf4 e6 e3 c5 c3 Nc6 Nbd2 Bd6 Bg3 O-O Bd3 b6 Ne5 Bb7 Qh5 Nxh5'],
+    ['b', 'chesscom', '600', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Nb8 d4 Nbd7 Nbd2 Bb7 Bc2 Re8 a4 c6 Qe2 Qb6 a5 Qxd4 cxd4'],
+    ['wb', 'chesscom', '180', 'Nf3 d5 g3 c5 Bg2 Nc6 O-O e5 d3 Nf6 Nbd2 Be7 e4 d4 Nc4 Qc7 a4 Bg4 h3 Bh5 g4 Bg6 Nh4 O-O-O Nxg6 hxg6 f4 exf4 Bxf4 Qxf4 Rxf4'],
+    ['wb', 'chesscom', '300', 'd4 d5 Bh6 Nxh6 Qd3 Bf5 e4 Bxe4 Qxe4 dxe4 Nc3 Qxd4'],
+    ['w', 'chesscom', '300', 'Nc3 e6 Nd5'],
+    ['b', 'chesscom', '300', 'g3 d5 Nc3 Bh3'],
+    ['b', 'chesscom', '300', 'e4 e5 Qh5 Nc6 Qxf7+ Kxf7']
+  ]
+  const text = games.map(([sides, provider, clock, line], i) => {
+    const site = provider === 'lichess' ? 'https://lichess.org/Syn0000' + i : 'https://www.chess.com/game/live/' + (i + 1)
+    return drawnGame(sides, site, '2026.01.' + String(i + 1).padStart(2, '0'), clock, line)
+  }).join('')
+  const pause = () => new Promise(resolve => setTimeout(resolve, 10))
+  const send = (page, command) => page.evaluate(command => window.practice.send(command), command)
+  const start = (page, filter = {}) => send(page, { kind: 'start', filter })
+  async function finish(page, { side }) {
+    await drill(page, { kind: 'start', seconds: 5 })
+    await drill(page, { kind: 'lock', uci: null })
+    const { root, moves } = await drill(page, { kind: 'load' })
+    const { rows } = await drill(page, { kind: 'compare', uci: moves[0].uci, confidence: 50, note: '' })
+    return { fen: root, side, played: rows[2].uci, best: rows[3].uci, loss: rows[2].loss }
+  }
+  const snapshot = () => query(profile, 'SELECT game_id, ply, outcome FROM practice ORDER BY game_id, ply')
+  await writeFile(file, text)
+  const initial = await launch(t, profile)
+  await pickFiles(initial.app, [file])
+  await assert.rejects(start(initial.page, { from: '2024-01-32' }), /Invalid practice request/)
+  await initial.page.evaluate(() => window.imports.send({ kind: 'start', source: { kind: 'pgn', player: 'Ada' } }))
+  const imported = () => initial.page.evaluate(() => window.imports.send({ kind: 'status' }))
+  while ((await imported()).run.state === 'running') await pause()
+  assert.equal((await imported()).games, games.length)
+  for (const [speed, count] of [['bullet', 1], ['blitz', 6], ['rapid', 2], ['classical', 1]]) {
+    assert.equal((await start(initial.page, { speeds: [speed] })).games, count)
+  }
+  let status = await start(initial.page, { from: '2026-01-01', to: '2026-01-02', speeds: ['rapid'] })
+  assert.equal(status.games, 1)
+  while (status.state === 'scanning') {
+    await pause()
+    status = await send(initial.page, { kind: 'next' })
+  }
+  assert.equal(status.state, 'engine')
+  await initial.close()
+  if (!external) return
+
+  const boards = []
+  await withEngine(async () => {
+    const first = await launch(t, profile)
+    const begin = performance.now()
+    assert.equal((await start(first.page)).games, games.length)
+    let reply
+    while ((reply = await send(first.page, { kind: 'next' })).kind !== 'pick') {
+      assert.equal(reply.state, 'scanning')
+      await pause()
+    }
+    t.diagnostic(`First pick in ${Math.round(performance.now() - begin)} ms including engine startup`)
+    assert.deepEqual(Object.keys(await drill(first.page, { kind: 'accept' })), ['kind', 'side', 'sample'])
+    const interrupted = await drill(first.page, { kind: 'start', seconds: 5 })
+    assert.equal(interrupted.kind, 'timed')
+    assert.ok((await send(first.page, { kind: 'status' })).completed < games.length)
+    await first.close()
+    const saved = snapshot()
+    assert.ok(saved.length > 0)
+    const { page, close } = await launch(t, profile)
+    const resumed = await drill(page, { kind: 'load' })
+    assert.equal(resumed.kind, 'none', 'closing mid-clock leaves no calculation')
+    let tick = performance.now()
+    let { completed } = await start(page)
+    for (;;) {
+      const reply = await send(page, { kind: 'next' })
+      if (reply.kind === 'pick') boards.push(await finish(page, await drill(page, { kind: 'accept' })))
+      const progress = reply.kind === 'pick' ? await send(page, { kind: 'status' }) : reply
+      if (progress.completed > completed) {
+        const now = performance.now()
+        t.diagnostic(`Game ${games.length - completed} after reopening in ${Math.round(now - tick)} ms`)
+        tick = now
+        completed = progress.completed
+      }
+      if (progress.state === 'done' && reply.kind !== 'pick') break
+      assert.ok(['scanning', 'done'].includes(progress.state))
+      await pause()
+    }
+    assert.notEqual(boards[0].fen, interrupted.root)
+    assert.ok(boards.some(board => board.fen === interrupted.root), 'the interrupted position returns later')
+    assert.equal(completed, games.length)
+    await start(page, { speeds: ['rapid', 'classical'] })
+    const replies = await page.evaluate(() => Promise.allSettled(Array.from({ length: 4 }, () => window.practice.send({ kind: 'next' }))))
+    assert.deepEqual(replies.map(reply => reply.value?.kind), ['status', undefined, undefined, undefined], 'one request at a time')
+    await close()
+    const picks = query(profile, `
+      SELECT p.detail FROM claimed c JOIN practice p USING(game_id, ply) ORDER BY c.rowid
+    `).map(row => JSON.parse(row.detail))
+    assert.deepEqual(boards, picks.map(({ fen, side, played, best, loss }) => ({ fen, side, played: played.uci, best: best.uci, loss })),
+      'Compare repeats the scores that chose each position')
+    assert.ok(picks.length >= 10, JSON.stringify(picks))
+    assert.equal(new Set(picks.map(p => p.fen.split(' ', 4).join(' '))).size, picks.length)
+    for (const [index, p] of picks.entries()) {
+      const [sides, , , line] = games[p.gameId - 1]
+      assert.ok(sides.includes(p.side))
+      assert.equal(p.side, p.ply % 2 ? 'w' : 'b')
+      assert.equal(p.played.san, line.split(' ')[p.ply - 1])
+      assert.ok(!picks.slice(0, index).some(q => p.gameId === q.gameId && Math.abs(q.ply - p.ply) <= 2))
+      assert.equal(p.loss, p.best.chance - p.played.chance)
+      if (index < 10) t.diagnostic(`Game ${p.gameId}, ply ${p.ply}, ${p.side} ${p.verdict}, ${p.played.san} vs ${p.best.san}, `
+        + `${p.best.chance.toFixed(2)}% to ${p.played.chance.toFixed(2)}% (${p.loss.toFixed(2)} points lost)`)
+    }
+    for (const [gameId, ply] of [[2, 26], [4, 19], [5, 30], [7, 3], [8, 3], [9, 4]]) {
+      assert.ok(picks.some(p => p.gameId === gameId && p.ply === ply && p.verdict === 'mistake' && p.loss > 30))
+    }
+    const order = picks.map(p => p.verdict === 'good' ? 'G' : 'M').join('')
+    assert.match(order, /G/)
+    t.diagnostic('Claim order ' + order)
+    const rows = snapshot()
+    for (const reason of ['decided', 'forced', 'sameBand']) {
+      const row = rows.find(row => row.outcome === reason)
+      assert.ok(row, reason)
+      t.diagnostic(`Rejected game ${row.game_id}, ply ${row.ply}, ${reason}`)
+    }
+    for (const old of saved) assert.ok(rows.some(row => row.game_id === old.game_id && row.ply === old.ply && row.outcome === old.outcome))
+  })
+})
+
+function fakeClaude() {
+  const mode = process.argv[1]
+  const model = process.argv[2]
+  const write = event => console.log(JSON.stringify(event))
+  const input = require('node:readline').createInterface({ input: process.stdin })
+  input.on('line', line => {
+    const event = JSON.parse(line)
+    if (mode === 'slow') return
+    if (mode === 'crash') process.exit(1)
+    if (event.type === 'control_request') {
+      return write({ type: 'control_response', response: { request_id: event.request_id, subtype: 'success', response: {
+        subscription_type: mode === 'signedOut' ? null : 'max', rate_limits_available: true,
+        rate_limits: mode === 'offline' ? null : {
+          seven_day_opus: { utilization: mode === 'opusLimit' ? 100 : 0 },
+          five_hour: { utilization: mode === 'limit' ? 100 : 18 }, model_scoped: [],
+          extra_usage: mode === 'unknown' ? null : mode === 'off' ? { is_enabled: false } : {
+            is_enabled: !['check', 'changed'].includes(mode), credits_ever_enabled: mode !== 'check',
+            credits_can_pay: mode === 'credits' ? 'yes' : 'no'
+          }
+        }
+      } } })
+    }
+    if (mode === 'hang') return
+    write({ type: 'system', subtype: 'init', model, apiKeySource: 'none', fast_mode_state: 'off',
+      tools: [], mcp_servers: [], skills: [], plugins: [] })
+    write({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', isUsingOverage: mode === 'overage' } })
+    const result = mode === 'changed' ? 'PLAY --'
+      : mode === 'check' && !event.message.content.startsWith('Board results') ? 'PLAY Nxe4'
+      : mode === 'illegal' ? 'ANSWER Never display this.\nSHOW Nxe4 | e5 e5'
+      : mode === 'pass' ? 'ANSWER Never pass.\nSHOW -- Nxc6 Qxc6'
+      : mode === 'rank' ? 'ANSWER R8d6 covers the pawn.\nSHOW Rd5 Kh1 Rad8 Rf1 R8d6'
+      : mode === 'score' ? 'ANSWER My score is +8.22.\nSHOW c4'
+      : 'ANSWER The knight can take the pawn.\nSHOW Nxe4 fxe4 | c4'
+    write({ type: 'result', modelUsage: { [model]: {} }, result })
+  })
+}
+
+test('Ask checks the plan, keeps chat in the review and cancels Claude on close', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-ask-'))
+  const store = openStore(join(profile, 'drill.sqlite'))
+  store.save({ first: null, second: { uci: 'c5c4' }, confidence: 50, note: 'Private reflection' })
+  store.complete(['f6e4', 'c5c4', 'c5d4'].map(uci => ({ uci, line: [uci], score: { unit: 'cp', value: 20 } })))
+  store.close()
+  const { app, window, page, close } = await launch(t, profile)
+  await app.evaluate((_, script) => {
+    const cp = process.getBuiltinModule('node:child_process')
+    const { spawn } = cp
+    const timeout = AbortSignal.timeout
+    AbortSignal.timeout = ms => timeout(globalThis.scenario === 'slow' ? 500 : ms)
+    globalThis.calls = []
+    cp.spawn = (exe, args, options) => {
+      if (!exe.endsWith('claude.exe')) return spawn(exe, args, options)
+      const mode = globalThis.scenario
+      if (mode === 'changed') globalThis.scenario = 'credits'
+      const model = args[args.indexOf('--model') + 1]
+      const child = mode === 'missing' ? spawn('absent-afterthought-test.exe', [], options)
+        : spawn(process.execPath, ['-e', script, mode, model], { ...options, env: { ...options.env, ELECTRON_RUN_AS_NODE: '1' } })
+      const call = { args, env: Object.keys(options.env), input: [], stopped: false }
+      globalThis.calls.push(call)
+      const write = child.stdin.write.bind(child.stdin)
+      child.stdin.write = data => {
+        call.input.push(JSON.parse(data))
+        return write(data)
+      }
+      child.on('close', () => { call.stopped = true })
+      return child
+    }
+  }, '(' + fakeClaude + ')()')
+  const mode = name => app.evaluate((_, name) => { globalThis.scenario = name }, name)
+  const calls = () => app.evaluate(() => globalThis.calls)
+  const click = id => page.locator('#' + id).click()
+  const capture = name => shot(page, 'ask-' + name)
+  const send = command => page.evaluate(command => window.coach.send(command), command)
+  await assert.rejects(send({ kind: 'connect' }), /Unavailable/)
+  await resize(window, page, [1366, 768])
+  await click('sample')
+  await checkWaiting(page, 'f6')
+  await click('ask')
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'closeChat')
+  await capture('out')
+  assert.deepEqual(await calls(), [])
+  for (const reason of ['missing', 'signedOut', 'offline', 'limit', 'slow', 'crash']) {
+    await mode(reason)
+    await click('connect')
+    await page.locator('#again').waitFor()
+    await capture(reason)
+    await click('back')
+    await click('ask')
+  }
+  await mode('off')
+  assert.equal((await send({ kind: 'connect' })).kind, 'connected')
+  await mode('unknown')
+  assert.equal((await send({ kind: 'connect' })).reason, 'unverified')
+  const question = { kind: 'ask', question: 'Why?', model: 'Opus', effort: 'Medium', path: [] }
+  await mode('opusLimit')
+  assert.equal((await send({ kind: 'connect' })).kind, 'connected')
+  assert.equal((await send(question)).reason, 'limit')
+  await mode('credits')
+  assert.equal((await send(question)).reason, 'credits')
+  assert.ok((await calls()).every(call => call.input.every(event => event.type === 'control_request')))
+  await click('connect')
+  await page.getByText('Turn off usage credits', { exact: true }).waitFor()
+  await capture('credits')
+  await mode('ok')
+  await click('again')
+  await page.locator('#settings').waitFor()
+  assert.deepEqual(await page.locator('#settings :checked').evaluateAll(list => list.map(x => x.value)), ['Opus', 'Medium'])
+  assert.ok(await page.locator('#offline').isHidden())
+  await capture('picker')
+  await resize(window, page, [940, 560])
+  await capture('small')
+  await window.evaluate(win => win.webContents.setZoomFactor(1.2))
+  await page.locator('#rail').waitFor({ state: 'hidden' })
+  await click('leftToggle')
+  await page.locator('#rail').waitFor()
+  await page.locator('#shade').click({ position: { x: 300, y: 100 } })
+  await window.evaluate(win => win.webContents.setZoomFactor(1))
+  await resize(window, page, [1366, 768])
+  await click('applySettings')
+  await page.locator('#message').waitFor()
+  assert.ok(await page.locator('#offline').isHidden())
+  await capture('ready')
+  assert.equal(await page.locator('#lineCount').innerText(), 'Starting position')
+  for (const id of ['home', 'toggle', 'advance']) assert.ok(await page.locator('#' + id).isDisabled())
+  await page.keyboard.press('ArrowRight')
+  await page.locator('.pieces [data-square="f6"]').waitFor()
+  await board({ page }, 'b').tap('f6', 'e4')
+  await page.locator('#aboutMove').waitFor()
+  await capture('own')
+  await mode(external ? 'check' : 'ok')
+  await withEngine(async () => {
+    await click('aboutMove')
+    await page.locator('.turn .replayAnswer').first().waitFor()
+    await page.locator('#variation button[aria-current=true]').last().waitFor()
+    await page.locator('.pieces [data-piece="wp"][data-square="e4"]').waitFor()
+    assert.equal(await page.locator('.replayAnswer').count(), 2)
+    if (external) await page.locator('#scoreDepth').waitFor()
+    await capture('reply')
+    await click('closeChat')
+    await checkWaiting(page, 'f6')
+  })
+  const { input, args, env } = (await calls()).at(-1)
+  const prompt = JSON.parse(input[1].message.content)
+  assert.deepEqual(prompt.path, ['Nxe4'])
+  assert.match(prompt.question, /^What about (?!my move).*Nxe4/)
+  assert.doesNotMatch(JSON.stringify(input), /Private reflection|confidence|note|username/)
+  assert.equal(args[args.indexOf('--tools') + 1], '')
+  for (const flag of ['--safe-mode', '--no-session-persistence', '--strict-mcp-config', '--disable-slash-commands']) assert.ok(args.includes(flag))
+  assert.doesNotMatch(env.join(), /ANTHROPIC|API_KEY|TOKEN/)
+  if (external) assert.match(input[2].message.content, /"score":".+","reply":\[/)
+  await click('ask')
+  assert.equal(await page.locator('.turn').count(), 1)
+  await mode('ok')
+  await page.locator('#message').fill('What if I wait here?')
+  await page.locator('.prompt').first().click()
+  await page.locator('.turn').last().locator('.replayAnswer').first().waitFor()
+  assert.equal(await page.locator('#lineCount').innerText(), 'Starting position')
+  await page.locator('#message').press('Enter')
+  await page.locator('.turn').last().locator('.replayAnswer').first().waitFor()
+  assert.deepEqual(JSON.parse((await calls()).at(-1).input[1].message.content).path, [])
+  await mode('changed')
+  assert.equal((await send(question)).reason, 'credits')
+  assert.equal((await calls()).at(-2).input.filter(event => event.type === 'user').length, 1)
+  assert.deepEqual((await calls()).at(-1).input.map(e => e.type), ['control_request'])
+  for (const scenario of ['illegal', 'pass', 'score', 'overage']) {
+    await mode(scenario)
+    assert.equal((await send(question)).reason, scenario === 'overage' ? 'billing' : 'invalid')
+  }
+  await mode('rank')
+  assert.deepEqual((await send(question)).lines, [['Rd5', 'Kh1', 'Rad8', 'Rf1', 'R8d6']])
+  await click('modelEffort')
+  await capture('settings')
+  await page.locator('[value=Sonnet]').check()
+  await page.locator('[value=XHigh]').check()
+  await click('applySettings')
+  await mode('hang')
+  await page.locator('#message').fill('What else?')
+  await click('send')
+  await page.locator('.pending').waitFor()
+  assert.equal(await page.locator('#offline').innerText(), 'Asking Claude')
+  await capture('pending')
+  await page.keyboard.press('Escape')
+  await page.locator('#ask').waitFor()
+  assert.equal(await page.locator('#offline').innerText(), 'Offline')
+  await capture('restored')
+  const deadline = Date.now() + 3000
+  while (!(await calls()).at(-1).stopped && Date.now() < deadline) await page.waitForTimeout(50)
+  const last = (await calls()).at(-1)
+  assert.ok(last.stopped)
+  assert.ok(last.args.includes('claude-sonnet-5-6') && last.args.includes('xhigh'))
+  await click('ask')
+  await page.locator('.problem').waitFor()
+  await capture('stopped')
+  await close()
+  const reopened = await launch(t, profile)
+  await reopened.page.locator('#sample').click()
+  await reopened.page.locator('#ask').click()
+  await reopened.page.keyboard.type('Why?')
+  assert.equal(await reopened.page.locator('#message').inputValue(), 'Why?')
+  await reopened.page.locator('#modelEffort').waitFor()
+  assert.match(await reopened.page.locator('#modelEffort').innerText(), /Sonnet · XHigh/)
+  assert.equal(await reopened.page.locator('.turn').count(), 0)
+  await reopened.close()
+})

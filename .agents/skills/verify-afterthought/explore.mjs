@@ -50,6 +50,7 @@ async function act(app, page, line) {
     case 'note': return page.getByRole('textbox', { name: 'Reasoning' }).fill(name)
     case 'source': return page.getByRole('radio', { name, exact: true }).check()
     case 'username': return page.getByRole('textbox', { name: /username$/ }).fill(name)
+    case 'player': return page.getByRole('textbox', { name: 'Your name in the files' }).fill(name)
     case 'pgn':
       await app.evaluate(({ dialog }, file) => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
@@ -66,9 +67,11 @@ async function act(app, page, line) {
         throw Error('Use tap <square> or drag <from> <to>')
       }
       const box = await page.getByRole('group', { name: 'Chessboard' }).boundingBox()
+      const white = await page.locator('#surface').getAttribute('data-side') === 'w'
+      const flip = index => white ? index : 7 - index
       const point = s => [
-        box.x + box.width * ('hgfedcba'.indexOf(s[0]) + .5) / 8,
-        box.y + box.height * (Number(s[1]) - .5) / 8
+        box.x + box.width * (flip('abcdefgh'.indexOf(s[0])) + .5) / 8,
+        box.y + box.height * (flip(8 - s[1]) + .5) / 8
       ]
       if (verb === 'tap') return page.mouse.click(...point(args[0]))
       await page.mouse.move(...point(args[0]))
@@ -80,7 +83,7 @@ async function act(app, page, line) {
       }
       return
     }
-    default: throw Error('Choose look, click, scrub, reasoning, note, source, username, pgn, key, tap, drag, engine, reopen or quit')
+    default: throw Error('Choose look, click, scrub, reasoning, note, source, username, player, pgn, key, tap, drag, engine, reopen or quit')
   }
 }
 

@@ -1,0 +1,38 @@
+import type { Choices, Move } from './drill'
+import { replay } from './position'
+import { goodEnough, mateInOne, winningChance, type Evaluation, type Score } from './practice'
+
+type Grade = 'best' | 'good' | 'miss'
+type Row = { uci: string; san: string; steps: Move[]; score: string | null; grade: Grade | null; loss: number }
+
+export function whiteScore({ unit, value }: Score, side: 'w' | 'b') {
+  const white = side === 'w' ? value : -value
+  return unit === 'mate' ? '#' + white : (white > 0 ? '+' : '') + (white / 100).toFixed(2)
+}
+
+export function reviewRows(root: string, side: 'w' | 'b', { first, second }: Choices, played: string, analysis: Evaluation[]) {
+  const [best] = analysis
+  if (!best) throw Error('Missing analysis')
+  const top = winningChance(best.score)
+  const row = (uci: string): Row => {
+    const found = analysis.find(evaluation => evaluation.uci === uci)
+    if (!found) throw Error('Missing evaluation')
+    const chance = winningChance(found.score)
+    const steps = replay(root, found.line)
+    const san = steps[0]!.san
+    const good = mateInOne(best.score) ? san.endsWith('#') : goodEnough(top, chance)
+    return {
+      uci, san, steps, score: whiteScore(found.score, side), loss: top - chance,
+      grade: uci === best.uci ? 'best' : good ? 'good' : 'miss'
+    }
+  }
+  return { rows: [first && row(first.uci), row(second.uci), row(played), row(best.uci)] }
+}
+
+export function failedRows(root: string, { first, second }: Choices, played: string) {
+  const row = (uci: string): Row => {
+    const steps = replay(root, [uci])
+    return { uci, san: steps[0]!.san, steps, score: null, grade: null, loss: 0 }
+  }
+  return { rows: [first && row(first.uci), row(second.uci), row(played)] }
+}

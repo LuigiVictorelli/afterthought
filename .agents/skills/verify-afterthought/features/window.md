@@ -2,13 +2,9 @@
 
 The player opens Afterthought, plays one synthetic drill, compares both moves, reopens the saved review and imports games.
 
-## Sub-features
+## Review questions
 
-One offline window, a timed move, untimed reconsideration, saved choices, engine recovery, game imports and clean shutdown.
-
-## How to get to it (user POV)
-
-Open the extracted `Afterthought.exe`. For a private playtest, use [Explore](../SKILL.md#explore) so the window opens with a disposable profile. A normal launch can reopen an existing attempt or focus the window already using that profile. Close with Alt+F4. Closing as soon as the title bar appears is a separate manual check.
+The window test substitutes a fake Claude process. Check subscription refusal, enabled but unspendable credits, a tried move, line playback, cancellation and settings after restart. The header hides Offline in chat, shows Asking Claude while waiting and restores Offline on close when no import is running. With the verified engine, Claude also requests a local board check. No real account is needed.
 
 ## Driving it with Playwright
 
@@ -20,24 +16,30 @@ The page must stay at `afterthought://app/` with its stylesheet loaded and no No
 
 ## Play and recover
 
-Try the timed capture from f6 to e4 by clicking, then by dragging in a fresh drill. The knight should land on e4 and stay there for about half a second. Check that the clock stops and a second move has no effect. The board should stay in place. When the question appears, the knight should be back on f6 and the white pawn on e4, with no marks or motion.
+The tests play the timed move by clicking and by dragging, and check that the capture holds before the board resets. The laptop run rejects an illegal move, changes and replays the calculated move, and blocks saving once. The move, rating and note must survive.
 
-On the laptop, the test selects **12s**, tries an illegal move and drags a legal one. Check that the calculation view gives no hint of the first move. Pick a second move and **100%**, then choose **Change**. The move and rating clear and **Compare** becomes disabled. Play again, select **0%** and add a note. The test blocks saving once. Check that the move, rating and note survive, then compare again.
+After each comparison and reopening, check that the starting position waits with no selected row or playback controls.
 
 - Without an engine, expect saved choices and **Analyze again**. Reopening keeps that prompt.
-- With `AFTERTHOUGHT_VERIFY_ENGINE` set, check all four replay rows, the **Best** line and **Reset board**. Reopen without Stockfish and check that the completed review survives.
+- With `AFTERTHOUGHT_VERIFY_ENGINE` set, check all four replay rows, the **Best** line and **Starting position**. Reopen without Stockfish and check that the completed review survives.
 
-In both runs, choose **Retry** to clear that attempt. On desktop, resize with the keyboard and by dragging. Select **5s** before **Start**. Hold a piece over a legal target until calculation appears, then release. Expect **No timed move** after comparing without the engine. Reopen and check the board size and saved choices.
+In both runs, choose **Retry** to clear that attempt. On desktop, resize with the keyboard and by dragging. Select **5s** before **Start**. Hold a piece over a legal target until calculation appears, then release. Expect **No move** after comparing without the engine. Reopen and check the board size and saved choices.
 
 The live run restores Stockfish for this last launch. Choose **Analyze again** to keep the attempt. The test blocks saving the result once. Check the storage error, then choose **Analyze again** and expect scores with **Intuitive** still disabled. **Retry** would delete the attempt.
 
+A separate test writes saved analysis to a new profile and reopens it without an engine. Expect the opposite sign on every pawn and mate score, an unsigned `0.00`, the sign key above the rows and an unchanged `drill.sqlite`. The live run compares each shown score with its saved one.
+
 ## Import games
 
-The test opens **Import Games** in a new profile and checks that `games.sqlite` did not exist before. It rejects a malformed username, reports a missing player, and cancels the file picker once. Then it imports two synthetic files with 1,507 records. Check the totals, the six skip reasons and the file that ended mid-game. It repairs that file and chooses **Retry import**. Expect one new game and the rest counted as already saved.
+The test uses a new profile. It covers rejected names, a canceled picker, skip reasons and saved sides, a file that ends mid-game, and **Retry import** after a relaunch. With a stalled Lichess fixture it also covers play during an import, closing mid-import and a locked library.
 
-A Lichess fixture then sends two games and stays open. The test returns to the drill, locks a timed move and checks that the import still runs. It closes the window during the import and expects exit code zero. After reopening, expect **Import stopped** and no request until **Retry import**. The test also locks the library once. Check the storage error, then a successful import.
+The test replaces only the native picker and wraps the worker to send requests to loopback. The app has no setting for either. `test/import.test.mjs` covers provider routes, pauses after 429, damaged responses, idle timeouts, record limits, rematches, player identity, copies from both sides, refused library versions and a crash during a batch.
 
-The test replaces only the native picker and wraps the worker to send requests to loopback. The app has no setting for either. `test/import.test.mjs` covers provider routes, pauses after 429, damaged responses, idle timeouts, record limits, rematches and a crash during a batch.
+## Practice positions
+
+Only the extracted app runs the scan test, through the sandboxed practice API. Separate window checks play through Choose games, promotion, draft recovery, comparison, replay and clearing.
+
+With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and the remaining time for each game after reopening.
 
 ## Gotchas
 
