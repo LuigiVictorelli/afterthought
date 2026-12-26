@@ -109,8 +109,9 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   `)
   const pendingByRank = findPending(shuffled)
   function pending(selection: ReturnType<typeof params>) {
-    const first = pendingFront.get(selection)
-    if (first) return first
+    return pendingFront.get(selection) ?? pendingTail(selection)
+  }
+  function pendingTail(selection: ReturnType<typeof params>) {
     const best = tail.get(selection)
     return best?.total === pendingLimit ? pendingByRank.get(selection) : best
   }
@@ -153,7 +154,13 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   `)
   const byRank = first(ranked)
   const byOutcome = first(sparse)
-  const reserve = db.prepare(`SELECT p.position, s.rank, g.id FROM ${ranked} ${eligible} AND p.priority >= 0 ORDER BY s.rank`)
+  const narrow = `json_each(:ids) j CROSS JOIN shuffle s ON s.game_id = j.value
+    CROSS JOIN game g INDEXED BY game_progress ON g.id = s.game_id
+    CROSS JOIN practice p INDEXED BY practice_outcome ON p.game_id = g.id`
+  const byId = first(narrow)
+  const reserve = (source: string) => db.prepare(`SELECT p.position, s.rank, g.id FROM ${source} ${eligible} AND p.priority >= 0 ORDER BY s.rank`)
+  const rankedReserve = reserve(ranked)
+  const narrowReserve = reserve(narrow)
   const arrivals = `SELECT g.id FROM ${shuffled} WHERE s.rank = -1 AND ${matches}`
   const unranked = db.prepare(arrivals + ' LIMIT 1')
   const deal = db.prepare(`
@@ -203,10 +210,10 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     (SELECT count(*) FROM attempt WHERE finished = ?) done,
     (SELECT count(*) FROM attempt WHERE finished IS NOT NULL AND analysis IS NULL) unanalyzed
   `)
-  function reserveRank(filter: Filter, outcome: 'good' | 'mistake', limit: number, through: number, distinctGames = true) {
+  function reserveRank(filter: Filter, outcome: 'good' | 'mistake', limit: number, range: { through: number; ids?: string }, distinctGames = true) {
     const positions = new Set<string>()
     const games = new Set<number>()
-    for (const row of reserve.iterate({ ...params(filter), outcome, through })) {
+    for (const row of (range.ids ? narrowReserve : rankedReserve).iterate({ ...params(filter), outcome, ...range })) {
       positions.add(String(row.position))
       games.add(Number(row.id))
       if (positions.size >= limit && (!distinctGames || games.size >= limit)) return Number(row.rank)
@@ -219,10 +226,28 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     if (!unranked.get(selection)) return
     const next = pending(selection)
     const floor = next ? Number(next.rank) : Math.max(
-      reserveRank(filter, 'mistake', 4, Infinity) ?? 0, reserveRank(filter, 'good', 2, Infinity) ?? 0)
+      reserveRank(filter, 'mistake', 4, { through: Infinity }) ?? 0, reserveRank(filter, 'good', 2, { through: Infinity }) ?? 0)
     deal.run({ ...selection, floor, ceiling: Math.floor(floor) + 1 })
   }
-  const explored = (filter: Filter) => Number(pending(params(filter))?.rank ?? Infinity)
+  // After a rank prefix miss, a small filter can share its entire set of games
+  // across both outcomes. Never restrict the search to a partial set.
+  const small = db.prepare(`
+    SELECT json_group_array(id) ids, min(rank) FILTER (WHERE unchecked) AS through FROM (
+      SELECT g.id, s.rank, g.scanned != g.user_sides AS unchecked
+      FROM game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id
+      WHERE s.rank >= 0 AND ${matches} LIMIT 17
+    ) HAVING count(*) <= 16
+  `)
+  function explored(filter: Filter) {
+    const selection = params(filter)
+    const front = pendingFront.get(selection)
+    if (front) return { through: Number(front.rank) }
+    if (filter.from || filter.to || filter.speeds) {
+      const row = small.get(selection)
+      if (row) return { through: Number(row.through ?? Infinity), ids: String(row.ids) }
+    }
+    return { through: Number(pendingTail(selection)?.rank ?? Infinity) }
+  }
 
   function restore(row: Record<string, SQLOutputValue> | undefined): SavedAttempt | null {
     if (!row) return null
@@ -258,8 +283,8 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     },
     stocked(filter: Filter) {
       order(filter)
-      const through = explored(filter)
-      return reserveRank(filter, 'mistake', 4, through) !== null && reserveRank(filter, 'good', 2, through) !== null
+      const range = explored(filter)
+      return reserveRank(filter, 'mistake', 4, range) !== null && reserveRank(filter, 'good', 2, range) !== null
     },
     progress(filter: Filter) {
       const row = progress.get(params(filter))
@@ -289,10 +314,11 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     claim(filter: Filter, scanning = false): PickPosition | null {
       return transaction(() => {
         order(filter)
-        const through = scanning ? explored(filter) : Infinity
-        const boundary = through === Infinity ? prefix.get()?.rank : undefined
+        const range = scanning ? explored(filter) : { through: Infinity }
+        const boundary = range.through === Infinity ? prefix.get()?.rank : undefined
         const find = (outcome: 'good' | 'mistake', minimum = 0) => {
-          const args = { ...params(filter), outcome, through, minimum }
+          const args = { ...params(filter), outcome, ...range, minimum }
+          if (range.ids) return byId.get(args)
           if (boundary === undefined) return byRank.get(args)
           return byRank.get({ ...args, through: boundary }) ?? (useShuffle.get(outcome) ? byRank : byOutcome).get(args)
         }
@@ -305,7 +331,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
         } else if (interrupted.get()) {
           row = mistake ?? good
         } else if (scanning) {
-          if (!mistake || reserveRank(filter, 'mistake', 4, through, false) === null) return null
+          if (!mistake || reserveRank(filter, 'mistake', 4, range, false) === null) return null
         } else if (!mistake && recent[0] === 'mistake' && recent[1] === 'mistake') {
           row = good
         }
