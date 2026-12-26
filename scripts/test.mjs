@@ -59,7 +59,8 @@ export async function runTests(executable) {
 
   // Overlap unit tests with the longer ZIP playthroughs. Live Stockfish needs the full ZIP timeout.
   const unitsWithZip = process.argv.includes('--packaging') && !env.AFTERTHOUGHT_VERIFY_ENGINE
-  env.AFTERTHOUGHT_WINDOW_TESTS = !executable && unitsWithZip ? 'startup' : 'full'
+  const startupOnly = !executable && (unitsWithZip || process.argv.includes('--startup-only'))
+  env.AFTERTHOUGHT_WINDOW_TESTS = startupOnly ? 'startup' : 'full'
 
   async function run(label, args) {
     const child = spawn(process.execPath, args, { env, stdio: 'inherit' })
