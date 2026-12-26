@@ -57,6 +57,10 @@ export async function runTests(executable) {
   const root = mkdtempSync(join(tmpdir(), 'afterthought-tests-'))
   const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
 
+  // Verification exercises the same bundles in the ZIP. Keep both playthroughs for live engine checks.
+  env.AFTERTHOUGHT_WINDOW_TESTS = !executable && process.argv.includes('--packaging') && !env.AFTERTHOUGHT_VERIFY_ENGINE
+    ? 'startup' : 'full'
+
   async function run(label, args) {
     const child = spawn(process.execPath, args, { env, stdio: 'inherit' })
     let timedOut = false
