@@ -85,7 +85,8 @@ input:focus-visible,
 }
 
 /* Chromium can leave animated descendants inert after their ancestor unlocks. */
-[inert] * {
+[inert] *,
+.locked :not(#comparing) {
   interactivity: inert;
 }
 
@@ -1636,6 +1637,22 @@ progress:indeterminate::before {
 @keyframes progressSweep {
   from { transform: translateX(-100%); }
   to { transform: translateX(100%); }
+}
+
+@media (forced-colors: active) {
+  progress {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+
+  progress::-webkit-progress-value {
+    background: CanvasText;
+  }
+
+  progress:indeterminate::before {
+    background: linear-gradient(90deg, Canvas 10%, CanvasText, Canvas 90%);
+  }
 }
 
 .totals {

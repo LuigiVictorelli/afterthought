@@ -1301,9 +1301,8 @@ for (const [screen, half] of [['import', true], ['import'], ['search', true], ['
     const exposed = nodes.filter(node => !node.ignored)
     assert.deepEqual(exposed.filter(node => node.role.value === 'progressbar').map(node => node.name.value), [name])
     if (screen === 'compare') {
-      assert.ok(!exposed.some(node => node.name?.value === 'Reasoning'), 'The rest of the panel stays locked')
-      await page.locator('#thoughts summary').focus()
-      assert.ok(await page.locator('#thoughts summary').evaluate(el => el !== document.activeElement))
+      const focusable = exposed.filter(node => node.properties?.some(({ name, value }) => name === 'focusable' && value.value))
+      assert.deepEqual(focusable.map(node => node.role.value), ['RootWebArea'], 'Every control stays locked')
     }
 
     for (const colorScheme of ['light', 'dark']) {
