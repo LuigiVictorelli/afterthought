@@ -272,6 +272,7 @@ async function reopen() {
 }
 
 async function openPosition(kind, autostart) {
+  cancelSeek()
   $('app').inert = true
   let state
   try {

@@ -949,12 +949,23 @@ playthrough('practice', 'an edit made while the library is locked saves by itsel
 playthrough('practice', 'opening the sample while the library is locked returns to the unsaved draft at once', async t => {
   const { app, page, close, db, saved, waitUntilSaved } = await calculateImported(t, 'afterthought-locked-sample-')
   await app.evaluate(({ ipcMain }) => {
-    const answer = ipcMain._invokeHandlers.get('drill')
-    ipcMain.removeHandler('drill')
-    ipcMain.handle('drill', async (event, command) => {
-      const reply = await answer(event, command)
-      if (command.kind === 'sample') await new Promise(resolve => setTimeout(resolve, 300))
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+    const wrap = (channel, change) => {
+      const answer = ipcMain._invokeHandlers.get(channel)
+      ipcMain.removeHandler(channel)
+      ipcMain.handle(channel, async (event, command) => change(command, () => answer(event, command)))
+    }
+    wrap('drill', async ({ kind }, answer) => {
+      const reply = await answer()
+      if (kind === 'sample') await delay(600)
       return reply
+    })
+    // Offer a saved comparison whose reply arrives while the sample is opening.
+    wrap('practice', async ({ kind }, answer) => {
+      if (kind === 'facets') return { ...await answer(), unanalyzed: 1 }
+      if (kind !== 'unanalyzed') return answer()
+      await delay(300)
+      return { kind: 'pick' }
     })
   })
   await page.locator('#scale button').last().click()
@@ -963,7 +974,9 @@ playthrough('practice', 'opening the sample while the library is locked returns 
   await page.locator('#unsaved').waitFor()
   await page.locator('#library').click()
   const review = await page.locator('.stages .step').last().boundingBox()
+  await page.locator('#unanalyzed').click()
   await page.locator('#sample').click()
+  await sleep(400)
   // Compare must not start behind a reply that makes the draft editable again.
   await page.mouse.click(review.x + review.width / 2, review.y + review.height / 2)
   // A failed save takes two seconds, so a reply that waits for one misses this limit.
