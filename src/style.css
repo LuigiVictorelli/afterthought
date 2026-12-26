@@ -662,6 +662,23 @@ figcaption {
   background: #393327;
 }
 
+main:has(.chatting) #promotion {
+  inset: -31px 0 0;
+  align-items: flex-start;
+  background: none;
+  --panel: #303030;
+}
+
+main:has(.chatting) #promotion button {
+  flex: 1;
+  height: 28px;
+  outline-offset: 0;
+}
+
+main:has(.chatting):has(#promotion) figcaption {
+  visibility: hidden;
+}
+
 #ring {
   display: none;
   position: absolute;

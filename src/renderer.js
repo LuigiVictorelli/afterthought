@@ -502,6 +502,7 @@ $('analyze').onclick = async () => {
 const surroundings = [$('rail'), document.querySelector('header'), $('panel'), grip]
 
 function openPanel(id) {
+  closePromotion()
   snapshot = null
   $('snapshot').hidden = true
   for (const stage of stages) $(stage).hidden = stage !== id
