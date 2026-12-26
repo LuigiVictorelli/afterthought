@@ -966,26 +966,68 @@ test('a copy without a round cannot change either of two possible rematches', as
   assert.deepEqual(readTable(linked).map(row => row.user_sides), [2, 2, 1])
 })
 
-test('a plain copy never adds a game to three rematches, whatever the import order', async t => {
-  const orders = items => items.length < 2 ? [items]
-    : items.flatMap((item, i) => orders(items.toSpliced(i, 1)).map(rest => [item, ...rest]))
-  const rematches = [['Ada', pgn({ Round: '1' })], ['Ada', pgn({ Round: '2' })], ['Bo', pgn({ Round: '3' })]]
-  for (const player of ['Ada', 'Bo']) {
-    for (const order of orders([...rematches, [player, pgn()]])) {
+const orders = items => items.length < 2 ? [items]
+  : items.flatMap((item, i) => orders(items.toSpliced(i, 1)).map(rest => [item, ...rest]))
+const outline = dir => readTable(dir)
+  .map(row => [row.round, row.time_control, row.provider_id, row.user_sides].map(value => value ?? '-').join(' ')).sort()
+
+test('copies of one game give the same games and sides in every import order', async t => {
+  const [Ada, Bo] = ['Ada', 'Bo'].map(player => tags => [player, pgn(tags)])
+  const Link = chesscomUrl(1)
+  for (const [copies, expected] of [
+    [[Ada({ Round: '1' }), Ada({ Round: '2' }), Bo({ Round: '3' }), Ada()], ['1 - - 1', '2 - - 1', '3 - - 2']],
+    [[Ada({ Round: '1' }), Ada({ Round: '2' }), Bo({ Round: '3' }), Bo()], ['1 - - 1', '2 - - 1', '3 - - 2']],
+    [[Ada({ Round: '1' }), Ada({ Round: '2' }), Bo()], ['- - - 2', '1 - - 1', '2 - - 1']],
+    [[Ada({ Round: '1' }), Ada({ Round: '2' }), Ada({ TimeControl: '60' })], ['- 60 - 1', '1 - - 1', '2 - - 1']],
+    [[Ada({ Round: '1' }), Ada({ Round: '2' }), Ada({ Link })], ['- - chesscom:live:1 1', '1 - - 1', '2 - - 1']],
+    [[Ada({ Round: '1' }), Bo(), Ada({ Link })], ['1 - chesscom:live:1 3']],
+    [[Ada({ Link, Black: '?' }), Ada({ Link }), Bo({ Round: '1' }), Bo({ Round: '2' })],
+      ['- - chesscom:live:1 1', '1 - - 2', '2 - - 2']]
+  ]) {
+    for (const order of orders(copies)) {
       const dir = await profile(t)
       for (const [name, text] of order) await importAs(t, dir, name, text)
-      assert.deepEqual(readTable(dir).map(row => row.round).sort(), ['1', '2', '3'],
-        order.map(([name, text]) => name + ' ' + /Round "(.)"/.exec(text)[1]).join(', '))
+      assert.deepEqual(outline(dir), expected, order.map(([name, text]) => name + text).join(''))
     }
   }
 })
 
-test('an exact copy still adds its side when another rematch has that side', async t => {
+test('practice follows its side when a later rematch separates two copies', async t => {
+  const dir = await profile(t)
+  await importAs(t, dir, 'Ada', pgn({ Round: '1' }))
+  await importAs(t, dir, 'Bo', pgn())
+  const db = new DatabaseSync(join(dir, 'games.sqlite'))
+  try {
+    db.exec(`INSERT INTO practice VALUES (1, 1, 'white', 'mistake', 20, NULL), (1, 2, 'black', 'mistake', 20, NULL);
+      INSERT INTO claimed VALUES ('black', 1, 2, 'mistake'); INSERT INTO attempt(position, changed) VALUES ('black', 1);
+      UPDATE game SET scanned = 3`)
+    await importAs(t, dir, 'Ada', pgn({ Round: '2' }))
+    const rows = db.prepare(`SELECT g.round, g.user_sides, g.scanned, p.position, c.position AS claimed
+      FROM game g LEFT JOIN practice p ON p.game_id = g.id LEFT JOIN claimed c ON c.game_id = g.id ORDER BY g.round`).all()
+    assert.deepEqual(rows.map(row => Object.values(row)), [[null, 2, 2, 'black', 'black'], ['1', 1, 1, 'white', null], ['2', 1, 0, null, null]])
+    assert.equal(db.prepare('SELECT count(*) AS games FROM shuffle').get().games, 3)
+    assert.equal(db.prepare('SELECT count(*) AS attempts FROM attempt').get().attempts, 1)
+  } finally { db.close() }
+})
+
+test('upgrading version 5 leaves every saved game alone', async t => {
+  const dir = await profile(t)
+  await importAs(t, dir, 'Ada', pgn({ Round: '1' }) + pgn({ Round: '2' }))
+  const saved = readTable(dir)
+  const file = join(dir, 'games.sqlite')
+  const db = new DatabaseSync(file)
+  db.exec('DROP TABLE copy; PRAGMA user_version = 5')
+  db.close()
+  openLibrary(file).close()
+  assert.deepEqual([readTable(dir), readTable(dir, 'copy')], [saved, []])
+})
+
+test('a plain copy leaves other rematches alone when one already has its side', async t => {
   const dir = await profile(t)
   await importAs(t, dir, 'Ada', pgn({ Round: '1' }) + pgn({ Round: '2' }))
   await importAs(t, dir, 'Bo', pgn())
   await importAs(t, dir, 'Ada', pgn())
-  assert.deepEqual(readTable(dir).map(row => [row.round, row.user_sides]), [['1', 1], ['2', 1], [null, 3]])
+  assert.deepEqual(outline(dir), ['- - - 2', '1 - - 1', '2 - - 1'])
 })
 
 test('a new game ID cannot be assigned to an arbitrary rematch', async t => {

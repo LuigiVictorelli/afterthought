@@ -312,6 +312,14 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       db.prepare('UPDATE claimed SET game_id = ? WHERE game_id = ?').run(id, copy)
       db.prepare('UPDATE game SET scanned = scanned | (SELECT scanned FROM game WHERE id = ?) WHERE id = ?').run(copy, id)
     },
+    moveSide(from: number, to: number, side: number) {
+      const ply = side % 2
+      db.prepare('UPDATE OR IGNORE practice SET game_id = ? WHERE game_id = ? AND ply % 2 = ?').run(to, from, ply)
+      db.prepare('DELETE FROM practice WHERE game_id = ? AND ply % 2 = ?').run(from, ply)
+      db.prepare('UPDATE claimed SET game_id = ? WHERE game_id = ? AND ply % 2 = ?').run(to, from, ply)
+      db.prepare('UPDATE game SET scanned = scanned | (SELECT scanned & ? FROM game WHERE id = ?) WHERE id = ?').run(side, from, to)
+      db.prepare('UPDATE game SET scanned = scanned & ~? WHERE id = ?').run(side, from)
+    },
     claim(filter: Filter, scanning = false): PickPosition | null {
       return transaction(() => {
         order(filter)
