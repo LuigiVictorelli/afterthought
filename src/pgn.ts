@@ -246,9 +246,8 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
 
 const canonicalSan = /^(?:O-O(?:-O)?|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8])$/
 
-function replay(moves: string[]) {
+function replay(moves: string[], text: string) {
   const chess = new Chess()
-  const text = moves.join(' ')
   try {
     chess.loadPgn(text, { strict: true })
     if (moves.every(move => canonicalSan.test(move))) return { chess, moves: text }
@@ -268,6 +267,37 @@ function replay(moves: string[]) {
   })
   if (guessed) return null
   return { chess, moves: played.join(' ').replace(/[+#]/g, '') }
+}
+
+export class MainlineCache {
+  private previous = new Set<string>()
+  private current = new Set<string>()
+
+  beginImport() {
+    // Keep the previous prefix available even when a long export starts with new games.
+    this.previous = this.current
+    this.current = new Set()
+  }
+
+  validate(moves: string[], marker: string, claimedWinner: Claims['winner']) {
+    const winner = results.get(marker)
+    if (winner === undefined) return 'unfinished'
+    if (!moves.length) return 'noMoves'
+    const text = moves.join(' ')
+    const key = text.length <= 2048 ? [text, marker].join(' ') : null
+    let normalized = text
+    if (!key || (!this.current.has(key) && !this.previous.has(key))) {
+      const played = replay(moves, text)
+      if (!played) return 'illegal'
+      const { chess } = played
+      const forced = chess.isCheckmate() ? (chess.turn() === 'w' ? 'black' : 'white') : chess.isStalemate() ? null : winner
+      if (winner !== forced) return 'resultConflict'
+      normalized = played.moves
+    }
+    if (claimedWinner !== undefined && claimedWinner !== winner) return 'resultConflict'
+    if (key && normalized === text && this.current.size < 512) this.current.add(key)
+    return { moves: normalized }
+  }
 }
 
 export function providerId(url: string | undefined) {
@@ -315,7 +345,7 @@ function identify({ player, accounts }: Claims, names: Names) {
   return { white: white[0] ?? '?', black: black[0] ?? '?', sides }
 }
 
-export function readGame(pgn: string, claims: Claims): Game | Skip {
+export function readGame(pgn: string, claims: Claims, lines = new MainlineCache()): Game | Skip {
   if (pgn.length > recordLimit) return 'oversized'
   const header = readTags(pgn)
   if (!header) {
@@ -335,14 +365,8 @@ export function readGame(pgn: string, claims: Claims): Game | Skip {
   const declared = known(tags.get('result'))
   if (!marker) return declared === '*' ? 'unfinished' : 'cutOff'
   if (declared && declared !== marker) return 'resultConflict'
-  const winner = results.get(marker)
-  if (winner === undefined) return 'unfinished'
-  if (!moves.length) return 'noMoves'
-  const played = replay(moves)
-  if (!played) return 'illegal'
-  const { chess } = played
-  const forced = chess.isCheckmate() ? (chess.turn() === 'w' ? 'black' : 'white') : chess.isStalemate() ? null : winner
-  if (winner !== forced || (claims.winner !== undefined && claims.winner !== winner)) return 'resultConflict'
+  const played = lines.validate(moves, marker, claims.winner)
+  if (typeof played === 'string') return played
 
   const identity = identify(claims, names)
   if (typeof identity === 'string') return identity

@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import { setImmediate as yieldToMessages } from 'node:timers/promises'
 import { skips, type Failure, type Provider, type Run, type Skip, type Source, type Status, type Unit } from './import'
 import type { Library } from './library'
-import { oversized, providerId, readGame, readLines, splitGames, type Claims, type Game } from './pgn'
+import { MainlineCache, oversized, providerId, readGame, readLines, splitGames, type Claims, type Game } from './pgn'
 
 export type Network = {
   fetch: typeof fetch
@@ -49,7 +49,7 @@ function save(write: () => void) {
 const accountNames = (...values: unknown[]) =>
   values.filter((name): name is string => typeof name === 'string' && /[\p{L}\p{N}]/u.test(name))
 
-function readChesscom(value: unknown, player: string): Game | Skip {
+function readChesscom(value: unknown, player: string, lines: MainlineCache): Game | Skip {
   const game = object(value)
   if (typeof game?.rules !== 'string' || !game.rules) return 'unreadable'
   if (game.rules !== 'chess') return 'variant'
@@ -64,10 +64,10 @@ function readChesscom(value: unknown, player: string): Game | Skip {
   if (white?.result && black?.result) {
     claims.winner = white.result === 'win' ? 'white' : black.result === 'win' ? 'black' : null
   }
-  return readGame(game.pgn, claims)
+  return readGame(game.pgn, claims, lines)
 }
 
-function readLichess(value: unknown, player: string): Game | Skip {
+function readLichess(value: unknown, player: string, lines: MainlineCache): Game | Skip {
   const game = object(value)
   if (typeof game?.variant !== 'string' || !game.variant) return 'unreadable'
   if (game.variant === 'fromPosition') return 'customStart'
@@ -86,7 +86,7 @@ function readLichess(value: unknown, player: string): Game | Skip {
       ? `${clock.initial}+${clock.increment}` : null,
     providerId: providerId('https://lichess.org/' + text(game.id)),
     winner: game.winner === 'white' || game.winner === 'black' ? game.winner : null
-  })
+  }, lines)
 }
 
 function retryAfter(header: string | null, now: number) {
@@ -101,6 +101,7 @@ export function isLocalFile(file: string, platform: string = process.platform) {
 }
 
 export function createImporter(library: Library, network: Network) {
+  const lines = new MainlineCache()
   let run = library.loadRun()
   if (run?.state === 'running') {
     run = { ...run, state: 'interrupted', waitUntil: null }
@@ -258,7 +259,7 @@ export function createImporter(library: Library, network: Network) {
           if (!Array.isArray(games)) throw new Failed('badResponse')
           let broken = false
           for (const game of games) {
-            const entry = readChesscom(game, username)
+            const entry = readChesscom(game, username, lines)
             broken ||= entry === 'unreadable' || entry === 'cutOff'
             await record(entry)
           }
@@ -279,7 +280,7 @@ export function createImporter(library: Library, network: Network) {
         for await (const line of readLines(download('lichess', url, 'application/x-ndjson'))) {
           if (line === '') continue
           const value = typeof line === 'string' ? parseJson(line) : null
-          const entry = typeof line === 'string' ? readLichess(value, username) : 'oversized'
+          const entry = typeof line === 'string' ? readLichess(value, username, lines) : 'oversized'
           broken ||= entry === 'unreadable' || entry === 'cutOff'
           cut = value === undefined
           await record(entry)
@@ -312,7 +313,7 @@ export function createImporter(library: Library, network: Network) {
           if (!isLocalFile(file)) throw new Failed('share')
           let last: Game | Skip | null = null
           for await (const pgn of splitGames(readLines(readFile(file, progress)))) {
-            last = pgn === oversized ? 'oversized' : readGame(pgn, { player })
+            last = pgn === oversized ? 'oversized' : readGame(pgn, { player }, lines)
             await record(last)
           }
           if (last === 'cutOff') throw new Failed('truncated')
@@ -344,6 +345,7 @@ export function createImporter(library: Library, network: Network) {
     library.saveRun(next)
     run = next
     stopping = new AbortController()
+    lines.beginImport()
     finished = work(next)
   }
 
