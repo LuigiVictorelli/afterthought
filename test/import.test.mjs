@@ -328,6 +328,17 @@ test('tags and moves on one line keep every game whole', async t => {
   }
 })
 
+test('zero castling keeps the original PGN and matches the same game in SAN', async t => {
+  const dir = await profile(t)
+  const game = pgn({}, '1. e4 d5 2. Nf3 Nc6 3. Bc4 Bf5 4. d3 Qd7 5.0-0! 5...0-0-0 0-1')
+  const copy = game.replace('0-0!', 'O-O').replace('0-0-0', 'O-O-O')
+  const { run } = await importText(t, dir, game + copy + pgn({}, '1. 0-0 0-1'))
+  assert.deepEqual(reasons(run.skipped), { duplicate: 1, illegal: 1 })
+  const [saved] = readTable(dir)
+  assert.equal(saved.moves, 'e4 d5 Nf3 Nc6 Bc4 Bf5 d3 Qd7 O-O O-O-O')
+  assert.equal(saved.pgn.trim(), game.trim())
+})
+
 test('a promotion is saved only as the piece the file names', async t => {
   const game = (move, i) => pgn({ White: move, Round: i }, `1. d4 e5 2. dxe5 d6 3. exd6 a6 4. dxc7 h6 5. ${move} Rxb8 0-1`)
   const named = {
