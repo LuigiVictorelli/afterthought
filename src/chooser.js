@@ -20,7 +20,6 @@ let size = 0
 let left = 0
 let right = 0
 let dragging = null
-let pendingLibrary = null
 let started = null
 let search = 0
 let seeking = false
@@ -110,14 +109,10 @@ function render() {
   const tallest = Math.max(1, ...totals)
   for (const [i, bar] of [...$('hist').children].entries()) {
     bar.style.height = 100 * shown[i] / tallest + '%'
+    bar.classList.toggle('selected', i >= left && i < right)
     bar.dataset.tip = `${monthName(first + i)} · ${count(shown[i], 'game')}`
   }
-  renderRange(names)
-}
-
-function renderRange(names = chosen()) {
   if (size) {
-    for (const [i, bar] of [...$('hist').children].entries()) bar.classList.toggle('selected', i >= left && i < right)
     $('dates').textContent = left === right - 1 ? monthName(first + left) : `${monthName(first + left)} – ${monthName(first + right - 1)}`
     $('chart').style.setProperty('--a', 100 * left / size + '%')
     $('chart').style.setProperty('--b', 100 * right / size + '%')
@@ -197,16 +192,9 @@ window.addEventListener('focus', showDone)
 export async function refreshLibrary() {
   const reply = await send({ kind: 'facets' })
   if (reply.kind === 'unavailable' && page() !== 'choose') return
-  if (dragging) {
-    pendingLibrary = reply
-    return
-  }
-  applyLibrary(reply)
-}
-
-function applyLibrary(reply) {
   library = reply
   showDone()
+  if (dragging) return
   if (page() === 'choose' && $('session').hidden) return showFilters()
   if (library.kind !== 'facets') return
   layOut()
@@ -346,13 +334,13 @@ for (const preset of $('presets').children) preset.onclick = () => {
   right = size
   left = size - (Number(preset.dataset.months) || size)
   saveRange()
-  renderRange()
+  render()
 }
 function moveHandle(id, value) {
   if (id === 'from') left = Math.max(0, Math.min(right - 1, value))
   else right = Math.min(size, Math.max(left + 1, value))
   saveRange()
-  renderRange()
+  render()
 }
 function monthAt(e) {
   const box = $('plot').getBoundingClientRect()
@@ -389,8 +377,6 @@ $('chart').onpointerleave = hideTip
 $('chart').onlostpointercapture = () => {
   if (dragging) $(dragging).classList.remove('moving')
   dragging = null
-  if (pendingLibrary) applyLibrary(pendingLibrary)
-  pendingLibrary = null
 }
 for (const id of ['from', 'to']) $(id).onkeydown = e => {
   const value = id === 'from' ? left : right
