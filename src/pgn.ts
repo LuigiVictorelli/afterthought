@@ -269,14 +269,22 @@ function replay(moves: string[], text: string) {
   return { chess, moves: played.join(' ').replace(/[+#]/g, '') }
 }
 
+// Bound total key text and cap Set overhead for short lines independently.
+const maxMoveChars = 2048
+const maxKeyChars = 512 * (maxMoveChars + ' 1/2-1/2'.length)
+const maxKeys = 8192
+
 export class MainlineCache {
   private previous = new Set<string>()
   private current = new Set<string>()
+  private currentChars = 0
 
   beginImport() {
-    // Keep the previous prefix available even when a long export starts with new games.
+    // An offline retry must not evict the last useful import.
+    if (!this.current.size) return
     this.previous = this.current
     this.current = new Set()
+    this.currentChars = 0
   }
 
   validate(moves: string[], marker: string, claimedWinner: Claims['winner']) {
@@ -284,9 +292,10 @@ export class MainlineCache {
     if (winner === undefined) return 'unfinished'
     if (!moves.length) return 'noMoves'
     const text = moves.join(' ')
-    const key = text.length <= 2048 ? [text, marker].join(' ') : null
+    const key = text.length <= maxMoveChars ? [text, marker].join(' ') : null
+    const inCurrent = key && this.current.has(key)
     let normalized = text
-    if (!key || (!this.current.has(key) && !this.previous.has(key))) {
+    if (!key || (!inCurrent && !this.previous.has(key))) {
       const played = replay(moves, text)
       if (!played) return 'illegal'
       const { chess } = played
@@ -295,7 +304,10 @@ export class MainlineCache {
       normalized = played.moves
     }
     if (claimedWinner !== undefined && claimedWinner !== winner) return 'resultConflict'
-    if (key && normalized === text && this.current.size < 512) this.current.add(key)
+    if (key && !inCurrent && normalized === text && this.current.size < maxKeys && this.currentChars + key.length <= maxKeyChars) {
+      this.current.add(key)
+      this.currentChars += key.length
+    }
     return { moves: normalized }
   }
 }
