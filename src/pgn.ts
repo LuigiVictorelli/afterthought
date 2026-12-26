@@ -47,6 +47,9 @@ function decode(line: Buffer): TextLine {
 
 export const oversized = Symbol('oversized')
 const titleLine = /^\s*\[\s*Event\s+"/i
+const eventTag = /^\s*\[\s*Event\s+"[^"\\{};%]*"\s*\]/i
+const tagLike = /\[\s*\w+\s/
+const anyResult = /1-0|0-1|1\/2|\*/
 const resultAtEnd = /(?:^|\s)(?:1-0|0-1|1\/2-1\/2|\*)\s*$/
 const tagBlock = /(?:\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]\s*)+/
 const tagsOrIgnored = new RegExp(/^%.*|\{[^}]*\}?|;.*/.source + '|' + tagBlock.source, 'g')
@@ -117,11 +120,12 @@ export async function* readLines(chunks: AsyncIterable<Uint8Array>): AsyncGenera
 }
 
 function separateTags(line: string, comment: boolean) {
-  if (!line.includes('[')) return [line]
+  // Every tag has a quoted value. Clock comments such as [%clk 0:01:00] do not.
+  if (!line.includes('"')) return [line]
   const start = line.trimStart()
   if (!comment && start.startsWith('[')) {
     const tags = tagBlock.exec(start)
-    if (tags?.index !== 0 || start[tags[0].length] === '[') return [line]
+    if (tags?.index !== 0 || tags[0].length === start.length || start[tags[0].length] === '[') return [line]
   }
   const opened = comment ? '{' : ''
   const parts = (opened + line).replace(tagsOrIgnored, part => part.startsWith('[') ? `\n${part}` : part)
@@ -140,6 +144,8 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
   let size = 0
   let gained = 0
   let tagged = false, titled = false, moved = false, comment = false
+  // Whether the open comment holds a tag, and whether the game already has a result.
+  let tagInside = false, scored = false
   let depth = 0
 
   function* finish() {
@@ -149,7 +155,7 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     }
     record = []
     size = gained = depth = 0
-    tagged = titled = moved = comment = false
+    tagged = titled = moved = comment = tagInside = scored = false
   }
   function outsideComments(line: string) {
     let text = ''
@@ -163,8 +169,8 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     }
     return text
   }
-  function* add(line: string, extra: number) {
-    const title = titleLine.test(line)
+  function* add(line: string, extra: number, note = false) {
+    const title = !note && titleLine.test(line)
     const tag = title || (!comment && /^\s*\[\s*\w+\s/.test(line))
     const newGame = title && (titled || comment)
     if (newGame || (tag && (moved || !tagged))) yield* finish()
@@ -180,14 +186,52 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
       line = line.slice(header(line).length)
     }
     const text = outsideComments(line)
+    if (comment) tagInside ||= !note && tagLike.test(line)
+    else tagInside = false
     if (!text.trim()) return
     moved = true
+    scored ||= anyResult.test(text)
     depth += text.split('(').length - text.split(')').length
     if (!depth && !comment && resultAtEnd.test(text)) yield* finish()
   }
 
+  function* read(line: TextLine, note = false) {
+    const text = lineText(line)
+    for (const part of separateTags(text, comment && (note || !titleLine.test(text)))) {
+      yield* add(part, typeof line === 'string' ? 0 : Buffer.byteLength(part) - part.length, note)
+    }
+  }
+
+  // An Event line inside a comment usually means the comment was never closed and the next game starts.
+  // It is part of the comment only if plain text leads to a closing brace and this game goes on after it.
+  // Hold the lines until that is clear.
+  let held: TextLine[] = []
+  let heldSize = 0
+  let closed = false
+  function isNote(line: string) {
+    let rest = held.length === 1 ? line.replace(eventTag, '') : line
+    if (!closed) {
+      const stop = /[{};%]|\[\s*\w+\s|\d\s*\./.exec(rest)
+      if (!stop) return null
+      if (stop[0] !== '}') return false
+      closed = true
+      rest = rest.slice(stop.index + 1)
+    }
+    if (!rest.trim()) return null
+    const restarts = moved && /^\s*1\s*\.(?!\s*\.)/.test(rest)
+    return !restarts && !/^\s*[{};%]/.test(rest) && !tagLike.test(rest)
+  }
+  function* release(note: boolean) {
+    const lines = held
+    held = []
+    heldSize = 0
+    closed = false
+    for (const line of lines) yield* read(line, note)
+  }
+
   for await (const line of lines) {
     if (typeof line !== 'string' && 'oversized' in line) {
+      yield* release(false)
       size = Infinity
       moved = true
       comment = false
@@ -195,10 +239,19 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
       continue
     }
     const text = lineText(line)
-    for (const part of separateTags(text, comment && !titleLine.test(text))) {
-      yield* add(part, typeof line === 'string' ? 0 : Buffer.byteLength(part) - part.length)
+    if (!held.length && !(comment && !tagInside && !scored && titleLine.test(text))) {
+      // Ordinary lines skip a generator, which would slow large files.
+      for (const part of separateTags(text, comment && !titleLine.test(text))) {
+        yield* add(part, typeof line === 'string' ? 0 : Buffer.byteLength(part) - part.length)
+      }
+      continue
     }
+    held.push(line)
+    heldSize += text.length + 1
+    const note = isNote(text)
+    if (note !== null || heldSize > recordLimit) yield* release(!!note)
   }
+  yield* release(false)
   yield* finish()
 }
 

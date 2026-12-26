@@ -329,6 +329,56 @@ test('tags and moves on one line keep every game whole', async t => {
   }
 })
 
+test('an Event line inside a plainly closed comment stays in its game', async t => {
+  const comments = ['1. f3 {note\n[Event "Footnote"]\n} e5 2. g4 Qh4# 0-1', '1. f3 {see\n  [Event "Zürich, round 3"] same line\n\n}\n\n1... e5 2. g4 Qh4# 0-1',
+    '{intro\n[Event "Footnote"]\n}\n1. f3 e5 2. g4 Qh4# 0-1', '1. f3 {one\n[Event "A"]} e5 {two\n[Event "B"]\n} 2. g4 Qh4# 0-1',
+    '1. f3 (1. e4 {or\n[Event "Footnote"]} e5) e5 2. g4 Qh4# 0-1', mate + ' {end\n[Event "Footnote"]} 0-1']
+  const text = comments.map((moves, i) => pgn({ Round: i }, moves)).join('') + pgn({ White: 'Next' })
+  for (const file of [text, text.replaceAll('\n', '\r\n'), Buffer.from(text, 'latin1')]) {
+    const dir = await profile(t)
+    const { run } = await importText(t, dir, file)
+    assert.deepEqual([run.state, reasons(run.skipped)], ['done', {}])
+    assert.deepEqual(readTable(dir).map(({ white, moves }) => [white, moves]),
+      [...comments.map(() => 'Ada'), 'Next'].map(white => [white, 'f3 e5 g4 Qh4']))
+    assert.equal(readTable(dir)[1].pgn.trim(), pgn({ Round: 1 }, comments[1]).trim())
+  }
+})
+
+test('a finished game stays saved when its last comment holds an Event line', async t => {
+  const dir = await profile(t)
+  await importText(t, dir, pgn({}, mate + ' 0-1 {end\n[Event "Footnote"]\n} d4') + pgn({ White: 'Next' }))
+  assert.deepEqual(readTable(dir).map(row => row.white), ['Ada', 'Next'])
+})
+
+test('an unclosed comment ends at the next game, however later games use comments', async t => {
+  const lost = pgn({ White: 'Lost' }, '1. e4 {never closed')
+  const long = pgn({ White: 'Long', Note: 'x'.repeat(8000) }, mate + ' 0-1')
+  const inline = (tags, moves) => pgn(tags, moves).trimEnd().replaceAll(']\n', '] ').replace('\n', '')
+  for (const [text, names, skipped] of [
+    [inline({ White: 'A' }) + ' ' + inline({ Event: 'Open; Round 2', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
+    [pgn({ White: 'A' }).replace('\n', '\n% }\n'), ['A'], { cutOff: 1 }],
+    [pgn({ Site: 'Club "A"', White: 'A' }, '1. f3 ; }\ne5 2. g4 Qh4# 0-1').replace(']\n[Date', '] [Date'), ['A'], { cutOff: 1 }],
+    [pgn({ White: 'A' }).trimEnd() + ' ' + inline({ Event: 'Open; "B"', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), [], { cutOff: 1, unreadable: 1 }],
+    ['[Event "X"]\n[%clk 0:02:00]} e5 1-0 [Event "Cup [White "Bo"]"]\n' + pgn({ White: 'A' }), ['A'], { cutOff: 1, unreadable: 1 }],
+    // A second comment opens after a remark, then player tags stand before Event.
+    ['[Event "Note"]\n; } {unfinished\n' + pgn({ White: 'A' }), ['A'], { cutOff: 2 }],
+    ['[White "Ada"]\n[Black "New"]\n[Event "B"]\n\n1. d4 ; }\nd5 1-0\n\n' + pgn({ White: 'A' }), ['A'], { cutOff: 1, noPlayer: 1 }],
+    ['[White "Ada"]\n[Black "New"]\n[Event "B"]\n\n1. d4 } d5 1-0\n\n' + pgn({ White: 'A' }), ['A'], { cutOff: 1, noPlayer: 1 }],
+    ['[Event "B"]\n}\n1. d4 d5 1-0\n\n' + pgn({ White: 'A' }), ['A'], { cutOff: 1, noPlayer: 1 }],
+    [pgn({ White: 'A' }) + '\ufeff% export }\n' + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 1 }],
+    [pgn({ White: 'A' }) + pgn({ White: 'B' }, '1. f3 {why} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
+    [pgn({ Event: 'Cup {1}', White: 'A' }) + lost + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 2 }],
+    [pgn({ White: 'A' }), ['A'], { cutOff: 1 }],
+    ...['1. f3 ; }\ne5 2. g4 Qh4# 0-1', '1. f3\n% }\ne5 2. g4 Qh4# 0-1', '1. f3 ; {\ne5 ; }\n2. g4 Qh4# 0-1'].flatMap(moves => [
+      [pgn({ White: 'A' }) + pgn({ White: 'B' }, moves), ['A', 'B'], { cutOff: 1 }], [pgn({ White: 'B' }, moves), ['B'], { cutOff: 1 }]]),
+    [long + long.repeat(140) + pgn({ White: 'B' }, mate + '} 0-1') + pgn({ White: 'C' }), ['Long', 'B', 'C'], { cutOff: 1, duplicate: 140 }]
+  ]) {
+    const dir = await profile(t)
+    const { run } = await importText(t, dir, lost + text)
+    assert.deepEqual([run.state, readTable(dir).map(row => row.white), reasons(run.skipped)], ['done', names, skipped])
+  }
+})
+
 test('zero castling keeps the original PGN and matches the same game in SAN', async t => {
   const dir = await profile(t)
   const game = pgn({}, '1. e4 d5 2. Nf3 Nc6 3. Bc4 Bf5 4. d3 Qd7 5.0-0! 5...0-0-0 0-1')
