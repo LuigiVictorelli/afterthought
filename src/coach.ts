@@ -10,8 +10,10 @@ type Turn = { path: string[]; question: string; answer: string; lines: string[][
 const models = new Map([['Opus', 'claude-opus-5-6'], ['Sonnet', 'claude-sonnet-5-6'], ['Haiku', 'claude-haiku-5-5']])
 const efforts = ['Low', 'Medium', 'High', 'XHigh', 'Max']
 
+const maxPlies = 48
+
 function board(root: string, path: unknown) {
-  if (!Array.isArray(path) || path.length > 48) throw Error('invalid')
+  if (!Array.isArray(path) || path.length > maxPlies) throw Error('invalid')
   const game = new Chess(root)
   for (const san of path) {
     const legal = game.moves().find(move => move === san || move.replace(/[+#]$/, '') === san || move.replace(/#$/, '+') === san)
@@ -21,11 +23,12 @@ function board(root: string, path: unknown) {
   return game
 }
 
-async function evaluate(engine: string, games: (Chess | null)[], signal: AbortSignal, scores?: ScoreEngine) {
+async function evaluate(engine: string, games: (Chess | null | 'tooLong')[], signal: AbortSignal, scores?: ScoreEngine) {
   const live: { game: Chess; index: number }[] = []
-  const results: ({ illegal: true } | { fen: string; score: string; reply: string[] })[] = []
+  const results: ({ tooLong: true; maxPlies: number } | { illegal: true } | { fen: string; score: string; reply: string[] })[] = []
   for (const [index, game] of games.entries()) {
-    if (!game) results[index] = { illegal: true }
+    if (game === 'tooLong') results[index] = { tooLong: true, maxPlies }
+    else if (!game) results[index] = { illegal: true }
     else if (game.isGameOver()) {
       results[index] = { fen: game.fen(), score: game.isCheckmate() ? 'Checkmate' : 'Draw', reply: [] }
     } else live.push({ game, index })
@@ -95,12 +98,14 @@ export function createCoach(engine: string) {
       const path = game.history()
       const reviewLines = rows.map(row => row && ({ line: row.steps.map(step => step.san), score: row.score }))
       const prompt = JSON.stringify({
-        root, intuitive_calculated_game_best: reviewLines, history: history.slice(-12),
+        root, playerSide: root.split(' ')[1] === 'w' ? 'White' : 'Black', intuitive_calculated_game_best: reviewLines, history: history.slice(-12),
         path, displayed: game.fen(), question
       }).replaceAll('@', '\\u0040')
       function check(lines: string[]) {
         const games = lines.map(sequence => {
-          try { return board(root, sequence === 'ROOT' ? [] : sequence.split(/\s+/)) }
+          const moves = sequence === 'ROOT' ? [] : sequence.split(/\s+/)
+          if (moves.length > maxPlies) return 'tooLong'
+          try { return board(root, moves) }
           catch { return null }
         })
         return evaluate(engine, games, signal, scores)
