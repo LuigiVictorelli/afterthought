@@ -15,12 +15,12 @@ const importer = createImporter(library, {
   sleep: (ms, signal) => sleep(ms, undefined, { signal })
 })
 
-async function run(command: Command): Promise<Status> {
+function run(command: Command): Status | Promise<Status> {
   if (command.kind === 'start') importer.start(command.source)
   else if (command.kind === 'retry') importer.retry()
   else if (command.kind === 'stop') {
     importer.stop()
-    await importer.finished()
+    return importer.finished().then(importer.status)
   }
   return importer.status()
 }
@@ -48,7 +48,8 @@ parentPort?.on('message', async (message: Message) => {
   }
   const { id } = message
   try {
-    parentPort?.postMessage({ id, reply: await answer(message) })
+    const reply = answer(message)
+    parentPort?.postMessage({ id, reply: reply instanceof Promise ? await reply : reply })
   } catch {
     parentPort?.postMessage({ id, reply: null })
   }
