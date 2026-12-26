@@ -84,25 +84,26 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     FROM game g INDEXED BY game_progress WHERE ${matches}
   `)
   // A short rank prefix keeps early hits cheap even for games late in the
-  // progress index. After a miss, check that index for exhaustion or a lone
-  // game. Only multiple candidates need a full rank search.
+  // progress index. After a miss, use that index to collect a small tail.
+  // If the limit is reached, an unseen game could still rank first.
   const findPending = (source: string, order = 'ORDER BY s.rank, s.game_id LIMIT 1') => db.prepare(`
     SELECT g.id, g.moves, g.user_sides AS sides, s.rank FROM ${source}
     WHERE s.rank >= 0 AND g.scanned != g.user_sides AND ${matches} ${order}
   `)
-  const byRank = (range: string) => findPending(`
-    (SELECT rank, game_id FROM shuffle WHERE rank >= 0 ORDER BY rank, game_id LIMIT ${range}) s
+  const pendingFront = findPending(`
+    (SELECT rank, game_id FROM shuffle WHERE rank >= 0 ORDER BY rank, game_id LIMIT 512) s
     CROSS JOIN game g INDEXED BY game_progress ON g.id = s.game_id
   `)
-  const candidates = findPending('game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id', 'LIMIT 2')
-  const prefix = 512
-  const front = byRank(String(prefix))
-  const rest = byRank(`-1 OFFSET ${prefix}`)
+  const pendingLimit = 8
+  const candidates = findPending('game g INDEXED BY game_progress CROSS JOIN shuffle s ON s.game_id = g.id',
+    `ORDER BY g.id LIMIT ${pendingLimit}`)
+  const pendingByRank = findPending(shuffled)
   function pending(selection: ReturnType<typeof params>) {
-    const first = front.get(selection)
+    const first = pendingFront.get(selection)
     if (first) return first
     const rows = candidates.all(selection)
-    return rows.length < 2 ? rows[0] : rest.get(selection)
+    if (rows.length === pendingLimit) return pendingByRank.get(selection)
+    return rows.sort((a, b) => Number(a.rank) - Number(b.rank))[0]
   }
   const seen = db.prepare('SELECT ply FROM practice WHERE game_id = ?')
   const save = db.prepare(`
