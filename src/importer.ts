@@ -16,7 +16,7 @@ export type Network = {
 
 const batchSize = 200
 const batchTime = 250
-const yieldInterval = 25
+const yieldInterval = 5
 const minimumCooldown = 60_000
 const longestWait = 5 * 60_000
 const attempts = 3
