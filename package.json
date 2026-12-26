@@ -18,7 +18,7 @@
     "test": "node scripts/test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "verify:zip": "node scripts/package.mjs --verify",
-    "verify": "node scripts/test.mjs --packaging && node scripts/package.mjs && npm run verify:zip -- --with-unit-tests"
+    "verify": "node scripts/test.mjs --packaging && node scripts/package.mjs && npm run verify:zip -- --packaging"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

@@ -57,10 +57,9 @@ export async function runTests(executable) {
   const root = mkdtempSync(join(tmpdir(), 'afterthought-tests-'))
   const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
 
-  // Verification exercises the same bundles in the ZIP. Keep both playthroughs for live engine checks.
-  const packaging = process.argv.includes('--packaging')
-  env.AFTERTHOUGHT_WINDOW_TESTS = !executable && packaging && !env.AFTERTHOUGHT_VERIFY_ENGINE
-    ? 'startup' : 'full'
+  // Overlap unit tests with the longer ZIP playthroughs. Live Stockfish needs the full ZIP timeout.
+  const unitsWithZip = process.argv.includes('--packaging') && !env.AFTERTHOUGHT_VERIFY_ENGINE
+  env.AFTERTHOUGHT_WINDOW_TESTS = !executable && unitsWithZip ? 'startup' : 'full'
 
   async function run(label, args) {
     const child = spawn(process.execPath, args, { env, stdio: 'inherit' })
@@ -97,9 +96,8 @@ export async function runTests(executable) {
       }
     }
 
-    // Overlap unit tests with the longer packaged playthroughs during verification.
     const files = ['test/window.test.mjs']
-    if (executable ? process.argv.includes('--with-unit-tests') : !packaging) {
+    if (executable ? unitsWithZip : !unitsWithZip) {
       files.push('test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs')
     }
     await run(executable ? 'extracted-app tests' : 'source tests', [...testArgs, ...files])
