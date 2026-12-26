@@ -312,8 +312,9 @@ const known = (value: string | undefined) => value && !/^[?.\-\s]*$/.test(value)
 
 export function gameSpeed(source: string, id: string, pgn: string, clock: string | null, apiLabel: string | null) {
   if (id.startsWith('chesscom:daily:')) return null
-  const tags = readTags(pgn)?.tags
-  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')?.toLowerCase())
+  const knownSite = id.split(':')[0] || (source === 'pgn' ? undefined : source)
+  const tags = knownSite == null || apiLabel == null ? readTags(pgn)?.tags : undefined
+  const site = knownSite ?? tags?.get('site')?.toLowerCase()
   const host = site?.replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
   const provider = host === 'chesscom' || host === 'chess.com' ? 'chesscom'
     : host === 'lichess' || host === 'lichess.org' ? 'lichess' : null
