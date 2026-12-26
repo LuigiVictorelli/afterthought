@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, screen, session, t
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
 import { createCoach } from './coach'
 import { analyze } from './engine'
@@ -145,6 +146,40 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     if (saved) await session.replacePosition(async () => session.show(saved, imported(saved.fen)))
   }
 
+  const leaveDraft = (work: () => Promise<ReturnType<typeof session.view>>) =>
+    session.unsaved() ? session.view() : session.replacePosition(work)
+
+  let closing = false
+  async function closeWhenSaved() {
+    const saved = new AbortController()
+    let waiting = true
+    async function ask() {
+      await sleep(1000)
+      if (!waiting) return
+      const { response } = await dialog.showMessageBox(window, {
+        type: 'warning', title: 'Afterthought', message: 'Your latest change is not saved yet',
+        detail: 'Another program may be using your practice library. Afterthought keeps trying and closes once the change is saved. If you close now, you may lose it.',
+        buttons: ['Keep open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true, signal: saved.signal
+      })
+      if (!waiting) return
+      waiting = closing = false
+      if (response === 1) window.destroy()
+    }
+    void ask()
+    while (waiting && session.unsaved()) if (!await session.save()) await sleep(500)
+    if (!waiting) return
+    waiting = closing = false
+    saved.abort()
+    window.close()
+  }
+  window.on('close', event => {
+    if (!session.unsaved()) return
+    event.preventDefault()
+    if (closing) return
+    closing = true
+    void closeWhenSaved()
+  })
+
   ipcMain.handle('coach', (event, command: unknown) => {
     if (!fromPage(window, event)) throw Error('Unavailable')
     const review = session.view()
@@ -156,13 +191,13 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     if (!fromPage(window, event)) throw Error('Unavailable')
     const kind = command && typeof command === 'object' && 'kind' in command ? command.kind : null
     if (kind === 'load') await (restoring ??= restore())
-    if (kind === 'accept') return session.replacePosition(async () => {
+    if (kind === 'accept') return leaveDraft(async () => {
       if (!offered) throw Error('No pending position')
       const pick = offered
       offered = null
       return session.show(pick, imported(pick.fen))
     })
-    if (kind === 'sample') return session.replacePosition(async () => session.show(store.load(), sample))
+    if (kind === 'sample') return leaveDraft(async () => session.show(store.load(), sample))
     return session.send(command)
   })
   ipcMain.handle('practice', async (event, value: unknown) => {
@@ -187,6 +222,10 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
         selecting = true
         offered = null
         try {
+          // Claiming a position discards one whose first move was never stored.
+          if (command.kind !== 'unanalyzed' && !await session.save()) {
+            return { kind: 'status', state: 'storage', games: 0, completed: 0 }
+          }
           const reply = await send()
           if (reply.kind !== 'pick') return reply
           offered = reply.pick

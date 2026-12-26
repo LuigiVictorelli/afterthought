@@ -34,6 +34,7 @@ let deadline = 0
 let tick = 0
 let alarm = 0
 let savingDraft = Promise.resolve()
+let saveRetry = 0
 
 function syncRails() {
   $('leftToggle').setAttribute('aria-expanded', compact.matches ? body.classList.contains('showRail') : !body.classList.contains('foldLeft'))
@@ -383,7 +384,7 @@ async function lock(move, dropped) {
   clearTimeout(alarm)
   closePromotion()
   hold()
-  const reply = window.drill.send({ kind: 'lock', uci: move?.uci ?? null })
+  const reply = window.drill.send({ kind: 'lock', root, uci: move?.uci ?? null })
   release()
   const state = await reply
   if (move && !state.timedOut) {
@@ -459,12 +460,20 @@ function choose(move, dropped) {
 $('change').onclick = () => choose(null)
 
 function saveDraft() {
-  const draft = { kind: 'draft', uci: calculated?.uci ?? null, confidence, note: $('reason').value }
-  savingDraft = window.drill.send(draft).then(({ unsaved }) => showUnsaved(unsaved))
+  const draft = { kind: 'draft', root, uci: calculated?.uci ?? null, confidence, note: $('reason').value }
+  sendDraft(draft)
+}
+function sendDraft(command) {
+  clearTimeout(saveRetry)
+  const sending = savingDraft = window.drill.send(command).then(({ unsaved }) => {
+    if (sending === savingDraft) showUnsaved(unsaved)
+    else if (unsaved) $('unsaved').hidden = false
+  })
 }
 function showUnsaved(unsaved) {
-  $('writeError').textContent = 'Could not save this position yet. Afterthought tries again when you change something or choose Compare.'
-  $('writeError').hidden = !unsaved
+  $('unsaved').hidden = !unsaved
+  clearTimeout(saveRetry)
+  if (unsaved) saveRetry = setTimeout(sendDraft, 1000, { kind: 'save' })
 }
 $('reason').oninput = saveDraft
 $('thoughts').ontoggle = () => {
@@ -472,7 +481,7 @@ $('thoughts').ontoggle = () => {
 }
 async function compare() {
   if (phase !== 'calculate' || !calculated || confidence === null) return
-  const choice = { kind: 'compare', uci: calculated.uci, confidence, note: $('reason').value }
+  const choice = { kind: 'compare', root, uci: calculated.uci, confidence, note: $('reason').value }
   $('compare').disabled = true
   $('compare').firstElementChild.textContent = 'Comparing…'
   $('comparing').hidden = false
@@ -623,7 +632,7 @@ const views = {
     tick = requestAnimationFrame(count)
     alarm = setTimeout(expire, deadline - performance.now() + 1)
   },
-  calculate({ timedOut, second, confidence, note, unsaved }) {
+  calculate({ timedOut, second, confidence, note }) {
     openPanel('calculate')
     restCompare()
     $('tempo').textContent = 'Untimed'
@@ -632,7 +641,6 @@ const views = {
     $('thoughts').open = !!note
     reconsider(moves.get(second) ?? null)
     if (confidence !== null) rate(confidence)
-    showUnsaved(unsaved)
   },
   review: showReview,
   failed: showReview
@@ -684,6 +692,7 @@ function enter(state) {
   body.classList.toggle('focusMode', phase === 'timed')
   for (const el of surroundings) el.inert = phase === 'timed' && el.tagName !== 'HEADER'
   $('writeError').hidden = true
+  showUnsaved(state.unsaved)
   views[phase]?.(state)
   showStages()
 }
@@ -722,6 +731,7 @@ onPage('drill', {
     closeRail()
     closePromotion()
     release()
+    scrub = null
     clearAnnotations()
     showStages()
   }

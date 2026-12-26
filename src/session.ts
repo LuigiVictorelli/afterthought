@@ -9,7 +9,7 @@ export type Saver = {
   complete(analysis: Evaluation[]): Promise<unknown>
   reset?(): Promise<unknown>
 }
-type Open = { position: Position; state: Attempt; saver: Saver }
+type Open = { position: Position; state: Attempt; stored: Attempt; saver: Saver }
 type Analyze = (fen: string, played: Played, choices: string[]) => Promise<Evaluation[]>
 
 const writeFailed = { kind: 'writeFailed' } as const
@@ -20,7 +20,18 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
   let busy = false
 
   function view() {
-    return open ? { ...present(open.state, open.position), sample: 'reset' in open.saver } : { kind: 'none' as const }
+    if (!open) return { kind: 'none' as const }
+    return { ...present(open.state, open.position), sample: 'reset' in open.saver, ...unsaved() && { unsaved: true } }
+  }
+  const unsaved = () => open?.state.kind === 'calculate' && open.stored !== open.state
+  // Always writes the newest draft, so a retry cannot bring back an older one.
+  async function save() {
+    const current = open
+    if (current?.state.kind !== 'calculate' || current.stored === current.state) return true
+    const { state, saver } = current
+    const stored = await succeeds(saver.save(state.first?.uci ?? null, state.draft))
+    if (stored) current.stored = state
+    return stored
   }
   async function exclusive<T>(work: () => Promise<T>) {
     if (busy) throw Error('Unavailable')
@@ -47,11 +58,16 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
   async function send(command: unknown) {
     const now = clock()
     if (!command || typeof command !== 'object' || !('kind' in command)) throw Error('Invalid request')
+    if (command.kind === 'save') return { unsaved: busy ? unsaved() : !await save() }
     if (busy) throw Error('Unavailable')
     if (command.kind === 'load') return view()
     if (!open) throw Error('Unavailable')
     const current = open
-    const { position: { moves }, saver } = current
+    const { position: { fen, moves }, saver } = current
+    // The page can still be answering for a position that is no longer open.
+    if (['lock', 'draft', 'compare'].includes(String(command.kind)) && !('root' in command && command.root === fen)) {
+      throw Error('Another position')
+    }
     switch (command.kind) {
       case 'start':
         advance(current.state, command, now, moves)
@@ -90,15 +106,16 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
       default: {
         current.state = advance(current.state, command, now, moves)
         if (current.state.kind !== 'calculate') throw Error('Unavailable action')
-        const { first, draft } = current.state
-        const unsaved = !await succeeds(saver.save(first?.uci ?? null, draft))
-        return { ...view(), unsaved }
+        const stored = await save()
+        return { ...view(), unsaved: !stored }
       }
     }
   }
 
   return {
     send,
+    save,
+    unsaved,
     canSelect: () => !busy && open?.state.kind !== 'timed',
     replacePosition<T>(work: () => Promise<T>) {
       if (open?.state.kind === 'timed') throw Error('Unavailable')
@@ -110,7 +127,8 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
       if (!resuming) {
         const position = positionAt(saved.fen, saved.last)
         resetReview()
-        open = { position, saver, state: restore(saved, position.moves) }
+        const state = restore(saved, position.moves)
+        open = { position, saver, state, stored: state }
       }
       return view()
     },

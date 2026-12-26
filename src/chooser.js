@@ -271,11 +271,12 @@ async function reopen() {
   await refreshLibrary()
 }
 
-async function acceptPick(autostart) {
+async function openPosition(kind, autostart) {
+  cancelSeek()
   $('app').inert = true
   let state
   try {
-    state = await window.drill.send({ kind: 'accept' })
+    state = await window.drill.send({ kind })
   } finally {
     $('app').inert = false
   }
@@ -300,7 +301,7 @@ async function findNext(id, autostart, action) {
     if (id !== search) return
     const reply = await send({ kind: action })
     if (id !== search) return
-    if (reply.kind === 'pick') return acceptPick(autostart && !waited)
+    if (reply.kind === 'pick') return openPosition('accept', autostart && !waited)
     if (reply.kind === 'unavailable') return showProblem('unavailable')
     if (reply.state === 'deferred') return showSession({
       label: 'Position saved for later', title: 'No other positions in this selection',
@@ -403,12 +404,12 @@ $('adjust').onclick = () => {
   showFilters()
   $('chooserTitle').focus({ preventScroll: true })
 }
-$('sample').onclick = async () => drill.open(await window.drill.send({ kind: 'sample' }), false)
+$('sample').onclick = () => openPosition('sample', false)
 $('unanalyzed').onclick = async () => {
   const id = ++search
   const reply = await send({ kind: 'unanalyzed' })
   if (id !== search) return
-  if (reply.kind === 'pick') await acceptPick(false)
+  if (reply.kind === 'pick') await openPosition('accept', false)
   else refreshLibrary()
 }
 

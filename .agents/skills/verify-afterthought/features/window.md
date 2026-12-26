@@ -37,7 +37,7 @@ The test replaces only the native picker and wraps the worker to send requests t
 
 ## Practice positions
 
-Only the extracted app runs the scan test, through the sandboxed practice API. Separate window tests cover date and speed filters, promotion, draft recovery, comparison, replay and clearing. Check that Escape cancels promotion, the knight choice appears under **Intuitive**, and **Continue calculating** keeps the second move and 0% confidence. In the replay test, mark and clear a square, inspect **Calculated**, then check that **Back to review** restores the last move.
+Only the extracted app runs the scan test, through the sandboxed practice API. Separate window tests cover date and speed filters, promotion, draft recovery, comparison, replay and clearing. Check that Escape cancels promotion, the knight choice appears under **Intuitive**, and **Continue calculating** keeps the second move and 0% confidence. In the replay test, mark and clear a square, inspect **Calculated**, then check that **Back to review** restores the last move. Two checks lock `games.sqlite` during an edit. The edit must save by itself after the lock clears. Closing must wait for it or ask before losing it. The test answers the native message in place of the player.
 
 With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and elapsed intervals between observed progress updates after reopening. Without an engine, the extracted check ends after verifying the filters and missing-engine state.
 
