@@ -333,7 +333,8 @@ test('an Event line inside a closed comment stays in its game', async t => {
   const embedded = pgn({ Event: 'Embedded', White: 'Cy' }, '1. d4 d5 1-0').trimEnd()
   const comments = ['1. f3 {note\n[Event "Footnote"]\n} e5 2. g4 Qh4# 0-1', `1. f3 {see\n${embedded}\n} e5 2. g4 Qh4# 0-1`,
     '1. f3 {one\n[Event "A"]\n[Event "B"]} e5 {two\n  [Event "C"] } 2. g4 Qh4# 0-1', mate + ' 0-1 {end\n[Event "Footnote"]\n}',
-    '1. f3 {\n[Event "Footnote"]\n[%clk 0:01]} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\nplayed; later} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]} e5 ; see [Event "Other"]\n2. g4 Qh4# 0-1']
+    mate + ' {\n[Event "Footnote"] ;} 0-1', '1. f3 {\n[Event "Footnote"] ;}\n{again} e5 2. g4 Qh4# 0-1',
+    '1. f3 {\n[Event "Footnote"]\n[%clk 0:01]} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\n% } e5\n2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]\nplayed; later} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]} e5 ; see [Event "Other"]\n2. g4 Qh4# 0-1']
   const text = comments.map((moves, i) => pgn({ Round: i }, moves)).join('') + pgn({ White: 'Next' })
   for (const file of [text, text.replaceAll('\n', '\r\n')]) {
     const dir = await profile(t)
@@ -348,7 +349,11 @@ test('an Event line inside a closed comment stays in its game', async t => {
 test('an unclosed comment ends at the next game, however later games use comments', async t => {
   const lost = pgn({ White: 'Lost' }, '1. e4 {never closed')
   const long = pgn({ White: 'Long', Note: 'x'.repeat(8000) }, mate + ' 0-1')
+  const inline = (tags, moves) => pgn(tags, moves).trimEnd().replaceAll(']\n', '] ').replace('\n', '')
   for (const [text, names, skipped] of [
+    [inline({ White: 'A' }) + ' ' + inline({ Event: 'Open; Round 2', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
+    [pgn({ White: 'A' }).replace('\n', '\n% }\n'), ['A'], { cutOff: 1 }],
+    [pgn({ White: 'A' }) + '\ufeff% export }\n' + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 1 }],
     [pgn({ White: 'A' }) + pgn({ White: 'B' }, '1. f3 {why} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
     [pgn({ Event: 'Cup {1}', White: 'A' }) + lost + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 2 }],
     [pgn({ White: 'A' }), ['A'], { cutOff: 1 }],

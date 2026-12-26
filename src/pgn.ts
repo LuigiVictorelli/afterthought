@@ -37,28 +37,33 @@ const results = new Map<string, Claims['winner']>([['1-0', 'white'], ['0-1', 'bl
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const windows1252 = new TextDecoder('windows-1252')
 
-function decode(line: Buffer) {
+// Lines whose text gains bytes when measured as UTF-8, or loses them with a byte-order mark, carry the difference.
+function decode(line: Buffer): TextLine {
+  let text: string
   try {
-    return utf8.decode(line).replace(/\r$/, '')
+    text = utf8.decode(line)
+    if (!text.startsWith('\ufeff')) return text.replace(/\r$/, '')
   } catch {
-    return { windows1252: windows1252.decode(line).replace(/\r$/, '') }
+    text = windows1252.decode(line)
   }
+  text = text.replace(/^\ufeff/, '')
+  return { text: text.replace(/\r$/, ''), gained: Buffer.byteLength(text) - line.length }
 }
 
 export const oversized = Symbol('oversized')
 const titleLine = /^\s*\[\s*Event\s+"/i
-const playerTag = /^\s*\[(?:.*\[)?\s*(?:White|Black)\s+"/i
+const playerTag = /\[\s*(?:White|Black)\s+"/i
 const resultAtEnd = /(?:^|\s)(?:1-0|0-1|1\/2-1\/2|\*)\s*$/
 const tagBlock = /(?:\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]\s*)+/
 const leadingTags = new RegExp(/^\s*/.source + tagBlock.source)
 const tagsOrIgnored = new RegExp(/^%.*|\{[^}]*\}?|;.*/.source + '|' + tagBlock.source, 'g')
-type TextLine = string | { windows1252: string }
+type TextLine = string | { text: string; gained: number }
 type Line = TextLine | { oversized: true; endsGame: boolean }
-export const lineText = (line: TextLine) => typeof line === 'string' ? line : line.windows1252
+export const lineText = (line: TextLine) => typeof line === 'string' ? line : line.text
 
-// UTF-8 uses at most three bytes per character counted here, so most games need no measuring.
+// No character here takes more than four bytes of a file, so most games need no measuring.
 export const tooLarge = (pgn: string, gained = 0) =>
-  pgn.length > recordLimit / 3 && Buffer.byteLength(pgn) - gained > recordLimit
+  pgn.length > recordLimit / 4 && Buffer.byteLength(pgn) - gained > recordLimit
 
 function oversizedLine() {
   let comment = false, stopped = false
@@ -143,7 +148,6 @@ function header(line: string) {
 export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<string | typeof oversized> {
   let record: string[] = []
   let size = -1
-  // Bytes that Windows-1252 text gains when measured as UTF-8.
   let gained = 0
   let tagged = false, titled = false, moved = false, comment = false
   let depth = 0
@@ -171,13 +175,13 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     }
     return text
   }
-  function* add(line: string, source: TextLine) {
+  function* add(line: string, extra: number) {
     const tag = !comment && /^\s*\[\s*\w+\s/.test(line)
     const title = tag && titleLine.test(line)
     if (tag && (moved || !tagged || (title && titled))) yield* finish()
     if (!tag && !comment && line.startsWith('%')) return
     size += line.length + 1
-    if (typeof source !== 'string') gained += Buffer.byteLength(line) - line.length
+    gained += extra
     if (size <= recordLimit) record.push(line)
     else record = []
     if (tag) {
@@ -193,20 +197,41 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     if (!depth && !comment && resultAtEnd.test(text)) yield* finish()
   }
 
+  function* read(line: TextLine) {
+    let extra = typeof line === 'string' ? 0 : line.gained
+    for (const part of separateTags(lineText(line), comment)) {
+      yield* add(part, extra)
+      extra = 0
+    }
+  }
+
   // An Event line inside a comment is a note if the comment closes before another one opens.
   // Otherwise the comment was never closed and the line starts the next game.
-  // With player tags it looks like a real game, so its own ; and % remarks cannot settle this.
+  // Hold the lines and read them as that game until a brace settles it.
   let held: TextLine[] = []
-  let named = false
   let heldSize = 0
+  let named = false, closed = false
   function* release(note: boolean) {
     if (!note) yield* finish()
-    for (const line of held) {
-      for (const part of separateTags(lineText(line), comment)) yield* add(part, line)
-    }
+    for (const line of held) yield* read(line)
     held = []
-    named = false
     heldSize = 0
+    named = closed = false
+  }
+  function isNote(line: string) {
+    for (const part of separateTags(line, false)) {
+      // A brace in a remark closed the comment, unless the remark belongs to a game with players.
+      if (closed && !named && titleLine.test(part)) return true
+      const tags = leadingTags.exec(part)?.[0] ?? ''
+      named ||= playerTag.test(tags)
+      const rest = part.slice(tags.length)
+      const played = part.startsWith('%') ? '' : rest.split(';', 1)[0]!
+      const brace = /[{}]/.exec(played)?.[0]
+      closed ||= !brace && rest.includes('}')
+      if (closed && !named && played.trim()) return true
+      if (brace) return brace === '}'
+    }
+    return null
   }
 
   for await (const line of lines) {
@@ -220,17 +245,17 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     }
     const text = lineText(line)
     if (!held.length && !(comment && titleLine.test(text))) {
-      for (const part of separateTags(text, comment)) yield* add(part, line)
+      if (typeof line !== 'string') yield* read(line)
+      // Ordinary lines skip a generator, which would slow large files.
+      else for (const part of separateTags(line, comment)) yield* add(part, 0)
       continue
     }
     held.push(line)
     heldSize += text.length + 1
-    named ||= playerTag.test(text)
-    const rest = text.replace(leadingTags, '')
-    const brace = /[{}]/.exec(named ? rest.replace(/^%.*|;.*/, '') : rest)?.[0]
-    if (brace || heldSize > recordLimit) yield* release(brace === '}')
+    const note = isNote(text)
+    if (note !== null || heldSize > recordLimit) yield* release(!!note)
   }
-  if (held.length) yield* release(false)
+  if (held.length) yield* release(closed && !named)
   yield* finish()
 }
 
