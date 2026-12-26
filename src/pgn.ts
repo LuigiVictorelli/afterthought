@@ -134,8 +134,9 @@ function separateTags(line: string, comment: boolean) {
   }
   const opened = comment ? '{' : ''
   const parts = (opened + line).replace(tagsOrIgnored, part => part.startsWith('[') ? `\n${part}` : part)
-    .slice(opened.length).split('\n').filter(part => part.trim())
-  return parts.length > 1 ? parts : [line]
+    .slice(opened.length)
+  // Spaces before the first tag stay with it, so that they count toward its game's size.
+  return parts.replace(/^(\s*)\n/, '$1').split('\n')
 }
 
 function header(line: string) {
@@ -226,11 +227,11 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
       const rest = part.replace(leadingTags, '')
       const played = part.startsWith('%') ? '' : rest.split(';', 1)[0]!
       const brace = /[{}]/.exec(played)?.[0]
-      // A tag that does not parse could hide anything.
+      // A tag that does not parse, here or after the brace, could hide anything.
       if (tagStart.test(played.split(/[{}]/, 1)[0]!)) return false
       closed ||= !brace && rest.includes('}')
       if (closed && !named && played.trim()) return true
-      if (brace) return brace === '}'
+      if (brace) return brace === '}' && !tagStart.test(rest.slice(rest.indexOf('}')).replace(tagsOrIgnored, ''))
     }
     return null
   }

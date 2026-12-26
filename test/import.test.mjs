@@ -355,6 +355,7 @@ test('an unclosed comment ends at the next game, however later games use comment
     [pgn({ White: 'A' }).replace('\n', '\n% }\n'), ['A'], { cutOff: 1 }],
     [pgn({ Site: 'Club "A"', White: 'A' }, '1. f3 ; }\ne5 2. g4 Qh4# 0-1').replace(']\n[Date', '] [Date'), ['A'], { cutOff: 1 }],
     [pgn({ White: 'A' }).trimEnd() + ' ' + inline({ Event: 'Open; "B"', White: 'B' }, '1. f3 {weak\n} e5 2. g4 Qh4# 0-1'), [], { cutOff: 1, unreadable: 1 }],
+    ['[Event "X"]\n[%clk 0:02:00]} e5 1-0 [Event "Cup [White "Bo"]"]\n' + pgn({ White: 'A' }), ['A'], { cutOff: 1, unreadable: 1 }],
     [pgn({ White: 'A' }) + '\ufeff% export }\n' + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 1 }],
     [pgn({ White: 'A' }) + pgn({ White: 'B' }, '1. f3 {why} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
     [pgn({ Event: 'Cup {1}', White: 'A' }) + lost + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 2 }],
@@ -469,10 +470,16 @@ test('a PGN game may hold exactly 1 MiB, counted in the bytes of its file', asyn
 test('games that share a line are measured separately', async t => {
   const latin1 = text => Buffer.from(text, 'latin1')
   const [first, next] = [pgn({ White: 'First' }).trimEnd() + ' ', pgn({ Event: 'Été', White: 'Next' })]
+  const indented = bytes => {
+    const text = pgn({}, '1. e4 {} e5 0-1').trimEnd().replace(/\n(\[.*\])\n\n/, '\n  $1 ')
+    return text.replace('{', '{' + 'x'.repeat(bytes - text.length))
+  }
   const accents = sized(recordLimit + 1, 'é').trimEnd() + ' '
   for (const [text, white, skipped] of [
     [latin1(first + sized(recordLimit - 1, 'x', { Event: 'Ete', White: 'Next' }).replace('Ete', 'Été')), ['First', 'Next'], {}],
-    [Buffer.concat([Buffer.from(accents), latin1(next)]), ['Next'], { oversized: 1 }]
+    [Buffer.concat([Buffer.from(accents), latin1(next)]), ['Next'], { oversized: 1 }],
+    [indented(recordLimit) + next, ['Ada', 'Next'], {}],
+    [indented(recordLimit + 1) + next, ['Next'], { oversized: 1 }]
   ]) {
     const dir = await profile(t)
     const { run } = await importText(t, dir, text)
