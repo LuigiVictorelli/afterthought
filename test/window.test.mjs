@@ -705,6 +705,10 @@ async function retryFiles({ app, window, page }, profile, requests) {
 }
 
 async function importWhilePlaying({ window, page }, requests) {
+  await page.evaluate(() => window.imports.send({ kind: 'start', source: { kind: 'lichess', username: 'nobody' } }))
+  const stopped = await page.evaluate(() => window.imports.send({ kind: 'stop' }))
+  assert.equal(stopped.run.state, 'interrupted')
+
   await page.getByRole('radio', { name: 'Lichess' }).check()
   await page.getByRole('textbox', { name: 'Lichess username' }).fill(' ada ')
   await page.getByRole('button', { name: 'Start import' }).click()
@@ -749,7 +753,11 @@ async function reopenAndRetry(t, profile, port, requests) {
   assert.equal(await page.locator('#player').inputValue(), '', 'A site username never fills in a PGN name')
   await shot(page, 'import-interrupted')
   assert.equal(requests.length, before)
-  await page.getByRole('button', { name: 'Retry import' }).click()
+  const retry = page.getByRole('button', { name: 'Retry import' })
+  await retry.dispatchEvent('click', { detail: 2 })
+  const status = await page.evaluate(() => window.imports.send({ kind: 'status' }))
+  assert.equal(status.run.state, 'interrupted')
+  await retry.press('Enter')
   await page.getByRole('heading', { name: 'Import complete' }).waitFor()
   assert.deepEqual(await totals(page), ['3', '1', '2', '1,506 games'])
   assert.equal(requests.length, before + 1)
