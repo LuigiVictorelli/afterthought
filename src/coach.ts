@@ -103,7 +103,7 @@ export function createCoach(engine: string) {
           try { return board(root, sequence === 'ROOT' ? [] : sequence.split(/\s+/)) }
           catch { return null }
         })
-        return evaluate(engine, games, signal)
+        return evaluate(engine, games, signal, scores)
       }
       const result = await claude(signal, { model, effort: effort.toLowerCase(), prompt, check })
       signal.throwIfAborted()
