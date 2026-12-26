@@ -112,11 +112,9 @@ function showRun(run) {
   $('retryImport').hidden = running || state === 'done'
 }
 
-let poll = 0
 let prefilled = false
 let saved = ''
 function show(status) {
-  clearTimeout(poll)
   const known = status.kind === 'library'
   const run = known ? status.run : null
   const running = run?.state === 'running'
@@ -138,10 +136,24 @@ function show(status) {
     showSource()
   }
   prefilled = true
-  if (running) poll = setTimeout(() => send({ kind: 'status' }), 400)
 }
-async function send(request) {
-  show(await window.imports.send(request))
+
+const pollInterval = 400
+let poll = 0
+async function send(request, nextPollAt) {
+  const status = await window.imports.send(request)
+  clearTimeout(poll)
+  show(status)
+  if (status.run?.state !== 'running') return
+
+  // Small files often finish before the first regular poll. Keep its deadline for larger files.
+  if (status.run.source.kind === 'pgn' && (request.kind === 'start' || request.kind === 'retry')) {
+    const deadline = performance.now() + pollInterval
+    poll = setTimeout(() => send({ kind: 'status' }, deadline), 80)
+  } else {
+    const delay = nextPollAt === undefined ? pollInterval : nextPollAt - performance.now()
+    poll = setTimeout(() => send({ kind: 'status' }), delay)
+  }
 }
 
 function showSource() {
