@@ -329,6 +329,36 @@ test('tags and moves on one line keep every game whole', async t => {
   }
 })
 
+test('an Event line inside a closed comment stays in its game', async t => {
+  const embedded = pgn({ Event: 'Embedded', White: 'Cy' }, '1. d4 d5 1-0').trimEnd()
+  const comments = ['1. f3 {note\n[Event "Footnote"]\n} e5 2. g4 Qh4# 0-1', `1. f3 {see\n${embedded}\n} e5 2. g4 Qh4# 0-1`,
+    '1. f3 {one\n[Event "A"]\n[Event "B"]} e5 {two\n  [Event "C"] } 2. g4 Qh4# 0-1', mate + ' 0-1 {end\n[Event "Footnote"]\n}']
+  const text = comments.map((moves, i) => pgn({ Round: i }, moves)).join('') + pgn({ White: 'Next' })
+  for (const file of [text, text.replaceAll('\n', '\r\n')]) {
+    const dir = await profile(t)
+    const { run } = await importText(t, dir, file)
+    assert.deepEqual([run.state, reasons(run.skipped)], ['done', {}])
+    assert.deepEqual(readTable(dir).map(({ white, moves }) => [white, moves]),
+      ['Ada', 'Ada', 'Ada', 'Ada', 'Next'].map(white => [white, 'f3 e5 g4 Qh4']))
+    assert.equal(readTable(dir)[1].pgn.trim(), pgn({ Round: 1 }, comments[1]).trim())
+  }
+})
+
+test('an unclosed comment ends at the next game, however later games use comments', async t => {
+  const lost = pgn({ White: 'Lost' }, '1. e4 {never closed')
+  const long = pgn({ White: 'Long', Note: 'x'.repeat(8000) }, mate + ' 0-1')
+  for (const [text, names, skipped] of [
+    [pgn({ White: 'A' }) + pgn({ White: 'B' }, '1. f3 {why} e5 2. g4 Qh4# 0-1'), ['A', 'B'], { cutOff: 1 }],
+    [pgn({ Event: 'Cup {1}', White: 'A' }) + lost + pgn({ White: 'B' }), ['A', 'B'], { cutOff: 2 }],
+    [pgn({ White: 'A' }), ['A'], { cutOff: 1 }],
+    [long + long.repeat(140) + pgn({ White: 'B' }, mate + '} 0-1') + pgn({ White: 'C' }), ['Long', 'B', 'C'], { cutOff: 1, duplicate: 140 }]
+  ]) {
+    const dir = await profile(t)
+    const { run } = await importText(t, dir, lost + text)
+    assert.deepEqual([run.state, readTable(dir).map(row => row.white), reasons(run.skipped)], ['done', names, skipped])
+  }
+})
+
 test('zero castling keeps the original PGN and matches the same game in SAN', async t => {
   const dir = await profile(t)
   const game = pgn({}, '1. e4 d5 2. Nf3 Nc6 3. Bc4 Bf5 4. d3 Qd7 5.0-0! 5...0-0-0 0-1')
@@ -394,6 +424,43 @@ test('fragmented lines preserve split UTF-8 and game boundaries at the byte limi
     for (let i = 0; i < bytes.length; i += 512) yield bytes.subarray(i, i + 512)
   }
   assert.deepEqual(await Array.fromAsync(readLines(chunks())), [line, { oversized: true, endsGame: true }, 'next'])
+})
+
+const recordLimit = 1 << 20
+function sized(bytes, filler, tags = {}) {
+  const [head, tail] = pgn(tags, '1. e4 {|} e5 0-1').trimEnd().split('|')
+  const width = Buffer.byteLength(filler)
+  const room = bytes - Buffer.byteLength(head + tail)
+  const lines = Math.floor(room / (100 * width + 1)) - 1
+  return head + (filler.repeat(100) + '\n').repeat(lines) + 'x'.repeat(room - lines * (100 * width + 1)) + tail
+}
+
+test('a PGN game may hold exactly 1 MiB, counted in the bytes of its file', async t => {
+  const next = '\n\n' + pgn({ White: 'Next' })
+  for (const filler of ['x', 'é', '♞']) {
+    const fits = sized(recordLimit, filler), over = sized(recordLimit + 1, filler)
+    assert.deepEqual([fits, over].map(text => Buffer.byteLength(text)), [recordLimit, recordLimit + 1])
+    for (const [text, imported, skipped] of [
+      [fits, 1, {}], [fits + next, 2, {}], [(fits + next).replaceAll('\n', '\r\n'), 2, {}],
+      [over, 0, { oversized: 1 }], [over + next, 1, { oversized: 1 }], [(over + next).replaceAll('\n', '\r\n'), 1, { oversized: 1 }]
+    ]) {
+      const { run } = await importText(t, await profile(t), text)
+      assert.deepEqual([run.state, run.imported, reasons(run.skipped)], ['done', imported, skipped], filler)
+    }
+  }
+  for (const [bytes, imported, skipped] of [[recordLimit, 1, {}], [recordLimit + 1, 0, { oversized: 1 }]]) {
+    const latin1 = Buffer.from(sized(bytes, 'x').replaceAll('xxx', 'éxx'), 'latin1')
+    assert.equal(latin1.length, bytes)
+    const { run } = await importText(t, await profile(t), latin1)
+    assert.deepEqual([run.imported, reasons(run.skipped)], [imported, skipped], 'Windows-1252')
+  }
+})
+
+test('a Chess.com game over 1 MiB is skipped without losing the rest of its month', async t => {
+  const game = (id, bytes) => chesscom(id, {}, { pgn: sized(bytes, 'é', { Round: id }) })
+  const site = await provider(t, oneMonth(game(1, recordLimit + 1), game(2, recordLimit), chesscom(3)))
+  const { run } = await open(t, await profile(t), { fetch: site.fetch }).run({ kind: 'chesscom', username: 'ada' })
+  assert.deepEqual([run.state, run.imported, reasons(run.skipped)], ['done', 2, { oversized: 1 }])
 })
 
 test('oversized games do not swallow later headerless games', async t => {
@@ -913,6 +980,28 @@ test('a copy without a round cannot change either of two possible rematches', as
   await importAs(t, linked, 'Bo', pgn({ Link: chesscomUrl(1) }) + pgn({ Link: chesscomUrl(2) }))
   await importAs(t, linked, 'Ada', pgn() + pgn())
   assert.deepEqual(readTable(linked).map(row => row.user_sides), [2, 2, 1])
+})
+
+test('a plain copy never adds a game to three rematches, whatever the import order', async t => {
+  const orders = items => items.length < 2 ? [items]
+    : items.flatMap((item, i) => orders(items.toSpliced(i, 1)).map(rest => [item, ...rest]))
+  const rematches = [['Ada', pgn({ Round: '1' })], ['Ada', pgn({ Round: '2' })], ['Bo', pgn({ Round: '3' })]]
+  for (const player of ['Ada', 'Bo']) {
+    for (const order of orders([...rematches, [player, pgn()]])) {
+      const dir = await profile(t)
+      for (const [name, text] of order) await importAs(t, dir, name, text)
+      assert.deepEqual(readTable(dir).map(row => row.round).sort(), ['1', '2', '3'],
+        order.map(([name, text]) => name + ' ' + /Round "(.)"/.exec(text)[1]).join(', '))
+    }
+  }
+})
+
+test('an exact copy still adds its side when another rematch has that side', async t => {
+  const dir = await profile(t)
+  await importAs(t, dir, 'Ada', pgn({ Round: '1' }) + pgn({ Round: '2' }))
+  await importAs(t, dir, 'Bo', pgn())
+  await importAs(t, dir, 'Ada', pgn())
+  assert.deepEqual(readTable(dir).map(row => [row.round, row.user_sides]), [['1', 1], ['2', 1], [null, 3]])
 })
 
 test('a new game ID cannot be assigned to an arbitrary rematch', async t => {
