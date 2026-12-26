@@ -191,6 +191,9 @@ $('stopImport').onclick = ({ detail }) => {
   $('stopImport').disabled = true
   send({ kind: 'stop' })
 }
-$('retryImport').onclick = () => send({ kind: 'retry' })
+$('retryImport').onclick = ({ detail }) => {
+  if (detail > 1) return
+  send({ kind: 'retry' })
+}
 checkPlayer()
 showSource()
