@@ -1,6 +1,6 @@
 # Scripted offline window checks
 
-The player opens Afterthought, plays one synthetic drill, compares both moves, reopens the saved review and imports games.
+The app opens on **Choose games**. The tests cover the sample, synthetic imports, practice and review questions. In `npm.cmd run verify`, both windows run the startup and isolation test. The other window tests run in the extracted app and, with a live engine, also in the development app. To run them in the development app without an engine, use `npm.cmd test`.
 
 ## Review questions
 
@@ -18,7 +18,7 @@ The page must stay at `afterthought://app/` with its stylesheet loaded and no No
 
 The tests play the timed move by clicking and by dragging, and check that the capture holds before the board resets. The laptop run rejects an illegal move, changes and replays the calculated move, and blocks saving once. The move, rating and note must survive.
 
-After each comparison and reopening, check that the starting position waits with no selected row or playback controls.
+After each comparison, check that the starting position waits with no selected row or playback controls. Reopen from **Choose games** with **Finish the sample analysis** or **Open the sample review** and check again.
 
 - Without an engine, expect saved choices and **Analyze again**. Reopening keeps that prompt.
 - With `AFTERTHOUGHT_VERIFY_ENGINE` set, check all four replay rows, the **Best** line and **Starting position**. Reopen without Stockfish and check that the completed review survives.
@@ -27,7 +27,7 @@ In both runs, choose **Retry** to clear that attempt. On desktop, resize with th
 
 The live run restores Stockfish for this last launch. Choose **Analyze again** to keep the attempt. The test blocks saving the result once. Check the storage error, then choose **Analyze again** and expect scores with **Intuitive** still disabled. **Retry** would delete the attempt.
 
-A separate test writes saved analysis to a new profile and reopens it without an engine. Expect the opposite sign on every pawn and mate score, an unsigned `0.00`, the sign key above the rows and an unchanged `drill.sqlite`. The live run compares each shown score with its saved one.
+A separate test writes saved analysis to a new profile and reopens it without an engine. For this Black-to-move sample, expect the opposite sign on nonzero pawn and mate scores, an unsigned `0.00` and the sign key above the rows. The test compares the saved `attempt` rows before and after opening each review. The live sample test compares the displayed scores with the drill response.
 
 ## Import games
 
@@ -37,9 +37,9 @@ The test replaces only the native picker and wraps the worker to send requests t
 
 ## Practice positions
 
-Only the extracted app runs the scan test, through the sandboxed practice API. Separate window checks play through Choose games, promotion, draft recovery, comparison, replay and clearing.
+Only the extracted app runs the scan test, through the sandboxed practice API. Separate window tests cover date and speed filters, promotion, draft recovery, comparison, replay and clearing. Check that Escape cancels promotion, the knight choice appears under **Intuitive**, and **Continue calculating** keeps the second move and 0% confidence. In the replay test, mark and clear a square, inspect **Calculated**, then check that **Back to review** restores the last move.
 
-With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and the remaining time for each game after reopening.
+With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and elapsed intervals between observed progress updates after reopening. Without an engine, the extracted check ends after verifying the filters and missing-engine state.
 
 ## Gotchas
 
