@@ -195,8 +195,10 @@ function squarePoint(board, square, side = 'b') {
   ]
 }
 
+const playthrough = process.env.AFTERTHOUGHT_WINDOW_TESTS === 'startup' ? test.skip : test
+
 for (const input of ['click', 'drag']) {
-  test(`accepted timed ${input} holds the capture before a clean reset`, async t => {
+  playthrough(`accepted timed ${input} holds the capture before a clean reset`, async t => {
     const profile = await mkdtemp(join(profiles, 'afterthought-landing-'))
     const { window, page, close } = await launch(t, profile)
     await resize(window, page, [1366, 768])
@@ -393,7 +395,7 @@ const external = process.env.AFTERTHOUGHT_VERIFY_ENGINE
 const neighbor = join(dirname(packagedPath ?? electron), 'stockfish-windows-x86-64-universal.exe')
 const mode = external ? 'live Stockfish beside executable' : 'no engine, recovery prompt only'
 
-test(`play, restore and expire a held move (${mode})`, { timeout: 150000 }, async t => {
+playthrough(`play, restore and expire a held move (${mode})`, { timeout: 150000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-play-'))
   const original = await withEngine(async () => {
     const laptop = await launch(t, profile)
@@ -489,7 +491,7 @@ async function clickAfterSlowReply({ app, page, nextFrame }, failed) {
   await finish()
 }
 
-test('a restored review shows saved scores from White’s side', { timeout: 60000 }, async t => {
+playthrough('a restored review shows saved scores from White’s side', { timeout: 60000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-scores-'))
   const root = 'r2r2k1/p1q2ppp/1pb1pn2/2p1N3/3PPB2/P1P2P2/6PP/R2QR1K1 b - - 2 16'
   const file = join(profile, 'drill.sqlite')
@@ -564,7 +566,7 @@ async function listRows(page, id) {
 }
 const totals = page => Promise.all(['found', 'added', 'skipped', 'libraryCount'].map(id => page.locator('#' + id).innerText()))
 
-test('imports on request, keeps the drill playable and resumes only on retry', { timeout: 120000 }, async t => {
+playthrough('imports on request, keeps the drill playable and resumes only on retry', { timeout: 120000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-games-'))
   const requests = []
   let held = true
@@ -811,7 +813,7 @@ function board({ page }, side) {
   }
 }
 
-test('leaving the clock rotates positions, leaving Calculate keeps the draft', async t => {
+playthrough('leaving the clock rotates positions, leaving Calculate keeps the draft', async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-rotate-'))
   seedCheckedLibrary(profile)
   const first = await launch(t, profile)
@@ -868,7 +870,7 @@ test('leaving the clock rotates positions, leaving Calculate keeps the draft', a
   await second.close()
 })
 
-test('an imported decision plays from the picker, survives reopening and clears on request', { timeout: 90000 }, async t => {
+playthrough('an imported decision plays from the picker, survives reopening and clears on request', { timeout: 90000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-decision-'))
   seedCheckedLibrary(profile)
   await chooseAndCalculate(await launch(t, profile))
@@ -1038,7 +1040,7 @@ async function importGame({ app, page, profile }, date, clock, from = page.locat
   if (from) await page.getByText('Added 1 game to your library.').waitFor()
 }
 
-test('new games never change the time controls in use', async t => {
+playthrough('new games never change the time controls in use', async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-controls-'))
   const run = await launch(t, profile)
   const { page, close } = run
@@ -1058,7 +1060,7 @@ test('new games never change the time controls in use', async t => {
   await close()
 })
 
-test('restoring all non-bullet speeds leaves new bullet games off by default', async t => {
+playthrough('restoring all non-bullet speeds leaves new bullet games off by default', async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-bullet-'))
   const run = await launch(t, profile)
   const { page } = run
@@ -1074,7 +1076,7 @@ test('restoring all non-bullet speeds leaves new bullet games off by default', a
   await run.close()
 })
 
-test('new games reach practice from a review and from the exhausted card', async t => {
+playthrough('new games reach practice from a review and from the exhausted card', async t => {
   for (const from of ['review', 'card']) {
     const profile = await mkdtemp(join(profiles, 'afterthought-arrivals-'))
     seedCheckedLibrary(profile, practice => {
@@ -1101,7 +1103,7 @@ test('new games reach practice from a review and from the exhausted card', async
   }
 })
 
-test('a finished comparison waits for a line and follows the player', { timeout: 60000 }, async t => {
+playthrough('a finished comparison waits for a line and follows the player', { timeout: 60000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-replay-'))
   seedCheckedLibrary(profile, practice => {
     const { fen } = practice.claim({ speeds: ['rapid'] })
@@ -1174,7 +1176,7 @@ test('a finished comparison waits for a line and follows the player', { timeout:
   await close()
 })
 
-test('practice supplies unique decisions across shutdown and filter changes', {
+playthrough('practice supplies unique decisions across shutdown and filter changes', {
   skip: !packagedPath && 'Needs the packaged Windows app, which npm run verify:zip tests on Windows', timeout: 90000
 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-practice-'))
@@ -1342,7 +1344,7 @@ function fakeClaude() {
   })
 }
 
-test('Ask checks the plan, keeps chat in the review and cancels Claude on close', async t => {
+playthrough('Ask checks the plan, keeps chat in the review and cancels Claude on close', async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-ask-'))
   const store = openStore(join(profile, 'drill.sqlite'))
   store.save({ first: null, second: { uci: 'c5c4' }, confidence: 50, note: 'Private reflection' })
