@@ -37,7 +37,7 @@ The test replaces only the native picker and wraps the worker to send requests t
 
 ## Practice positions
 
-Only the extracted app runs the scan test, through the sandboxed practice API. Separate window checks play through Choose games, promotion, draft recovery, comparison, replay and clearing.
+Only the extracted app runs the scan test, through the sandboxed practice API. Separate window checks play through Choose games, promotion, draft recovery, comparison, replay and clearing. Two checks lock `games.sqlite` during an edit. The edit must save by itself after the lock clears. Closing must wait for it or ask before losing it. The test answers the native message in place of the player.
 
 With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and the remaining time for each game after reopening.
 

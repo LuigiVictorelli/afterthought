@@ -123,6 +123,39 @@ test('choices survive every failed save and reach storage before analysis', asyn
   assert.deepEqual(log[3].slice(1), [sample.fen, sample.played, ['f6e4', 'c5c4']])
 })
 
+test('a retry writes the newest draft and only its own save clears the unsaved mark', async () => {
+  const writes = []
+  let stored = ''
+  const session = open({ save: (_first, { note }) => {
+    const { promise, resolve, reject } = Promise.withResolvers()
+    writes.push({ fail: () => reject(Error('locked')), land: () => { stored = note; resolve() } })
+    return promise
+  } })
+  const edit = note => session.send({ kind: 'draft', uci: 'c5c4', confidence: null, note })
+  await session.send({ kind: 'start', seconds: 5 })
+  const locking = session.send(lock)
+  writes.shift().land()
+  assert.equal((await locking).unsaved, false)
+  assert.equal(session.unsaved(), false)
+
+  const edits = [edit('older'), edit('newest')]
+  assert.equal(session.unsaved(), true, 'an edit on its way to storage is not saved yet')
+  writes.shift().land()
+  await edits[0]
+  assert.equal(session.unsaved(), true, 'an older save says nothing about the newest edit')
+  writes.shift().fail()
+  assert.equal((await edits[1]).unsaved, true)
+  assert.equal(session.view().unsaved, true)
+
+  const retry = session.send({ kind: 'save' })
+  writes.shift().land()
+  assert.deepEqual(await retry, { unsaved: false })
+  assert.equal(stored, 'newest')
+  assert.equal(session.unsaved(), false)
+  assert.deepEqual(await session.send({ kind: 'save' }), { unsaved: false })
+  assert.equal(writes.length, 0, 'a stored draft is not written again')
+})
+
 test('nothing before Compare names the game move, and other positions cannot interrupt the clock', async () => {
   const session = open({})
   const refused = async (...kinds) => {

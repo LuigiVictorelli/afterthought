@@ -938,13 +938,75 @@ playthrough('practice', 'an edit made while the library is locked saves by itsel
   await unsaved.waitFor()
   await shot(page, 'draft-unsaved')
   assert.equal(saved.get().note, 'Before the lock')
-  assert.ok(await unsaved.isVisible())
+  await page.locator('#library').click()
+  await page.locator('#sample').click()
+  await unsaved.waitFor()
+  assert.equal(await page.locator('#reason').inputValue(), 'Newest edit', 'the sample cannot replace an unsaved draft')
   db.exec('ROLLBACK')
   await waitUntilSaved('Newest edit')
   await unsaved.waitFor({ state: 'hidden' })
   await close()
   assert.equal(saved.get().note, 'Newest edit')
   await checkReopened(t, profile, 'Newest edit')
+})
+
+playthrough('practice', 'closing while the library is locked waits for the edit and never hides a loss', { timeout: 60000 }, async t => {
+  const first = await calculateImported(t, 'afterthought-locked-close-')
+  const { app, page, window, profile, db, saved, waitUntilSaved } = first
+  // The message box is native, so record what it says and answer in its place.
+  const answerWith = (app, response) => app.evaluate(({ dialog }, response) => {
+    globalThis.asked = []
+    dialog.showMessageBox = (_window, { signal, ...options }) => {
+      globalThis.asked.push(options)
+      return new Promise(resolve => {
+        if (response !== null) resolve({ response })
+        signal.addEventListener('abort', () => resolve({ response: options.cancelId }))
+      })
+    }
+  }, response)
+  async function waitUntilAsked(app) {
+    for (const end = performance.now() + 8000; ;) {
+      const [asked] = await app.evaluate(() => globalThis.asked)
+      if (asked) return asked
+      assert.ok(performance.now() < end, 'closing never asked about the unsaved edit')
+      await sleep(50)
+    }
+  }
+  const requestClose = window => window.evaluate(window => window.close())
+
+  await answerWith(app, 0)
+  db.exec('BEGIN IMMEDIATE')
+  await page.locator('#reason').fill('Kept open')
+  await requestClose(window)
+  const { message, buttons } = await waitUntilAsked(app)
+  assert.deepEqual([message, buttons], ['Your latest change is not saved yet', ['Keep open', 'Close anyway']])
+  db.exec('ROLLBACK')
+  await waitUntilSaved('Kept open')
+  assert.equal(await page.locator('#reason').inputValue(), 'Kept open')
+
+  await answerWith(app, null)
+  db.exec('BEGIN IMMEDIATE')
+  await page.locator('#reason').fill('Saved while closing')
+  const exited = once(app.process(), 'close')
+  await requestClose(window)
+  await waitUntilAsked(app)
+  assert.equal(saved.get().note, 'Kept open')
+  db.exec('ROLLBACK')
+  assert.deepEqual(await exited, [0, null])
+  assert.equal(saved.get().note, 'Saved while closing')
+
+  const second = await launch(t, profile)
+  await second.page.getByRole('button', { name: 'Resume calculation' }).click()
+  await noteIs(second.page, 'Saved while closing')
+  await answerWith(second.app, 1)
+  db.exec('BEGIN IMMEDIATE')
+  await second.page.locator('#reason').fill('Given up')
+  const abandoned = once(second.app.process(), 'close')
+  await requestClose(second.window)
+  assert.deepEqual(await abandoned, [0, null])
+  db.exec('ROLLBACK')
+  assert.equal(saved.get().note, 'Saved while closing')
+  await checkReopened(t, profile, 'Saved while closing')
 })
 
 playthrough('practice', 'an imported decision plays from the picker, survives reopening and clears on request', { timeout: 90000 }, async t => {

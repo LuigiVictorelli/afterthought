@@ -55,6 +55,8 @@ If the selection runs out, widen the dates or select another time control. If St
 
 If you switch away or close the app during the clock, that position goes back in the pool. You get a different position next when one is available. Leaving during calculation keeps your draft. Choose **Resume calculation** with matching filters, or **Back to drill** to reopen the last saved attempt.
 
+If a change cannot be saved, a notice stays on the page while the app keeps trying. If you close the app before then, it waits for the save. You can choose **Close anyway**, which may lose the changes since the last save.
+
 **Clear progress** removes practice drafts and results after confirmation. Your games and the separate sample drill stay on this PC.
 
 ## Ask about a review

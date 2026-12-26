@@ -1151,7 +1151,7 @@ textarea {
   margin-bottom: 14px;
 }
 
-#writeError {
+#writeError, #unsaved {
   color: var(--gold);
   margin: 0 0 12px;
 }
