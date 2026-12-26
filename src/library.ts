@@ -37,7 +37,11 @@ function upgrade(db: DatabaseSync, empty: boolean) {
   const demote = db.prepare("UPDATE practice SET priority = -1 WHERE game_id = ? AND ply = ? AND outcome = 'good'")
   const forget = db.prepare('DELETE FROM practice WHERE game_id = ? AND ply = ?')
   const reopen = db.prepare('UPDATE game SET scanned = 0 WHERE id = ?')
-  for (const { id, moves } of db.prepare('SELECT id, moves FROM game NOT INDEXED').iterate()) {
+  const games = db.prepare(`
+    WITH checked AS MATERIALIZED (SELECT DISTINCT game_id FROM practice)
+    SELECT id, moves FROM checked JOIN game ON game.id = checked.game_id
+  `)
+  for (const { id, moves } of games.iterate()) {
     let quiet = 0
     const line = String(moves).split(' ')
     for (const [index, san] of line.entries()) {
