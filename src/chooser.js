@@ -110,7 +110,7 @@ function render() {
   for (const [i, bar] of [...$('hist').children].entries()) {
     bar.style.height = 100 * shown[i] / tallest + '%'
     bar.classList.toggle('selected', i >= left && i < right)
-    bar.dataset.tip = `${monthName(first + i)} · ${count(shown[i], 'game')}`
+    bar.dataset.games = shown[i]
   }
   if (size) {
     $('dates').textContent = left === right - 1 ? monthName(first + left) : `${monthName(first + left)} – ${monthName(first + right - 1)}`
@@ -367,9 +367,10 @@ $('chart').onpointermove = e => {
   if (dragging) return moveHandle(dragging, Math.round(at))
   hideTip()
   if (!e.target.closest('#plot')) return
-  const bar = $('hist').children[Math.min(size - 1, Math.floor(at))]
+  const index = Math.min(size - 1, Math.floor(at))
+  const bar = $('hist').children[index]
   bar.classList.add('over')
-  $('tip').textContent = bar.dataset.tip
+  $('tip').textContent = `${monthName(first + index)} · ${count(Number(bar.dataset.games), 'game')}`
   $('tip').style.left = Math.min(88, Math.max(12, 100 * at / size)) + '%'
   $('tip').hidden = false
 }
