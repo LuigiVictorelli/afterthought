@@ -16,6 +16,7 @@ export type Network = {
 
 const batchSize = 200
 const batchTime = 250
+const yieldInterval = 25
 const minimumCooldown = 60_000
 const longestWait = 5 * 60_000
 const attempts = 3
@@ -113,6 +114,7 @@ export function createImporter(library: Library, network: Network) {
     const { source } = run
     let batch: (Game | Skip)[] = []
     let committed = performance.now()
+    let lastYield = committed
 
     function commit() {
       const tally = { imported: run.imported, skipped: { ...run.skipped } }
@@ -129,11 +131,14 @@ export function createImporter(library: Library, network: Network) {
     }
     async function record(entry: Game | Skip) {
       batch.push(entry)
-      if (batch.length < batchSize && performance.now() - committed < batchTime) return
-      commit()
+      const now = performance.now()
+      const commitDue = batch.length >= batchSize || now - committed >= batchTime
+      if (commitDue) commit()
+      else if (now - lastYield < yieldInterval) return
       await yieldToMessages()
       signal.throwIfAborted()
-      committed = performance.now()
+      lastYield = performance.now()
+      if (commitDue) committed = lastYield
     }
 
     async function scan(unit: Unit, read: () => Promise<void>) {
