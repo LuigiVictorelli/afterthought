@@ -310,20 +310,9 @@ async function findNext(id, autostart, action) {
     if (reply.state === 'idle' || reply.state === 'stopped') started = null
     else if (reply.state !== 'scanning') return showProblem(reply.state)
     else {
-      // Progress counts can scan the whole library, even for a narrow filter.
-      const checkEarly = !waited && library.games <= 1000
-      waited = true
       showSearching(reply)
-      if (!checkEarly) {
-        await pause(500)
-        continue
-      }
-      const deadline = performance.now() + 500
-      await pause(32)
-      if (id !== search || performance.now() >= deadline) continue
-      // A failed engine can release cached positions. Try the normal claim before showing the error.
-      const status = await send({ kind: 'status' })
-      if (status.state !== 'engine') await pause(Math.ceil(deadline - performance.now()))
+      await pause(waited || library.games > 1000 ? 500 : 32)
+      waited = true
     }
   }
 }
