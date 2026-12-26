@@ -58,7 +58,8 @@ export async function runTests(executable) {
   const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
 
   // Verification exercises the same bundles in the ZIP. Keep both playthroughs for live engine checks.
-  env.AFTERTHOUGHT_WINDOW_TESTS = !executable && process.argv.includes('--packaging') && !env.AFTERTHOUGHT_VERIFY_ENGINE
+  const packaging = process.argv.includes('--packaging')
+  env.AFTERTHOUGHT_WINDOW_TESTS = !executable && packaging && !env.AFTERTHOUGHT_VERIFY_ENGINE
     ? 'startup' : 'full'
 
   async function run(label, args) {
@@ -85,7 +86,6 @@ export async function runTests(executable) {
   try {
     if (executable) {
       env.AFTERTHOUGHT_EXE = executable
-      await run('extracted-app window tests', [...testArgs, 'test/window.test.mjs'])
     } else {
       delete env.AFTERTHOUGHT_EXE
       await run('source build', [process.env.npm_execpath, 'run', 'build'])
@@ -95,8 +95,14 @@ export async function runTests(executable) {
         env.ELECTRON_OVERRIDE_DIST_PATH = join(root, 'Afterthought [1] ~')
         cpSync('node_modules/electron/dist', env.ELECTRON_OVERRIDE_DIST_PATH, { recursive: true })
       }
-      await run('source tests', [...testArgs, 'test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs', 'test/window.test.mjs'])
     }
+
+    // Overlap unit tests with the longer packaged playthroughs during verification.
+    const files = ['test/window.test.mjs']
+    if (executable ? process.argv.includes('--with-unit-tests') : !packaging) {
+      files.push('test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs')
+    }
+    await run(executable ? 'extracted-app tests' : 'source tests', [...testArgs, ...files])
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 8 })
   }
