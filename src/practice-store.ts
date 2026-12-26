@@ -315,12 +315,20 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       return transaction(() => {
         order(filter)
         const range = scanning ? explored(filter) : { through: Infinity }
+        let ids: string | null | undefined
         const boundary = range.through === Infinity ? prefix.get()?.rank : undefined
         const find = (outcome: 'good' | 'mistake', minimum = 0) => {
           const args = { ...params(filter), outcome, ...range, minimum }
           if (range.ids) return byId.get(args)
           if (boundary === undefined) return byRank.get(args)
-          return byRank.get({ ...args, through: boundary }) ?? (useShuffle.get(outcome) ? byRank : byOutcome).get(args)
+          const hit = byRank.get({ ...args, through: boundary })
+          if (hit) return hit
+          if (!useShuffle.get(outcome)) return byOutcome.get(args)
+          if (!scanning && ids === undefined && (filter.from || filter.to || filter.speeds)) {
+            const row = small.get(params(filter))
+            ids = row ? String(row.ids) : null
+          }
+          return ids ? byId.get({ ...args, ids }) : byRank.get(args)
         }
         const good = find('good') ?? (scanning ? undefined : find('good', -1))
         const mistake = find('mistake')
