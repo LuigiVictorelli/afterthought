@@ -33,7 +33,8 @@ function send(command) {
 
 const monthIndex = month => Number(month.slice(0, 4)) * 12 + Number(month.slice(5)) - 1
 const date = (index, day) => new Date(Date.UTC(Math.floor(index / 12), index % 12, day))
-const monthName = index => date(index, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+const monthName = index => monthFormat.format(date(index, 1))
 const firstDay = index => date(index, 1).toISOString().slice(0, 10)
 const lastDay = index => date(index + 1, 0).toISOString().slice(0, 10)
 const group = ({ speed }) => speed ?? 'other'
