@@ -38,10 +38,11 @@ const utf8 = new TextDecoder('utf-8', { fatal: true })
 const windows1252 = new TextDecoder('windows-1252')
 
 function decode(line: Buffer) {
+  const text = (decoder: TextDecoder) => decoder.decode(line).replace(/\r$/, '')
   try {
-    return utf8.decode(line)
+    return text(utf8)
   } catch {
-    return windows1252.decode(line)
+    return { windows1252: text(windows1252) }
   }
 }
 
@@ -49,8 +50,15 @@ export const oversized = Symbol('oversized')
 const titleLine = /^\s*\[\s*Event\s+"/i
 const resultAtEnd = /(?:^|\s)(?:1-0|0-1|1\/2-1\/2|\*)\s*$/
 const tagBlock = /(?:\[\s*\w+\s+"(?:\\.|[^"\\])*"\s*\]\s*)+/
+const leadingTags = new RegExp(/^\s*/.source + tagBlock.source)
 const tagsOrIgnored = new RegExp(/^%.*|\{[^}]*\}?|;.*/.source + '|' + tagBlock.source, 'g')
-type Line = string | { oversized: true; endsGame: boolean }
+type TextLine = string | { windows1252: string }
+type Line = TextLine | { oversized: true; endsGame: boolean }
+export const lineText = (line: TextLine) => typeof line === 'string' ? line : line.windows1252
+
+// UTF-8 uses at most three bytes per character counted here, so most games need no measuring.
+export const tooLarge = (pgn: string, gained = 0) =>
+  pgn.length > recordLimit / 3 && Buffer.byteLength(pgn) - gained > recordLimit
 
 function oversizedLine() {
   let comment = false, stopped = false
@@ -93,7 +101,7 @@ export async function* readLines(chunks: AsyncIterable<Uint8Array>): AsyncGenera
   function finish() {
     const line: Line = overflow
       ? { oversized: true, endsGame: overflow.endsGame() }
-      : decode(buffer.subarray(0, size)).replace(/\r$/, '')
+      : decode(buffer.subarray(0, size))
     size = 0
     overflow = undefined
     return line
@@ -131,14 +139,20 @@ function header(line: string) {
 
 export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<string | typeof oversized> {
   let record: string[] = []
-  let size = 0
+  let size = -1
+  // Bytes that Windows-1252 text gains when measured as UTF-8.
+  let gained = 0
   let tagged = false, titled = false, moved = false, comment = false
   let depth = 0
 
   function* finish() {
-    if (tagged || moved) yield size > recordLimit ? oversized : record.join('\n')
+    if (tagged || moved) {
+      const pgn = record.join('\n')
+      yield size > recordLimit || tooLarge(pgn, gained) ? oversized : pgn
+    }
     record = []
-    size = depth = 0
+    size = -1
+    gained = depth = 0
     tagged = titled = moved = comment = false
   }
   function outsideComments(line: string) {
@@ -153,13 +167,13 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     }
     return text
   }
-  function* add(line: string) {
-    const title = titleLine.test(line)
-    const tag = title || (!comment && /^\s*\[\s*\w+\s/.test(line))
-    const newGame = title && (titled || comment)
-    if (newGame || (tag && (moved || !tagged))) yield* finish()
+  function* add(line: string, source: TextLine) {
+    const tag = !comment && /^\s*\[\s*\w+\s/.test(line)
+    const title = tag && titleLine.test(line)
+    if (tag && (moved || !tagged || (title && titled))) yield* finish()
     if (!tag && !comment && line.startsWith('%')) return
     size += line.length + 1
+    if (typeof source !== 'string') gained += Buffer.byteLength(line) - line.length
     if (size <= recordLimit) record.push(line)
     else record = []
     if (tag) {
@@ -175,16 +189,39 @@ export async function* splitGames(lines: AsyncIterable<Line>): AsyncGenerator<st
     if (!depth && !comment && resultAtEnd.test(text)) yield* finish()
   }
 
+  // An Event line inside a comment is a note if the comment closes before another one opens.
+  // Otherwise the comment was never closed and the line starts the next game.
+  let held: TextLine[] = []
+  let heldSize = 0
+  function* release(note: boolean) {
+    if (!note) yield* finish()
+    for (const line of held) {
+      for (const part of separateTags(lineText(line), comment)) yield* add(part, line)
+    }
+    held = []
+    heldSize = 0
+  }
+
   for await (const line of lines) {
-    if (typeof line !== 'string') {
+    if (typeof line !== 'string' && 'oversized' in line) {
+      if (held.length) yield* release(false)
       size = Infinity
       moved = true
       comment = false
       if (line.endsGame) yield* finish()
       continue
     }
-    for (const part of separateTags(line, comment && !titleLine.test(line))) yield* add(part)
+    const text = lineText(line)
+    if (!held.length && !(comment && titleLine.test(text))) {
+      for (const part of separateTags(text, comment)) yield* add(part, line)
+      continue
+    }
+    held.push(line)
+    heldSize += text.length + 1
+    const brace = /[{}]/.exec(text.replace(leadingTags, ''))?.[0]
+    if (brace || heldSize > recordLimit) yield* release(brace === '}')
   }
+  if (held.length) yield* release(false)
   yield* finish()
 }
 
@@ -374,7 +411,6 @@ function identify({ player, accounts }: Claims, names: Names) {
 }
 
 export function readGame(pgn: string, claims: Claims, lines = new MainlineCache()): Game | Skip {
-  if (pgn.length > recordLimit) return 'oversized'
   const header = readTags(pgn)
   if (!header) {
     const lastLine = pgn.trimEnd().split('\n').at(-1)?.trimStart()

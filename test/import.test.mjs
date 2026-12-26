@@ -332,14 +332,15 @@ test('tags and moves on one line keep every game whole', async t => {
 test('an Event line inside a closed comment stays in its game', async t => {
   const embedded = pgn({ Event: 'Embedded', White: 'Cy' }, '1. d4 d5 1-0').trimEnd()
   const comments = ['1. f3 {note\n[Event "Footnote"]\n} e5 2. g4 Qh4# 0-1', `1. f3 {see\n${embedded}\n} e5 2. g4 Qh4# 0-1`,
-    '1. f3 {one\n[Event "A"]\n[Event "B"]} e5 {two\n  [Event "C"] } 2. g4 Qh4# 0-1', mate + ' 0-1 {end\n[Event "Footnote"]\n}']
+    '1. f3 {one\n[Event "A"]\n[Event "B"]} e5 {two\n  [Event "C"] } 2. g4 Qh4# 0-1', mate + ' 0-1 {end\n[Event "Footnote"]\n}',
+    '1. f3 {\n[Event "Footnote"]\n[%clk 0:01]} e5 2. g4 Qh4# 0-1', '1. f3 {\n[Event "Footnote"]} e5 ; see [Event "Other"]\n2. g4 Qh4# 0-1']
   const text = comments.map((moves, i) => pgn({ Round: i }, moves)).join('') + pgn({ White: 'Next' })
   for (const file of [text, text.replaceAll('\n', '\r\n')]) {
     const dir = await profile(t)
     const { run } = await importText(t, dir, file)
     assert.deepEqual([run.state, reasons(run.skipped)], ['done', {}])
     assert.deepEqual(readTable(dir).map(({ white, moves }) => [white, moves]),
-      ['Ada', 'Ada', 'Ada', 'Ada', 'Next'].map(white => [white, 'f3 e5 g4 Qh4']))
+      [...comments.map(() => 'Ada'), 'Next'].map(white => [white, 'f3 e5 g4 Qh4']))
     assert.equal(readTable(dir)[1].pgn.trim(), pgn({ Round: 1 }, comments[1]).trim())
   }
 })
