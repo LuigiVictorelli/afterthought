@@ -114,7 +114,7 @@
               <span id="played"></span>
             </div>
             <h2 id="instruction">Select a line to play it.</h2>
-            <div id="legend" class="flex"><span id="judgment"></span><span id="perspective">+ White · - Black</span></div>
+            <div id="legend" class="flex"><span id="judgment"></span><span id="compared"></span><span id="perspective">+ White · - Black</span></div>
             <p id="mates">#3 is mate in 3 for White, #-3 for Black.</p>
             <div id="rows"></div>
             <div id="playback" hidden>
@@ -133,11 +133,35 @@
               <button id="analyze" class="primary">Analyze again</button>
             </div>
             <details id="saved" hidden><summary class="label">Reasoning</summary><p id="note"></p></details>
-            <button id="ask"><i data-icon="chat"></i>Ask a question</button>
+            <button id="openAnalysis"><i data-icon="search"></i>Analysis</button>
             <button id="retry" class="primary">Retry <i data-icon="undo"></i></button>
             <button id="next" class="primary">Next position <i data-icon="arrow"></i></button>
           </section>
-          <section id="chat" aria-label="Ask a question" inert></section>
+          <section id="analysis" aria-label="Analysis" data-tab="moves" inert>
+            <div class="top"><button id="back" class="subtle" title="Back to Compare (Esc)"><i data-icon="back"></i>Back</button><span id="engine"></span></div>
+            <div id="engineBox"><ol id="engineLines" aria-label="Stockfish’s best lines"></ol><p id="engineNote"></p></div>
+            <div id="tabs" role="group" aria-label="Show below">
+              <button id="movesTab" class="option">Moves</button>
+              <button id="askTab" class="option">Ask Claude</button>
+            </div>
+            <div id="half">
+              <div id="moves">
+                <p id="noGame">This sample has no game. Play a move on the board to try your own line.</p>
+                <table id="game">
+                  <thead><tr><td></td><th scope="col" id="whiteName"></th><th scope="col" id="blackName"></th><th scope="col"><span class="unseen">Time</span></th></tr></thead>
+                  <tbody id="gameMoves"><tr id="tried"><td colspan="4"><div><b id="author"></b><div id="triedMoves" role="group" aria-labelledby="author"></div></div></td></tr></tbody>
+                </table>
+              </div>
+              <section id="chat" aria-label="Ask Claude"></section>
+            </div>
+            <div id="steps">
+              <button id="toStart" class="iconbtn" title="Start of the game (Home)" aria-label="Start of the game"><i data-icon="first"></i></button>
+              <button id="stepBack" class="iconbtn" title="Step back (←)" aria-label="Step back"><i data-icon="prev"></i></button>
+              <button id="stepForward" class="iconbtn" title="Step forward (→)" aria-label="Step forward"><i data-icon="step"></i></button>
+              <button id="toEnd" class="iconbtn" title="Last move (End)" aria-label="Last move"><i data-icon="last"></i></button>
+              <button id="backToGame" class="subtle"><i data-icon="undo"></i><span id="returnTo"></span></button>
+            </div>
+          </section>
         </aside>
       </main>
       <section id="chooser" aria-labelledby="chooserTitle" hidden>

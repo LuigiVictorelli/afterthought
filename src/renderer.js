@@ -1,12 +1,15 @@
 import { Chess } from 'chess.js'
 import { Chessboard, COLOR, FEN } from 'cm-chessboard/src/Chessboard.js'
+import {
+  analysisKey, analysisOpen, analysisPlayable, closeAnalysis, connectAnalysis, escapeAnalysis, openGame, pauseAnalysis, resetAnalysis, tryMove
+} from './analysis.js'
 import { annotate, clearAnnotations } from './annotations.js'
-import { chatKey, chatOpen, chatPlayable, closeChat, connectChat, escapeChat, pauseChat, resetChat, tryMove } from './chat.js'
+import { showPrompts } from './chat.js'
 import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser.js'
-import { leaveEvaluation, resetEvaluation, scheduleEvaluation, showEvaluation } from './evaluation.js'
+import { leaveEvaluation, onImproved, resetEvaluation, scheduleEvaluation, showEvaluation } from './evaluation.js'
 import './import-view.js'
 import { go, onPage, page } from './pages.js'
-import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly } from './player.js'
+import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly, refreshRows } from './player.js'
 import { playMove } from './sound.js'
 import { $, button, icon, pause, preferences, remember, select, sideName } from './ui.js'
 
@@ -231,7 +234,7 @@ function showClocks(clocks) {
   }
 }
 // Every new position passes through here, so clocks and the evaluation stay only while a draw supplies them.
-function place(move, clocks, at) {
+function place(move, { clocks, at } = {}) {
   clearAnnotations()
   showClocks(clocks)
   showEvaluation(phase === 'review' && at ? move?.fen ?? root : null, at)
@@ -240,9 +243,9 @@ function place(move, clocks, at) {
   selected = null
   highlight()
 }
-function show(move, dropped, clocks, at) {
+function show(move, { dropped, ...position } = {}) {
   const before = board.state.position.clone()
-  place(move, clocks, at)
+  place(move, position)
   const changed = squares.filter(square => before.getPiece(square) !== board.getPiece(square))
   for (const square of changed) {
     const piece = board.getPiece(square)
@@ -261,7 +264,7 @@ function locationAt(e) {
 const displayed = () => shown?.fen ?? root
 function active() {
   expire()
-  return snapshot === null && (phase === 'timed' || (phase === 'calculate' && !calculated) || chatPlayable())
+  return snapshot === null && (phase === 'timed' || (phase === 'calculate' && !calculated) || analysisPlayable())
 }
 function release() {
   if (gesture) {
@@ -298,7 +301,7 @@ function promote(path, dropped) {
 }
 function play(move, dropped) {
   if (phase === 'timed') lock(move, dropped)
-  else if (chatOpen()) tryMove(move, dropped)
+  else if (analysisOpen()) tryMove(move, dropped)
   else choose(move, dropped)
 }
 
@@ -310,7 +313,7 @@ annotate(men, {
 men.onpointerdown = e => {
   if (e.button !== 0 || !e.isPrimary || gesture || !active()) return
   e.preventDefault()
-  if (chatOpen()) pauseChat()
+  pauseAnalysis()
   const { square } = locationAt(e)
   const own = square && board.getPiece(square)?.startsWith(displayed().split(' ')[1])
   const from = own ? square : selected
@@ -380,7 +383,7 @@ document.addEventListener('keydown', e => {
   toggleClock(false)
   closePromotion()
   cancelInput()
-  if (chatOpen() && !dismissing) escapeChat()
+  if (analysisOpen() && !dismissing) escapeAnalysis()
 })
 
 function shapeRing() {
@@ -407,7 +410,7 @@ async function lock(move, dropped) {
   release()
   const state = await reply
   if (move && !state.timedOut) {
-    show(move, dropped)
+    show(move, { dropped })
     playMove(move.san)
     await Promise.allSettled($('pieces').getAnimations({ subtree: true }).map(motion => motion.finished))
     await pause(500)
@@ -466,7 +469,7 @@ function reconsider(move, dropped) {
   calculated = move
   men.style.touchAction = move ? 'auto' : 'none'
   $('turn').textContent = sideName(side) + (move ? '’s move' : ' to move')
-  show(move, dropped)
+  show(move, { dropped })
   $('choice').hidden = !move
   $('chosen').textContent = move?.san ?? ''
   $('initial').hidden = !!move
@@ -562,7 +565,7 @@ function showStages() {
 }
 function openStage(index) {
   if (page() !== 'drill') go('drill')
-  closeChat(index === live)
+  closeAnalysis(index === live)
   if (index === 2 && live === 1) {
     if (snapshot !== null) showLive()
     return compare()
@@ -577,7 +580,7 @@ async function showSnapshot(index) {
   openPanel(null)
   snapshot = index
   $('snapshot').hidden = false
-  place(move, undefined, { path: move ? [move.san] : [] })
+  place(move, { at: { ply: attempt.record?.ply ?? 0, path: move ? [move.san] : [] } })
   $('snapshotStage').textContent = steps[index].textContent + ' · Finished'
   $('snapshotMove').textContent = move?.san ?? 'Time expired'
   $('snapshotDetail').textContent = !move ? 'No intuitive move was recorded.'
@@ -602,14 +605,14 @@ function showLive() {
 for (const [i, step] of steps.entries()) step.onclick = () => openStage(i)
 $('returnLive').onclick = showLive
 
-function drawPly(step, number, animated, dropped, clocks, at) {
+function drawPly(step, number, { animated, drawn, ...position }) {
   const game = new Chess(step?.fen ?? root)
   const next = game.turn()
-  if (animated) show(step, dropped, clocks, at)
-  else place(step, clocks, at)
+  if (animated) show(step, position)
+  else place(step, position)
   $('turn').classList.toggle('white', next === COLOR.white)
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate'
-    : game.isInsufficientMaterial() ? 'Draw' : sideName(next) + ' to move'
+    : drawn || game.isInsufficientMaterial() ? 'Draw' : `${sideName(next)} to move${game.inCheck() ? ' · Check' : ''}`
   $('tempo').textContent = step?.san ? `${number} ${step.san}` : 'Starting position'
 }
 
@@ -624,7 +627,6 @@ function showReview(state) {
   $('played').textContent = [sample ? 'Sample' : groups[speed]?.[0], date && longDate(date), sideName(side)].filter(Boolean).join(' · ')
   $('judgment').textContent = !first ? 'Time expired' : first.uci === second.uci ? 'Same move' : 'You changed your move'
   $('perspective').hidden = failed
-  $('mates').hidden = !rows.some(row => row?.score?.startsWith('#'))
   $('failure').hidden = !failed
   $('engineError').hidden = !!storageError
   $('saveError').hidden = !storageError
@@ -632,10 +634,10 @@ function showReview(state) {
   $('analyze').textContent = 'Analyze again'
   $('note').textContent = note
   $('saved').hidden = !note
-  $('ask').hidden = failed
+  $('openAnalysis').hidden = failed
   $('retry').hidden = !sample
   $('next').hidden = sample
-  openPlayer(state, drawPly)
+  openPlayer(state, { draw: drawPly, openGame })
 }
 
 const views = {
@@ -702,14 +704,14 @@ async function send(command) {
   $('panel').scrollTop = 0
 }
 function enter(state) {
-  resetChat()
+  resetAnalysis()
   release()
   closePlayer()
   showClocks()
   attempt = state.kind === 'none' ? null : state
   $('resume').hidden = !attempt
   phase = state.kind
-  resetEvaluation()
+  resetEvaluation(attempt)
   live = phase === 'calculate' ? 1 : phase === 'review' || phase === 'failed' ? 2 : 0
   root = state.root ?? FEN.empty
   moves = new Map((state.moves ?? []).map(move => [move.uci, move]))
@@ -741,7 +743,7 @@ $('resume').onclick = () => openStage(live)
 document.addEventListener('keydown', e => {
   if (phase !== 'review' && phase !== 'failed') return
   if (page() !== 'drill' || snapshot !== null || e.altKey || e.ctrlKey || e.metaKey) return
-  if (chatOpen() ? chatKey(e) : playerKey(e.key)) e.preventDefault()
+  if (analysisOpen() ? analysisKey(e) : playerKey(e.key)) e.preventDefault()
 })
 
 onPage('drill', {
@@ -752,7 +754,7 @@ onPage('drill', {
   },
   leave() {
     leaveEvaluation()
-    closeChat(false)
+    closeAnalysis(false)
     pausePlayer()
     toggleClock(false)
     closeRail()
@@ -763,7 +765,7 @@ onPage('drill', {
     showStages()
   }
 })
-connectChat({
+connectAnalysis({
   attempt: () => attempt,
   settle() {
     closePromotion()
@@ -771,6 +773,11 @@ connectChat({
   },
   setMoves(list) { moves = new Map(list.map(move => [move.uci, move])) },
   draw: drawPly
+})
+onImproved(changes => {
+  Object.assign(attempt, changes)
+  refreshRows()
+  showPrompts()
 })
 connectChooser({
   settled: () => savingDraft,

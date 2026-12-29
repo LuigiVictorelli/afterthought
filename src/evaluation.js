@@ -1,59 +1,79 @@
 import { winningChance } from './practice'
 import { page } from './pages.js'
-import { $, sideName } from './ui.js'
+import { $, shownNumber, sideName } from './ui.js'
 
 const searchDelay = 120
+const deepest = 30
 const mate = /^#(-?)(\d+)$/
 
-let scores = new Map()
+let game = []
+let results = new Map()
 let shown = null
-let searching = null
+let watching = null
 let failed = false
 let timer = 0
-let changed = () => {}
+let improve = () => {}
 
-export function resetEvaluation() {
-  scores = new Map()
-  searching = null
+// Every position has one address, so a line that repeats the game's own moves moves along the game instead.
+export function addressOf(ply, path) {
+  let same = 0
+  while (same < path.length && path[same] === game[ply + same]?.san) same++
+  return { ply: ply + same, path: path.slice(same) }
+}
+export const keyOf = ({ ply, path }) => [ply, ...path].join(' ')
+
+export function resetEvaluation(review) {
+  game = review?.record?.steps ?? []
+  results = new Map()
   showEvaluation(null)
+  if (review?.kind === 'review') {
+    const { record, depth, lines } = review
+    results.set(keyOf({ ply: record?.ply ?? 0, path: [] }), { depth, lines })
+  }
 }
 // Stops the engine, including one that is still starting. Returning to the board asks again.
 export function leaveEvaluation() {
   clearTimeout(timer)
-  searching = null
-  if (shown) window.coach.send({ kind: 'leave' }).catch(() => {})
+  watching = null
+  failed = false
+  if (shown) window.analysis.send({ kind: 'leave' }).catch(() => {})
 }
 
-// `at` tells main how to reach the position: `{ ply }` in the real game or a `{ path }` from the practice position.
-// Scores belong to that route, because the same board can be a draw by repetition after other moves.
 export function showEvaluation(fen, at) {
-  const key = fen && (at.ply ?? at.path.join(' '))
-  if (shown?.key !== key) failed = false
-  shown = fen && { fen, at, key }
+  const address = fen && addressOf(at.ply, at.path)
+  const key = address && keyOf(address)
+  if (key === shown?.key) return
+  shown = fen && { ...address, fen, key }
+  watching = null
+  failed = false
   render()
   scheduleEvaluation()
 }
-export const currentScore = () => ({ score: scores.get(shown?.key), failed })
-export function onEvaluation(listener) { changed = listener }
+export function onImproved(listener) { improve = listener }
 
-// One search at a time, and none behind another page. Positions passed while it runs are skipped, so quick stepping never restarts Stockfish.
+// None behind another page. The wait keeps quick stepping from restarting Stockfish at every move.
 export function scheduleEvaluation() {
   clearTimeout(timer)
-  if (shown && page() === 'drill' && !searching && !failed && !scores.has(shown.key)) timer = setTimeout(search, searchDelay)
+  if (shown && page() === 'drill' && !watching && !failed) timer = setTimeout(watch, searchDelay)
 }
-async function search() {
-  const { at, key } = shown
-  const job = searching = {}
-  const reply = await window.coach.send({ kind: 'score', ...at }).catch(() => null)
-  if (searching !== job) return
-  searching = null
-  if (reply?.kind === 'score') scores.set(key, reply.score)
-  else if (shown?.key === key) failed = true
-  if (shown?.key === key) {
-    render()
-    changed()
+async function watch() {
+  const { ply, path, key } = shown
+  const known = results
+  const job = watching = {}
+  for (let depth = known.get(key)?.depth ?? 0; depth < deepest && watching === job;) {
+    const reply = await window.analysis.send({ kind: 'watch', ply, path, depth }).catch(() => ({ kind: 'error' }))
+    if (known !== results) return
+    if (reply.kind === 'lines' || reply.kind === 'over') {
+      const { lines = [], rows, score: over } = reply
+      depth = reply.depth ?? deepest
+      known.set(key, { depth, lines, over })
+      if (rows) improve({ rows, depth })
+    } else if (watching === job) {
+      watching = null
+      failed = reply.kind === 'error'
+    }
+    if (shown?.key === key) render()
   }
-  scheduleEvaluation()
 }
 
 // White's share of the bar, the short score and its spoken form.
@@ -66,10 +86,12 @@ function describe(score, turn) {
   const share = winningChance({ unit: 'cp', value: score * 100 })
   return [Math.min(96, Math.max(4, share)), pawns < 9.95 ? pawns.toFixed(1) : pawns.toFixed(0), `Evaluation ${score}`]
 }
+// The bar, the depth and the three lines always come from the same reply.
 function render() {
   const bar = $('evaluation')
   bar.hidden = !shown
-  const score = scores.get(shown?.key)
+  const { depth, lines = [], over } = results.get(shown?.key) ?? {}
+  const score = over ?? lines[0]?.score
   const [white, text, label] = !shown ? [50, '', '']
     : score ? describe(score, shown.fen.split(' ')[1])
       : failed ? [50, '–', 'No evaluation. Stockfish could not score this position']
@@ -80,4 +102,10 @@ function render() {
   bar.setAttribute('aria-label', label)
   bar.style.setProperty('--white', white + '%')
   $('evaluationScore').textContent = text
+
+  $('engine').textContent = !shown ? '' : (lines.length ? `depth ${depth} · ` : '') + (failed ? 'Stockfish unavailable' : 'Stockfish 19')
+  $('engineNote').textContent = over ? label
+    : failed && !score ? 'Check that stockfish-windows-x86-64-universal.exe is beside Afterthought.exe, then go to another move.' : ''
+  $('engineLines').innerHTML = lines.map(({ score, moves }) => `<li><b class="score${/^#?-/.test(score) ? ' black' : ''}">${score}</b><span>${
+    moves.flatMap((san, i) => [shownNumber(shown.fen, i) || [], san].flat()).join(' ')}</span></li>`).join('')
 }
