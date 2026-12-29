@@ -392,7 +392,7 @@ test('recorded clocks follow the mainline and are never guessed', () => {
   for (const Site of ['Chess.com', 'https://www.chess.com/', 'HTTPS://WWW.Chess.com:443/game', 'chess.com.']) {
     assert.deepEqual(read(clk('0:04:58', '0:02:20'), '300+3', { Site }, '')[0], ['5:00', '5:00'], Site)
   }
-  for (const Site of ['London ENG', 'https://chess.com.example/', 'https://example.com/chess.com', 'notchess.com', '']) {
+  for (const Site of ['London ENG', 'https://chess.com.example/', 'https://example.com/chess.com', 'notchess.com', '/chess.com/game/live/7', '']) {
     assert.deepEqual(read(clk('0:04:58', '0:02:20'), '300+3', { Site }, '')[0], [null, null], Site)
   }
 
