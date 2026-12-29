@@ -2,6 +2,7 @@ import { Chess } from 'chess.js'
 import { keepAnnotations } from './annotations.js'
 import { currentScore, onEvaluation, showEvaluation } from './evaluation.js'
 import { holdPlayer, moveNumber, plyTime, showLine } from './player.js'
+import { playMove } from './sound.js'
 import { $, icon, showOnline, sideName } from './ui.js'
 
 const answerDelay = 720
@@ -102,20 +103,22 @@ function setMoves(game) {
   board.setMoves(game.isGameOver() ? [] : game.moves({ verbose: true }).map(({ lan, san, after }) => ({ uci: lan, san, fen: after })))
 }
 function moveTo(ply, animated, dropped) {
+  const later = Math.max(ply, chat.ply)
   chat.ply = ply
   const { game, last } = position()
   board.settle()
   setMoves(game)
   board.draw(last ? { uci: last.lan, san: last.san, fen: last.after } : null, last && moveNumber(ply - 1), animated, dropped, clocks(), { path: here() })
+  if (animated) playMove(chat.path[later - 1])
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate' : game.isDraw() ? 'Draw'
     : `${sideName(game.turn())} to move${game.inCheck() ? ' · Check' : ''}`
   if (ply === chat.path.length) stop()
   refreshLine(game)
 }
-function visit(ply) {
+function visit(ply, animate = true) {
   stop()
   if (ply < 0 || ply > chat.path.length) return refreshLine()
-  moveTo(ply, Math.abs(ply - chat.ply) === 1)
+  moveTo(ply, animate && Math.abs(ply - chat.ply) === 1)
 }
 function run() {
   timer = setTimeout(run, plyTime)
@@ -379,7 +382,7 @@ function mount() {
   const clicks = {
     closeChat: editing ? returnToChat : closeChat, back: closeChat, again: problem?.again, connect, cancelConnect, disconnect,
     modelEffort: editSettings, cancelSettings: returnToChat, toggle: togglePlay, send: sendMessage,
-    home: () => visit(0), backOne: () => visit(chat.ply - 1), advance: () => visit(chat.ply + 1),
+    home: () => visit(0, false), backOne: () => visit(chat.ply - 1), advance: () => visit(chat.ply + 1),
     aboutMove: () => ask(`What about ${nameMove(here())}?`, here()),
     returnHere() {
       stop()
@@ -414,7 +417,7 @@ export function chatKey({ key, target }) {
   if (panelView !== 'connected' || $('promotion') || (target.matches('textarea') && target.value)) return false
   const ply = { ArrowLeft: chat.ply - 1, ArrowRight: chat.ply + 1, Home: 0, End: chat.path.length }[key]
   if (ply === undefined) return false
-  visit(ply)
+  visit(ply, key !== 'Home')
   return true
 }
 export function escapeChat() {

@@ -87,7 +87,8 @@ input:focus-visible,
 
 /* Chromium can leave animated descendants inert after their ancestor unlocks. */
 [inert] *,
-.locked :not(#comparing) {
+.locked :not(#comparing),
+.opening #app :not(header, #mute, #mute *) {
   interactivity: inert;
 }
 
@@ -186,6 +187,8 @@ h1 {
 
 #offline {
   display: flex;
+  flex: none;
+  white-space: nowrap;
   align-items: center;
   gap: 7px;
   color: var(--soft);
@@ -1915,8 +1918,17 @@ body.focusMode {
     padding-inline: 15px;
   }
 
-  .tagline {
+  .tagline,
+  :is(#openImports, #restart) .icon {
     display: none;
+  }
+
+  header {
+    gap: 5px;
+  }
+
+  #offline {
+    margin-right: 0;
   }
 
   .step {
@@ -1959,7 +1971,11 @@ body.focusMode {
 
   header {
     padding: 0 10px;
-    gap: 7px;
+  }
+
+  #offline {
+    flex: initial;
+    white-space: normal;
   }
 
   h1 {

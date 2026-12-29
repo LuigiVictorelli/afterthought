@@ -8,6 +8,14 @@ The session in `src/session.ts` owns the active position, attempt, and clock. A 
 
 Pure TypeScript rules in `src/drill.ts` take the legal moves, current state, request and time. The first legal move locks only if main receives it strictly before the monotonic deadline. Late releases count as no move. The calculation view omits the timed choice. The player can revisit it through the Intuitive stage. Compare requires a legal second move and a confidence value, including zero. Only Compare and recovery of a saved comparison can start drill analysis.
 
+## Sound
+
+`src/sound.js` in the renderer owns all sound. The code that draws an accepted or stepped move calls `playMove(san)` in the same tick, and the notation picks one of four sounds. A step back plays the sound of the move it undoes. Jumps, resets and restored boards never call it. esbuild embeds the WAV files in the renderer bundle, so they need no request, content policy change or extra ZIP entry. `scripts/sounds.mjs` generates the files.
+
+Only one sound plays at a time. A new one fades the previous one out over 5 ms. Starts are at least 70 ms apart. A move that comes sooner waits for its turn, and a newer move replaces it. Holding an arrow key therefore stays clear and ends with the last move's sound.
+
+The audio context starts suspended and suspends again 30 seconds after the last sound, because an open stream can keep Windows awake. If the audio clock is not running, for example without an audio device, a sound is dropped after one second so it cannot play late. The mute setting is stored with the other renderer preferences. Muting also stops the current sound. The button works at any moment, even while a landing move, a save or an opening position locks the other controls.
+
 ## Comparison
 
 The sample uses the existing `drill.sqlite` row in main. Practice uses the worker's `games.sqlite`. Compare commits both moves, confidence, note, and the local calendar date before starting analysis. An unavailable engine or failed result write leaves a retryable comparison. A saved review opens without an engine.

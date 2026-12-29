@@ -45,6 +45,7 @@ With Stockfish, the test also closes the window mid-scan and mid-clock, then res
 
 The tests step through four made-up games in both directions. They cover both colors, an increment with a missing time, and a game without clocks. They compare every square and both clocks with a separate reading of the PGN. Check that **Game** never plays by itself, that the board stays in place when clocks appear, and that other lines hide the clocks. A chat test opens chat before, inside and beyond its 48 half-moves and checks that closing it restores the exact move and marks. Inspect the `game-*` captures.
 
+<<<<<<< HEAD
 ## Evaluation bar
 
 The tests replace Stockfish with a small script that gives each position its own made-up score. They check that nothing about the evaluation shows before Compare finishes, that the board does not move, and that the bar matches every step of two games. They record every frame, so a score that stays for one frame of the next position fails. They also check quick stepping with one process, no process left after the review, a missing engine, and a move tried in chat. Inspect the `bar-*` captures.
@@ -52,6 +53,11 @@ The tests replace Stockfish with a small script that gives each position its own
 ## Squares
 
 The test captures the board at 100%, 125% and 150% scaling in all four themes and at 20 sizes, with some squares marked. Every pixel within three pixels of an edge must have the exact color of one of its two squares.
+=======
+## Sounds
+
+The app runs with `--mute-audio` and a fake audio output, so the tests are silent and need no sound card. The tests identify each sound that starts by comparing its samples with the WAV files. They cover timed and calculated moves, Game with castling, captures, a promotion, checks and mate, a line that plays by itself, and chat. Opening, jumping, **Home** and **Change** must stay silent. A burst of steps must play only its first and last moves. The output must be silent after muting, and when a missing audio device returns. The mute test also checks that the header fits. Inspect the `mute-*` captures.
+>>>>>>> origin/main
 
 ## Board arrows
 
@@ -59,7 +65,7 @@ The test compares window pixels. A right-drag must change nothing on the board u
 
 ## Progress bars
 
-The test holds the import, search and Compare bars on screen with fake replies. It reads each name from Chromium's accessibility tree and checks contrast in a light and a dark forced-colors palette. Inspect the `forced-*` captures. While Compare waits, the controls around its bar must stay locked.
+The test holds the import, search and Compare bars on screen with fake replies. It reads each name from Chromium's accessibility tree and checks contrast in a light and a dark forced-colors palette. Inspect the `forced-*` captures. While Compare waits, every control around its bar except mute must stay locked.
 
 ## Gotchas
 
