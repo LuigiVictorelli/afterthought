@@ -357,12 +357,12 @@ test('UCI exports deduplicate against SAN and require exact promotions and resul
 })
 
 test('recorded clocks follow the mainline and are never guessed', () => {
-  const read = (movetext, timeControl = '600', tags = {}, id = '') =>
+  const read = (movetext, timeControl = '600', tags = {}, id = 'chesscom:live:1') =>
     readClocks('pgn', id, [pgn(tags, movetext + ' 0-1')], timeControl).map(({ w, b }) => [w, b])
   const clk = (...times) => ['f3', 'e5', 'g4', 'Qh4#'].map((san, i) => san + (times[i] ? ` {[%clk ${times[i]}]}` : '')).join(' ')
   assert.deepEqual(read(clk('0:09:58.9', '0:10:00', '0:00:05.3', '1:05:00')),
     [['10:00', '10:00'], ['9:58.9', '10:00'], ['9:58.9', '10:00'], ['0:05.3', '10:00'], ['0:05.3', '1:05:00']])
-  assert.deepEqual(read(clk('00:59.0', '90:00', '0:00:00', '12:00:01'), '5400', {}, 'chesscom:live:1').slice(1),
+  assert.deepEqual(read(clk('00:59.0', '90:00', '0:00:00', '12:00:01'), '5400').slice(1),
     [['0:59.0', '1:30:00'], ['0:59.0', '90:00'], ['0:00', '90:00'], ['0:00', '12:00:01']])
 
   assert.deepEqual(read(mate), [])
@@ -386,15 +386,16 @@ test('recorded clocks follow the mainline and are never guessed', () => {
 
   assert.deepEqual(read(clk('1:30:20', '1:29:59'), '90+30').slice(0, 3),
     [[null, null], ['1:30:20', null], ['1:30:20', '1:29:59']], 'a time control in minutes is not a start in seconds')
+  assert.deepEqual(start('90+30', '', '', '1:30:20', '1:30:25'), [null, null], 'a start needs a first clock')
+  assert.deepEqual(start('600', '0:09:50'), ['10:00', null])
 
   const site = { Site: 'https://lichess.org/AAAAAAAA' }
-  const link = { Site: '?', Link: 'https://Lichess.org/AAAAAAAA' }
-  assert.deepEqual(read(clk('0:05:00', '0:04:59'), '300+3', link)[0], ['5:00', null], 'Lichess starts at exactly the base')
-  for (const [tags, id] of [[site, ''], [link, ''], [{ Site: 'lichess.org' }, ''], [{ Site: '?' }, 'lichess:AAAAAAAA']]) {
+  for (const [tags, id] of [[site, ''], [{ Site: '?', Link: 'https://Lichess.org:443/AAAAAAAA' }, ''], [{ Site: '?' }, ''], [{ Site: 'lichess.org' }, ''], [{ Site: '?' }, 'lichess:AAAAAAAA']]) {
     assert.deepEqual(read(clk('0:05:00', '0:02:30', '0:05:01', '0:02:20'), '300+3', tags, id),
       [['5:00', null], ['5:00', null], ['5:00', '2:30'], ['5:01', '2:30'], ['5:01', '2:20']], 'Black went berserk')
+    assert.deepEqual(read(clk('0:05:00', '0:04:59'), '300+3', tags, id)[0], ['5:00', null], 'only Chess.com runs the clock on a first move')
   }
-  assert.deepEqual(read(clk('0:05:00'), '300', site)[0], ['5:00', null])
+  assert.deepEqual(read(clk('0:05:00'), '300', site, '')[0], ['5:00', null])
 })
 
 test('a promotion is saved only as the piece the file names', async t => {

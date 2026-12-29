@@ -271,15 +271,14 @@ const fromSeconds = (seconds: number) =>
   [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':')
 
 // A clock before the first move comes from the time control, so it shows only if that side's first recorded clock agrees with it.
-function startingClocks(site: ReturnType<typeof siteOf>, timeControl: string | null, firsts: (string | null | undefined)[]) {
+function startingClocks(chesscom: boolean, timeControl: string | null, firsts: (string | null | undefined)[]) {
   const [, base = 0, increment = 0] = timeControl?.match(/^(\d{1,6})(?:\+(\d+))?$/)?.map(Number) ?? []
   const seconds = firsts.map(clock => clock ? toSeconds(clock) : null)
   // Some files give minutes, which would read as a far shorter time.
   if (!base || seconds.some(first => first !== null && first > base + increment)) return [null, null]
-  // Lichess halves a berserk clock without saying so. Its clocks do not run on a first move, so that time shows the real start.
-  // A file that names no site may come from there too.
-  const agrees = (first: number) => site === 'lichess' ? first === base : site === 'chesscom' || first > base / 2 + 1
-  return seconds.map(first => first !== null && agrees(first) ? trimClock(fromSeconds(base)) : null)
+  // Lichess halves a berserk clock without saying so, but its clocks do not run on a first move. Unless the game is known
+  // to be from Chess.com, only a first clock that still equals the base confirms the start.
+  return seconds.map(first => first === base || (first !== null && chesscom) ? trimClock(fromSeconds(base)) : null)
 }
 
 // Index p holds what each side had left after p half-moves. Later copies of the game fill times the first one lacks.
@@ -291,9 +290,8 @@ export function readClocks(source: string, id: string, copies: string[], timeCon
     for (const [i, text] of found?.entries() ?? []) recorded[i] ??= text
   }
   if (!recorded.some(Boolean)) return []
-  const tags = readTags(copies[0] ?? '')?.tags
-  const site = siteOf(source, id, tags?.get('site'), tags?.get('link'))
-  const [w = null, b = null] = startingClocks(site, timeControl, [recorded[0], recorded[1]])
+  const chesscom = siteOf(source, id, readTags(copies[0] ?? '')?.tags) === 'chesscom'
+  const [w = null, b = null] = startingClocks(chesscom, timeControl, [recorded[0], recorded[1]])
   const clocks = [{ w, b }]
   for (const [i, text] of recorded.entries()) {
     clocks.push({ ...clocks[i]!, [i % 2 ? 'b' : 'w']: text && trimClock(text) })
@@ -395,19 +393,17 @@ export function providerId(url: string | undefined) {
 
 const known = (value: string | undefined) => value && !/^[?.\-\s]*$/.test(value) ? value : null
 
-function siteOf(source: string, id: string, ...addresses: (string | undefined)[]) {
-  for (const address of [id.split(':')[0], source, ...addresses]) {
-    const host = address?.toLowerCase().replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
-    if (host === 'chesscom' || host === 'chess.com') return 'chesscom'
-    if (host === 'lichess' || host === 'lichess.org') return 'lichess'
-  }
-  return null
+function siteOf(source: string, id: string, tags: Map<string, string> | undefined) {
+  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')?.toLowerCase())
+  const host = site?.replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
+  return host === 'chesscom' || host === 'chess.com' ? 'chesscom'
+    : host === 'lichess' || host === 'lichess.org' ? 'lichess' : null
 }
 
 export function gameSpeed(source: string, id: string, pgn: string, clock: string | null, apiLabel: string | null) {
   if (id.startsWith('chesscom:daily:')) return null
   const tags = readTags(pgn)?.tags
-  const provider = siteOf(source, id, tags?.get('site'))
+  const provider = siteOf(source, id, tags)
   const event = provider === 'lichess' ? tags?.get('event')?.match(/^(?:rated|casual) (ultrabullet|bullet|blitz|rapid|classical|correspondence)\b/i)?.[1] : null
   return speedFor(provider, clock, apiLabel ?? tags?.get('timeclass') ?? tags?.get('speed') ?? event?.toLowerCase() ?? null)
 }
