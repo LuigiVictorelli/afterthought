@@ -2003,7 +2003,7 @@ playthrough('review', 'the evaluation bar stays away until Compare finishes and 
     assert.match(await page.evaluate(() => window.coach.send({ kind: 'score', path: [] }).catch(error => error.message)), /Unavailable/)
     assert.equal((await engines()).started, 0, stage)
   }
-  for (const size of [[1366, 768], [940, 560]]) {
+  for (const size of [[1366, 768], [940, 528]]) {
     await resize(window, page, size)
     if (size[0] === 1366) await page.locator('#sample').click()
     await page.locator('#start').waitFor()
@@ -2030,6 +2030,12 @@ playthrough('review', 'the evaluation bar stays away until Compare finishes and 
     const [box, board8, rail] = [await bar.boundingBox(), await surface(), await page.locator('#rail').boundingBox()]
     assert.ok(box.x >= rail.x + rail.width && box.x + box.width < board8.x, 'the bar fits between the sidebar and the board')
     assert.deepEqual([box.y, box.height], [board8.y, board8.height])
+    const hint = await page.locator('#drawingHelp').evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return [...range.getClientRects()].map(({ bottom }) => innerHeight - bottom)
+    })
+    assert.ok(hint.length === 1 && hint[0] >= 0, 'the drawing hint fits below the board')
     await shot(page, 'bar-' + size[0])
     await page.locator('#retry').click()
     await page.locator('#start').waitFor()

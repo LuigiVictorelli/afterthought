@@ -1903,6 +1903,11 @@ body.focusMode {
   main {
     padding-left: var(--bar);
   }
+
+  /* One line needs more room than the smallest board has. */
+  #drawingHelp {
+    margin-inline: -15px;
+  }
 }
 
 @media (max-width: 1000px) {
