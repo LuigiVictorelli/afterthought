@@ -40,6 +40,12 @@
 !/src/drill.ts
 !/src/review.ts
 !/src/session.ts
+!/src/sound.js
+!/src/sounds/
+!/src/sounds/capture.wav
+!/src/sounds/castle.wav
+!/src/sounds/check.wav
+!/src/sounds/move.wav
 !/src/main.ts
 !/src/index.html
 !/src/style.css
@@ -62,3 +68,4 @@
 !/scripts/package.mjs
 !/scripts/test.mjs
 !/scripts/test-progress.mjs
+!/scripts/sounds.mjs
