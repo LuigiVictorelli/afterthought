@@ -314,6 +314,23 @@ test('merging into a linked row preserves prior scans, claims and attempts', asy
   assert.ok(next.ply > ply + 2)
 })
 
+test('merging into a linked row without clocks keeps the times of the other copy', async t => {
+  const library = reopenable(t)
+  const timed = '1. e4 {[%clk 0:29:58]} e5 {[%clk 0:29:51]} 2. Nf3 {[%clk 0:29:40]} Nc6 {[%clk 0:29:30]}'
+  const line = '1. e4 e5 2. Nf3 Nc6'
+  library.db.add('pgn', game({ date: '?', line }))
+  library.db.add('pgn', game({ site: '?', line: timed }))
+  await scan(library.store, ranking([1], line), { from: rapid.from })
+  const { fen } = library.store.claim({})
+  startAndCompare(library.store, { fen })
+  const clocks = () => library.store.attempt({ action: 'find', fen }, '2026-01-01').finished.played.record.clocks
+  const before = clocks()
+  assert.deepEqual(before.at(-1), { w: '29:40', b: '29:30' })
+  library.db.transaction(() => library.db.add('pgn', game({ line })))
+  assert.equal(library.db.count(), 1)
+  assert.deepEqual(clocks(), before)
+})
+
 test('a missing engine leaves work available to retry and stop cancels an in-flight start', async t => {
   const { db, practice } = memory(t)
   db.add('pgn', game())

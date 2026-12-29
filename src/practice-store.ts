@@ -183,7 +183,10 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   const nextChange = '(SELECT coalesce(max(changed), 0) + 1 FROM attempt)'
   const begin = db.prepare(`INSERT INTO attempt(position, changed) VALUES (?, ${nextChange})`)
   const saved = `
-    SELECT a.*, c.ply, g.moves, g.pgn, g.time_control, g.played_on, g.speed
+    SELECT a.*, c.ply, g.moves, g.source, g.provider_id, g.time_control, g.played_on, g.speed,
+      (SELECT json_group_array(pgn) FROM (
+        SELECT g.pgn UNION ALL SELECT pgn FROM merged_pgn WHERE game_id = g.id
+      )) AS pgns
     FROM attempt a JOIN claimed c USING(position) JOIN game g ON g.id = c.game_id
   `
   const latestAttempt = db.prepare(saved + "WHERE a.stage != 'timed' ORDER BY a.changed DESC LIMIT 1")
@@ -252,6 +255,15 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     return { through: Number(pendingTail(selection)?.rank ?? Infinity) }
   }
 
+  // A copy merged into this game may be the only one with clocks.
+  function savedClocks(row: Record<string, SQLOutputValue>) {
+    const timeControl = typeof row.time_control === 'string' ? row.time_control : null
+    for (const pgn of JSON.parse(String(row.pgns)) as string[]) {
+      const clocks = readClocks(String(row.source), String(row.provider_id ?? ''), pgn, timeControl)
+      if (clocks.length) return clocks
+    }
+    return []
+  }
   function restore(row: Record<string, SQLOutputValue> | undefined): SavedAttempt | null {
     if (!row) return null
     const text = (value: SQLOutputValue | undefined) => typeof value === 'string' ? value : null
@@ -267,7 +279,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
           date: text(row.played_on), speed: text(row.speed) as Played['speed'],
           record: {
             ply: ply - 1, steps: replayMoves(DEFAULT_POSITION, moves),
-            clocks: readClocks(String(row.pgn), text(row.time_control))
+            clocks: savedClocks(row)
           } },
         analysis: typeof row.analysis === 'string' ? JSON.parse(row.analysis) as Evaluation[] : null
       }

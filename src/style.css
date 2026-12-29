@@ -450,7 +450,14 @@ figure {
 }
 
 #theirClock {
+  flex: none;
   margin-block: -5px;
+}
+
+figcaption:has(#theirClock:not([hidden])) #tempo {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #yourClock {

@@ -267,24 +267,26 @@ function readMainline(movetext: string): { moves: string[]; clocks: (string | nu
 
 const trimClock = (text: string) => text.replace(/^0+:(?=\d+:)/, '').replace(/^0+(?=\d)/, '')
 const toSeconds = (text: string) => text.split(':').reduce((sum, part) => 60 * sum + Number(part), 0)
-function startingClock(timeControl: string | null) {
-  const seconds = Number(timeControl?.match(/^(\d{1,6})(?:\+\d+)?$/)?.[1] ?? 0)
-  const pad = (n: number) => String(Math.floor(n)).padStart(2, '0')
-  return seconds ? `${pad(seconds / 3600)}:${pad(seconds / 60 % 60)}:${pad(seconds % 60)}` : null
+const fromSeconds = (seconds: number) =>
+  [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':')
+
+// A clock before the first move comes from the time control, so it shows only if the recorded clocks agree with it.
+function startingClocks(lichess: boolean, timeControl: string | null, firsts: (string | null | undefined)[]) {
+  const [, base = 0, increment = 0] = timeControl?.match(/^(\d{1,6})(?:\+(\d+))?$/)?.map(Number) ?? []
+  const seconds = firsts.map(clock => clock ? toSeconds(clock) : null)
+  // Some files give minutes, which would read as a far shorter time.
+  if (!base || seconds.some(first => first !== null && first > base + increment)) return [null, null]
+  // Lichess halves a berserk clock without saying so. Its clocks do not run on a first move, so that time shows the real start.
+  return seconds.map(first => !lichess || first === base ? trimClock(fromSeconds(base)) : null)
 }
 
 // Index p holds what each side had left after p half-moves.
-export function readClocks(pgn: string, timeControl: string | null): Clocks[] {
+export function readClocks(source: string, id: string, pgn: string, timeControl: string | null): Clocks[] {
   const header = readTags(pgn)
   const recorded = header && readMainline(header.movetext)?.clocks
   if (!recorded?.some(Boolean)) return []
-  const base = startingClock(timeControl)
-  // Lichess halves a berserk clock without saying so. Its clocks do not run on a first move, so that time shows the real start.
-  const lichess = providerId(header?.tags.get('site'))?.startsWith('lichess:')
-  const [w = null, b = null] = [0, 1].map(first => {
-    const clock = recorded[first]
-    return base && (!lichess || (clock && toSeconds(clock) === toSeconds(base))) ? trimClock(base) : null
-  })
+  const lichess = siteOf(source, id, header?.tags) === 'lichess'
+  const [w = null, b = null] = startingClocks(lichess, timeControl, [recorded[0], recorded[1]])
   const clocks = [{ w, b }]
   for (const [i, text] of recorded.entries()) {
     clocks.push({ ...clocks[i]!, [i % 2 ? 'b' : 'w']: text && trimClock(text) })
@@ -386,13 +388,17 @@ export function providerId(url: string | undefined) {
 
 const known = (value: string | undefined) => value && !/^[?.\-\s]*$/.test(value) ? value : null
 
+function siteOf(source: string, id: string, tags: Map<string, string> | undefined) {
+  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')?.toLowerCase())
+  const host = site?.replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
+  return host === 'chesscom' || host === 'chess.com' ? 'chesscom'
+    : host === 'lichess' || host === 'lichess.org' ? 'lichess' : null
+}
+
 export function gameSpeed(source: string, id: string, pgn: string, clock: string | null, apiLabel: string | null) {
   if (id.startsWith('chesscom:daily:')) return null
   const tags = readTags(pgn)?.tags
-  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')?.toLowerCase())
-  const host = site?.replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
-  const provider = host === 'chesscom' || host === 'chess.com' ? 'chesscom'
-    : host === 'lichess' || host === 'lichess.org' ? 'lichess' : null
+  const provider = siteOf(source, id, tags)
   const event = provider === 'lichess' ? tags?.get('event')?.match(/^(?:rated|casual) (ultrabullet|bullet|blitz|rapid|classical|correspondence)\b/i)?.[1] : null
   return speedFor(provider, clock, apiLabel ?? tags?.get('timeclass') ?? tags?.get('speed') ?? event?.toLowerCase() ?? null)
 }
