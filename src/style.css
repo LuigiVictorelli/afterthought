@@ -2209,7 +2209,8 @@ body.focusMode {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  #evaluation::before {
     transition: none !important;
   }
 

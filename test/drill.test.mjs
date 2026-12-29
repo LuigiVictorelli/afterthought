@@ -351,10 +351,12 @@ test('a score follows the real game with its history and calls a draw only where
   const shuffle = 'g1f3 g8f6 f3g1 f6g8'
   const line = [...`${shuffle} ${shuffle} e2e4 e7e5`.split(' ')]
   const steps = replay(undefined, line)
-  const at = (length, request) => coach.send({ ...review, root: steps[3].fen, record: { ply: 4, steps: steps.slice(0, length), clocks: [] } },
+  const at = (length, request, drawn = true) => coach.send({ ...review, root: steps[3].fen, record: { ply: 4, steps: steps.slice(0, length), clocks: [], drawn } },
     { kind: 'score', ...request })
   assert.deepEqual(await at(8, { ply: 8 }), { kind: 'score', score: 'Draw' }, 'the game ended on the third repetition')
+  assert.deepEqual(await at(8, { path: ['Nf3', 'Nf6', 'Ng1', 'Ng8'] }), { kind: 'score', score: 'Draw' }, 'repeats before the practice position count')
   assert.equal(launches.mock.callCount(), 0)
+  assert.deepEqual(await at(8, { ply: 8 }, false), { kind: 'score', score: '+0.20' }, 'a player who lost on time did not draw')
   assert.deepEqual(await at(10, { ply: 8 }), { kind: 'score', score: '+0.20' }, 'the players went on')
   assert.equal(commands.at(-2), 'position startpos moves ' + line.slice(0, 8).join(' '))
   assert.deepEqual(await at(10, { ply: 9 }), { kind: 'score', score: '-0.20' })

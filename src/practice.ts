@@ -25,7 +25,7 @@ export type Decision = PickPosition | 'decided' | 'forced' | 'sameBand' | 'routi
 export type Score = { unit: 'cp' | 'mate'; value: number }
 export type Evaluation = { uci: string; score: Score; line: string[] }
 export type Clocks = { w: string | null; b: string | null }
-export type GameRecord = { ply: number; steps: Move[]; clocks: Clocks[] }
+export type GameRecord = { ply: number; steps: Move[]; clocks: Clocks[]; drawn: boolean }
 export type Played = { uci: string; history?: string; date: string | null; speed: Speed | null; record?: GameRecord }
 export type SavedAttempt = {
   fen: string

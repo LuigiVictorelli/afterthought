@@ -45,25 +45,29 @@ async function evaluate(engine: string, games: (Chess | null | 'tooLong')[], sig
   return results
 }
 
-// The real game went on after any draw that nobody claimed, so only its last position can be over.
+// The real game can go on after a repetition that nobody claimed, or end in a win on time. Only its own result makes it a draw.
 function displayed({ root, record }: Review, request: object) {
   if ('ply' in request) {
     const { ply } = request
     if (!record || typeof ply !== 'number' || !Number.isInteger(ply) || ply < 0 || ply > record.steps.length) throw Error('invalid')
     const steps = record.steps.slice(0, ply)
-    const seen = [DEFAULT_POSITION, ...steps.map(({ fen }) => fen)]
-    const game = new Chess(seen.at(-1))
-    const same = seen.filter(fen => squares(fen) === squares(game.fen())).length
-    return { game, played: { history: moveList(steps) }, over: ply === record.steps.length && (game.isGameOver() || same >= 3) }
+    const game = new Chess(steps.at(-1)?.fen)
+    const drawn = ply === record.steps.length && record.drawn && (game.isDraw() || repeated(steps))
+    return { game, played: { history: moveList(steps) }, over: game.isCheckmate() || drawn }
   }
   if (!('path' in request)) throw Error('invalid')
   const game = board(root, request.path)
-  const steps = game.history({ verbose: true }).map(({ lan }) => ({ uci: lan }))
-  const played = record ? { history: moveList([...record.steps.slice(0, record.ply), ...steps]) } : {}
-  return { game, played, over: game.isGameOver() }
+  const path = game.history({ verbose: true }).map(({ lan, after }) => ({ uci: lan, fen: after }))
+  const steps = [...record?.steps.slice(0, record.ply) ?? [], ...path]
+  return { game, played: record ? { history: moveList(steps) } : {}, over: game.isGameOver() || repeated(steps) }
 }
+type Step = { uci: string; fen: string }
 const squares = (fen: string) => fen.split(' ', 4).join(' ')
-const moveList = (steps: { uci: string }[]) => steps.map(({ uci }) => uci).join(' ')
+const moveList = (steps: Step[]) => steps.map(({ uci }) => uci).join(' ')
+function repeated(steps: Step[]) {
+  const seen = [DEFAULT_POSITION, ...steps.map(({ fen }) => fen)].map(squares)
+  return seen.filter(fen => fen === seen.at(-1)).length >= 3
+}
 
 async function scoreOf(engine: string, { game, played, over }: ReturnType<typeof displayed>, signal: AbortSignal, scores: ScoreEngine) {
   if (over) return game.isCheckmate() ? 'Checkmate' : 'Draw'

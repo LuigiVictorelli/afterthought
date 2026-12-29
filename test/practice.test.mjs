@@ -506,7 +506,7 @@ function reopenable(t) {
 }
 const analysis = [{ uci: 'e2e4', score: { unit: 'cp', value: 30 }, line: ['e2e4'] }]
 
-const wholeGame = ply => ({ ply, steps: replay(undefined, moves.replace(/\d+\. /g, '').split(' ')), clocks: [] })
+const wholeGame = ply => ({ ply, steps: replay(undefined, moves.replace(/\d+\. /g, '').split(' ')), clocks: [], drawn: false })
 
 test('one attempt resumes, finishes and keeps its result across restarts', async t => {
   const library = reopenable(t)

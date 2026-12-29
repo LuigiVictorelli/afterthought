@@ -1,6 +1,6 @@
 import { Chess } from 'chess.js'
 import { keepAnnotations } from './annotations.js'
-import { currentScore, onEvaluation } from './evaluation.js'
+import { currentScore, onEvaluation, showEvaluation } from './evaluation.js'
 import { holdPlayer, moveNumber, plyTime, showLine } from './player.js'
 import { $, icon, showOnline, sideName } from './ui.js'
 
@@ -152,7 +152,7 @@ function showScore(game) {
   const over = game.isCheckmate() ? 'Mate' : game.isDraw() ? 'Draw' : null
   const { score, failed } = currentScore()
   $('score').textContent = over ?? score ?? (failed ? 'Unscored' : '…')
-  $('scoreDepth').hidden = !!over || !score
+  $('scoreDepth').hidden = !!over || !score || score === 'Draw'
 }
 
 function refreshLine(game) {
@@ -428,7 +428,9 @@ function openChat() {
   chat ??= { root: attempt.root, topics: suggestions(attempt), history: [], draft: '', scroll: 0, untouched: false }
   setLine(pausedReview.path, 'Review line')
   chat.ply = pausedReview.ply
-  setMoves(position().game)
+  const { game } = position()
+  setMoves(game)
+  showEvaluation(game.fen(), { path: here() })
   $('review').inert = true
   $('chat').inert = false
   $('panel').scrollTop = 0
