@@ -3,7 +3,7 @@ import { Chessboard, COLOR, FEN } from 'cm-chessboard/src/Chessboard.js'
 import { annotate, clearAnnotations } from './annotations.js'
 import { chatKey, chatOpen, chatPlayable, closeChat, connectChat, escapeChat, pauseChat, resetChat, tryMove } from './chat.js'
 import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser.js'
-import { resetEvaluation, scheduleEvaluation, showEvaluation } from './evaluation.js'
+import { leaveEvaluation, resetEvaluation, scheduleEvaluation, showEvaluation } from './evaluation.js'
 import './import-view.js'
 import { go, onPage, page } from './pages.js'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly } from './player.js'
@@ -704,7 +704,7 @@ function enter(state) {
   attempt = state.kind === 'none' ? null : state
   $('resume').hidden = !attempt
   phase = state.kind
-  resetEvaluation(phase === 'review' ? state : null)
+  resetEvaluation()
   live = phase === 'calculate' ? 1 : phase === 'review' || phase === 'failed' ? 2 : 0
   root = state.root ?? FEN.empty
   moves = new Map((state.moves ?? []).map(move => [move.uci, move]))
@@ -746,7 +746,7 @@ onPage('drill', {
     scheduleEvaluation()
   },
   leave() {
-    scheduleEvaluation()
+    leaveEvaluation()
     closeChat(false)
     pausePlayer()
     toggleClock(false)

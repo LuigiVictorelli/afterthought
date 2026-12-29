@@ -12,23 +12,16 @@ let failed = false
 let timer = 0
 let changed = () => {}
 
-// A saved score counts from the practice position. One move later, the player is one move closer to giving mate.
-function afterMove(score, side) {
-  const [, sign, moves] = mate.exec(score) ?? []
-  if (!moves || (sign === '-') === (side === 'w')) return score
-  return moves === '1' ? 'Checkmate' : `#${sign}${moves - 1}`
-}
-export function resetEvaluation(review) {
+export function resetEvaluation() {
   scores = new Map()
   searching = null
   showEvaluation(null)
-  if (!review) return
-  const { side, rows, record } = review
-  scores.set('', rows[3].score)
-  for (const row of rows) if (row) scores.set(row.san, afterMove(row.score, side))
-  if (!record) return
-  scores.set(record.ply, scores.get(''))
-  scores.set(record.ply + 1, scores.get(rows[2].san))
+}
+// Stops the engine, including one that is still starting. Returning to the board asks again.
+export function leaveEvaluation() {
+  clearTimeout(timer)
+  searching = null
+  if (shown) window.coach.send({ kind: 'leave' }).catch(() => {})
 }
 
 // `at` tells main how to reach the position: `{ ply }` in the real game or a `{ path }` from the practice position.

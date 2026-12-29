@@ -364,6 +364,15 @@ test('a score follows the real game with its history and calls a draw only where
   assert.equal(commands.at(-2), `position startpos moves ${shuffle} e2e4`)
   await at(10, { ply: 0 })
   assert.equal(commands.at(-2), 'position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')
+  const row = (uci, score) => ({ uci, score, steps: replay(steps[3].fen, [uci]) })
+  review.rows = [row('b1c3', '#-4'), row('e2e4', '#3'), row('g1f3', '+1.00'), row('e2e4', '+2.00')]
+  const before = commands.length
+  for (const [request, score] of [
+    [{ path: [] }, '+2.00'], [{ ply: 4 }, '+2.00'], [{ path: ['Nc3'] }, '#-4'], [{ path: ['e4'] }, '#2'], [{ path: ['Nf3'] }, '+1.00'], [{ ply: 5 }, '+1.00']
+  ]) assert.deepEqual(await at(10, request), { kind: 'score', score }, 'a saved score needs no engine')
+  assert.equal(commands.length, before)
+  assert.deepEqual(await coach.send({ root: '7k/5K2/8/6Q1/8/8/8/8 w - - 0 1', rows: [null, { ...row('e2e4', '+9.00'), uci: 'g5g6' }] },
+    { kind: 'score', path: ['Qg6'] }), { kind: 'score', score: 'Draw' }, 'stalemate outranks a saved score')
   for (const ply of [-1, 11, .5, '1', null]) assert.equal((await at(10, { ply })).reason, 'invalid')
   assert.equal((await coach.send(review, { kind: 'score', ply: 0 })).reason, 'invalid', 'the sample has no real game')
 })
@@ -382,4 +391,19 @@ test('a different immediate checkmate earns Good', () => {
   const analysis = ['g1g7', 'g1h2'].map(uci => ({ uci, line: [uci], score: { unit: 'mate', value: 1 } }))
   const { rows } = reviewRows(root, 'w', { first: null, second: analysis[0] }, 'g1h2', analysis)
   assert.deepEqual([rows[2].san, rows[2].grade], ['Qh2#', 'good'])
+})
+
+test('leaving the review stops an engine that is still starting', async t => {
+  const { review, coach, score, launches, reads } = coachFixture(t)
+  const hash = Promise.withResolvers()
+  reads.mock.mockImplementationOnce(() => [hash.promise])
+  const starting = score()
+  await coach.send(review, { kind: 'leave' })
+  hash.resolve()
+  assert.equal((await starting).kind, 'error')
+  assert.equal(launches.mock.callCount(), 0)
+  assert.equal((await score()).kind, 'score')
+  await coach.send(review, { kind: 'leave' })
+  assert.equal(launches.mock.calls[0].result.kill.mock.callCount(), 1)
+  assert.equal((await score()).kind, 'score', 'coming back scores again')
 })
