@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { Chess, DEFAULT_POSITION } from 'chess.js'
 import { accountPattern, isPlaceholder, normalName, type Skip } from './import'
-import { speedFor, type Clocks } from './practice'
+import { speedFor, type Clocks, type MoveTime } from './practice'
 
 export const userSides = { white: 1, black: 2, both: 3 } as const
 type Sides = typeof userSides[keyof typeof userSides]
@@ -272,11 +272,27 @@ const toSeconds = (text: string) => text.split(':').reduce((sum, part) => 60 * s
 const fromSeconds = (seconds: number) =>
   [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':')
 
+// Whole milliseconds, so that no difference picks up a rounding error.
+const toMs = (text: string) => {
+  const [whole = '', fraction = ''] = text.split('.')
+  return toSeconds(whole) * 1000 + Number(fraction.padEnd(3, '0').slice(0, 3))
+}
+function timeText(ms: number, tenths: boolean) {
+  const seconds = Math.floor(ms / 1000)
+  if (seconds < 10) return seconds + (tenths ? '.' + Math.floor(ms % 1000 / 100) : '') + 's'
+  return seconds < 60 ? seconds + 's' : fromSeconds(seconds).replace(/^0(?:0:0?)?/, '')
+}
+
 const chesscomSite = /^(?:https?:\/\/)?(?:www\.)?chess\.com\.?(?::\d+)?(?:[/?#]|$)/i
+
+function readControl(timeControl: string | null) {
+  const [, base, increment = '0'] = timeControl?.match(/^(\d{1,6})(?:\+(\d+))?$/) ?? []
+  return base ? { base: Number(base), increment: Number(increment) } : null
+}
 
 // A clock before the first move comes from the time control, so it shows only if that side's first recorded clock agrees with it.
 function startingClocks(chesscom: boolean, timeControl: string | null, firsts: (string | null | undefined)[]) {
-  const [, base = 0, increment = 0] = timeControl?.match(/^(\d{1,6})(?:\+(\d+))?$/)?.map(Number) ?? []
+  const { base, increment } = readControl(timeControl) ?? { base: 0, increment: 0 }
   const seconds = firsts.map(clock => clock ? toSeconds(clock) : null)
   // Some files give minutes, which would read as a far shorter time.
   if (!base || seconds.some(first => first !== null && first > base + increment)) return [null, null]
@@ -285,23 +301,38 @@ function startingClocks(chesscom: boolean, timeControl: string | null, firsts: (
   return seconds.map(first => first === base || (first !== null && chesscom) ? trimClock(fromSeconds(base)) : null)
 }
 
-// Index p holds what each side had left after p half-moves. Later copies of the game fill times the first one lacks.
-export function readClocks(source: string, id: string, copies: string[], timeControl: string | null): Clocks[] {
+function moveTimes(chesscom: boolean, timeControl: string | null, starts: (string | null)[], recorded: (string | null)[]) {
+  const control = readControl(timeControl)
+  const tenths = recorded.some(clock => clock?.includes('.'))
+  return recorded.map((clock, i): MoveTime | null => {
+    const confirmed = !!starts[i % 2]
+    // A Lichess berserk drops the increment, so an unconfirmed start leaves it unknown.
+    if (!control || !clock || control.increment && !confirmed) return null
+    const before = i > 1 ? recorded[i - 2] : chesscom && confirmed ? String(control.base) : null
+    if (!before) return null
+    const ms = toMs(before) + control.increment * 1000 - toMs(clock)
+    return ms < 0 ? null : { text: timeText(ms, tenths), ms }
+  })
+}
+
+// Clock p holds what each side had left after p half-moves. Later copies of the game fill times the first one lacks.
+export function readClocks(source: string, id: string, copies: string[], timeControl: string | null): { clocks: Clocks[]; times: (MoveTime | null)[] } {
   const recorded: (string | null)[] = []
   for (const pgn of copies) {
     const movetext = readTags(pgn)?.movetext
     const found = movetext === undefined ? undefined : readMainline(movetext)?.clocks
     for (const [i, text] of found?.entries() ?? []) recorded[i] ??= text
   }
-  if (!recorded.some(Boolean)) return []
+  if (!recorded.some(Boolean)) return { clocks: [], times: [] }
   const chesscom = id ? id.startsWith('chesscom:')
     : source === 'chesscom' || chesscomSite.test(readTags(copies[0] ?? '')?.tags.get('site') ?? '')
-  const [w = null, b = null] = startingClocks(chesscom, timeControl, [recorded[0], recorded[1]])
+  const starts = startingClocks(chesscom, timeControl, [recorded[0], recorded[1]])
+  const [w = null, b = null] = starts
   const clocks = [{ w, b }]
   for (const [i, text] of recorded.entries()) {
     clocks.push({ ...clocks[i]!, [i % 2 ? 'b' : 'w']: text && trimClock(text) })
   }
-  return clocks
+  return { clocks, times: moveTimes(chesscom, timeControl, starts, recorded) }
 }
 
 const canonicalSan = /^(?:O-O(?:-O)?|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8])$/

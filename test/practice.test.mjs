@@ -306,7 +306,7 @@ test('merging into a linked row preserves prior scans, claims and attempts', asy
   assert.equal(library.db.count(), 1)
   library.reopen()
   const saved = library.store.unanalyzed()
-  assert.deepEqual([saved.fen, saved.first, saved.finished.played], [fen, played.uci, { uci: played.uci, history: 'e2e4', date: '2024-02-29', speed: 'rapid', record: wholeGame(1) }])
+  assert.deepEqual([saved.fen, saved.first, saved.finished.played], [fen, played.uci, { uci: played.uci, history: 'e2e4', date: '2024-02-29', speed: 'rapid', record: wholeGame(1, 'Bo') }])
   assert.equal(library.store.pending({}).sides, 3)
   await scan(library.store)
   const next = library.store.claim({})
@@ -506,7 +506,7 @@ function reopenable(t) {
 }
 const analysis = [{ uci: 'e2e4', score: { unit: 'cp', value: 30 }, line: ['e2e4'] }]
 
-const wholeGame = ply => ({ ply, steps: replay(undefined, moves.replace(/\d+\. /g, '').split(' ')), clocks: [], drawn: false })
+const wholeGame = (ply, name = 'Ada') => ({ ply, steps: replay(undefined, moves.replace(/\d+\. /g, '').split(' ')), clocks: [], times: Array(12).fill(null), name, drawn: false })
 
 test('one attempt resumes, finishes and keeps its result across restarts', async t => {
   const library = reopenable(t)
@@ -569,6 +569,8 @@ test('an attempt already in a version 5 library gains the whole game only once i
   assert.deepEqual(played.record.clocks, [
     ['30:00', '30:00'], ['29:58', '30:00'], ['29:58', '29:51'], ['29:40', '29:51'], ['29:40', null], ['29:12', null]
   ].map(([w, b]) => ({ w, b })))
+  assert.deepEqual(played.record.times.map(time => time?.text ?? null), ['6.5s', '14s', '23s', null, '33s'])
+  assert.equal(played.record.name, 'Ada')
 })
 
 test('a lone interrupted position needs an explicit replay and never records a miss', async t => {
