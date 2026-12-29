@@ -463,9 +463,13 @@ figure {
   margin-block: -5px;
 }
 
+figcaption:has(#theirClock:not([hidden])) :is(#turn, #tempo) {
+  overflow: hidden;
+}
+
 figcaption:has(#theirClock:not([hidden])) #tempo {
   display: block;
-  overflow: hidden;
+  flex-shrink: 1000;
   text-overflow: ellipsis;
 }
 
@@ -505,6 +509,7 @@ figcaption {
 
 #turn:before {
   content: "";
+  flex: none;
   background: #090909;
   border: 1px solid #b0b0b0;
   width: 10px;

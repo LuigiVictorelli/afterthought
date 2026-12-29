@@ -1853,7 +1853,10 @@ playthrough('review', 'chat follows the real game from the practice position and
   await click('reset')
   await checkClockRoom(page)
   await shot(page, 'game-smallest')
-  await page.evaluate(() => { for (const clock of document.querySelectorAll('.clock')) clock.textContent = '1:29:58.573123' })
+  await page.evaluate(() => {
+    for (const clock of document.querySelectorAll('.clock')) clock.textContent = '19:28:41.123456'
+    document.getElementById('turn').textContent = 'Black to move · Check'
+  })
   await checkClockRoom(page)
   await shot(page, 'game-precise')
   await page.locator('#rows button').nth(3).click()
@@ -1867,6 +1870,7 @@ async function checkClockRoom(page) {
   for (const id of ['turn', 'tempo', 'theirClock', 'surface', 'yourClock', 'drawingHelp', 'panel']) boxes[id] = await page.locator('#' + id).boundingBox()
   const { theirClock, surface, yourClock } = boxes
   assert.ok(theirClock.y + theirClock.height <= surface.y, 'the opponent is above the board')
+  for (const { x, width } of [theirClock, yourClock]) assert.ok(x + width <= surface.x + surface.width + 1, 'no clock leaves the board’s width')
   assert.ok(yourClock.y >= surface.y + surface.height, 'the player is below it')
   const bottom = await page.evaluate(() => innerHeight)
   for (const { y, height } of [yourClock, boxes.drawingHelp]) assert.ok(y + height <= bottom, 'nothing is cut off below the board')
