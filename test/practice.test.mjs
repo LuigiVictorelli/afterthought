@@ -601,11 +601,14 @@ test('an interrupted well-played move waits for two mistakes, then comes back on
   let draw = 0
   t.mock.method(Math, 'random', () => draw)
   const [good, mistake] = await scanGames(library.db, 'GM')
-  const claim = () => library.store.claim({})?.fen
-  assert.equal(claim(), good)
+  assert.equal(library.store.claim({})?.fen, good)
   library.store.attempt({ action: 'start', fen: good }, '2026-01-01')
   library.reopen()
   draw = 0.99
+  const practice = createPractice(library.store, 'missing.exe')
+  practice.request(start({}))
+  assert.equal((await settle(practice)).state, 'done')
+  const claim = () => practice.request({ kind: 'next' }).pick?.fen
   assert.equal(claim(), mistake)
   startAndCompare(library.store, { fen: mistake })
   assert.equal(claim(), undefined)
@@ -619,8 +622,6 @@ test('an interrupted well-played move waits for two mistakes, then comes back on
     assert.equal(claim(), fen)
     startAndCompare(library.store, { fen })
   }
-  const practice = createPractice(library.store, 'missing.exe')
-  practice.request(start({}))
   const status = await settle(practice)
   assert.equal(status.state, 'done')
   assert.deepEqual(practice.request({ kind: 'next' }), status)
