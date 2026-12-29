@@ -7,7 +7,7 @@ for (const name of ['main', 'import-worker']) await build({
 })
 await build({
   entryPoints: ['src/renderer.js'], outfile: 'build/renderer.js',
-  platform: 'browser', bundle: true, target: 'es2023'
+  platform: 'browser', bundle: true, target: 'es2023', loader: { '.wav': 'binary' }
 })
 const html = readFileSync('src/index.html', 'utf8')
 const pieces = readFileSync('node_modules/cm-chessboard/assets/pieces/standard.svg', 'utf8')

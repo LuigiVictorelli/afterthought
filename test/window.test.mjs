@@ -16,6 +16,7 @@ import { openLibrary } from '../build/library.js'
 import { readGame } from '../build/pgn.js'
 import { openStore } from '../build/storage.js'
 import { replay } from '../build/position.js'
+import { names as soundNames, readWav } from '../scripts/sounds.mjs'
 import { killTree } from '../scripts/test.mjs'
 
 const packagedPath = process.env.AFTERTHOUGHT_EXE
@@ -87,7 +88,8 @@ async function launch(t, profile, workerSetup) {
   const app = await _electron.launch({
     executablePath: packagedPath ?? electron,
     // Other display scales round the native frame, so the content misses the requested size by a pixel or two.
-    args: [`--user-data-dir=${profile}`, '--force-device-scale-factor=1', ...(packagedPath ? [] : ['.'])],
+    // A fake output runs the audio clock without a sound card, and nothing is ever audible.
+    args: [`--user-data-dir=${profile}`, '--force-device-scale-factor=1', '--mute-audio', '--disable-audio-output', ...(packagedPath ? [] : ['.'])],
     cwd: packagedPath ? dirname(packagedPath) : process.cwd(),
     env: Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(ELECTRON_RUN_AS_NODE|NODE_OPTIONS|AFTERTHOUGHT_ENGINE|AFTERTHOUGHT_VERIFY_ENGINE)$/i.test(key))),
@@ -208,6 +210,50 @@ function squarePoint(board, square, side = 'b') {
   ]
 }
 
+// Names each sound the page plays by comparing its samples with the files, and taps the final output.
+async function listen(page) {
+  await page.evaluate(files => {
+    const { connect } = AudioNode.prototype
+    const { start } = AudioBufferSourceNode.prototype
+    window.heard = []
+    AudioNode.prototype.connect = function (target, ...rest) {
+      if (target instanceof AudioDestinationNode) {
+        if (!window.tap) {
+          window.tap = new AnalyserNode(this.context, { fftSize: 32768 })
+          // An analyser with a silent input stops updating and would keep showing the last sound.
+          const hum = new ConstantSourceNode(this.context, { offset: 1e-5 })
+          connect.call(hum, window.tap)
+          hum.start()
+        }
+        connect.call(this, window.tap)
+      }
+      return connect.call(this, target, ...rest)
+    }
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      const samples = this.buffer.getChannelData(0)
+      const [name] = files.find(([, file]) => file.length === samples.length
+        && file.every((value, i) => Math.abs(value - samples[i]) < 1e-3)) ?? ['unknown']
+      window.heard.push(name)
+      return start.apply(this, args)
+    }
+    window.loudest = ms => {
+      const samples = new Float32Array(window.tap.fftSize)
+      window.tap.getFloatTimeDomainData(samples)
+      return Math.max(...samples.slice(-window.tap.context.sampleRate * ms / 1000).map(Math.abs))
+    }
+  }, soundNames.map(name => [name, [...readWav(name)]]))
+  let checked = 0
+  return {
+    // Waits out the spacing between sounds, so a late or second sound shows up too.
+    async expect(sounds, message) {
+      await sleep(90)
+      const heard = await page.evaluate(() => window.heard)
+      assert.deepEqual(heard.slice(checked), sounds, message)
+      checked = heard.length
+    }
+  }
+}
+
 function playthrough(group, ...args) {
   if (process.env.AFTERTHOUGHT_WINDOW_TESTS === 'startup') return test.skip(...args)
   windowTest(group, ...args)
@@ -303,6 +349,7 @@ async function play({ window, page, profile }, timeout) {
   await page.locator('#clockButton').click()
   await page.locator('#times button').nth(timeout ? 0 : 2).click()
   assert.ok(await page.locator('#clockMenu').isHidden())
+  const sounds = await listen(page)
   await page.locator('#start').click()
   await page.locator('#ring').waitFor()
   await page.locator('.pieces [data-square="f6"]').waitFor()
@@ -323,6 +370,7 @@ async function play({ window, page, profile }, timeout) {
   if (timeout) await page.locator('#calculate').waitFor({ timeout: 8000 })
   await page.mouse.up()
   await page.locator('#calculate').waitFor()
+  await sounds.expect(timeout ? [] : ['capture'], 'only an accepted timed move sounds')
   await checkBoard()
   await page.locator('.pieces [data-square="f6"]').waitFor()
   assert.equal(await page.locator('.pieces .held').count(), 0)
@@ -336,9 +384,11 @@ async function play({ window, page, profile }, timeout) {
   await click('c5')
   await click('c4')
   await page.locator('#choice').waitFor()
+  await sounds.expect(['move'])
   assert.ok(await page.locator('#compare').isDisabled())
   await page.locator('#scale button').last().click()
   await page.locator('#change').click()
+  await sounds.expect([], 'Change is silent')
   assert.ok(await page.locator('#compare').isDisabled())
   assert.equal(await page.locator('#scale [aria-pressed=true]').count(), 0)
   await click('c5')
@@ -1336,7 +1386,8 @@ async function finishAndClear(app) {
     await scrub(.9)
     await page.mouse.down()
     await page.locator('#compare').press('Enter')
-    assert.ok(await page.locator('header').evaluate(el => el.inert), 'Nothing else opens while Compare waits for the draft')
+    assert.deepEqual(await page.locator('header button').evaluateAll(all => all.filter(el => !el.closest('[inert]')).map(el => el.id)), ['mute'],
+      'Nothing else opens while Compare waits for the draft')
     await scrub(.1)
     assert.equal(await text('percent'), '100%')
   } finally {
@@ -1639,11 +1690,10 @@ function readRecorded(pgn, start) {
 }
 const piecesIn = fen => new Chess(fen).board().flat().filter(Boolean).map(({ square, color, type }) => square + color + type).sort()
 
-function seedRecordedGame(profile, { side, plies, ply, control, start, gap, clock }) {
-  const sans = madeUpGame(plies, ply)
+function seedRecordedGame(profile, { side, plies, ply, control, start, gap, clock, sans = madeUpGame(plies, ply), result = '1/2-1/2' }) {
   const text = sans.map((san, i) => (i % 2 ? '' : i / 2 + 1 + '. ') + san + (i === gap ? '' : clock(i))
     + (i === ply ? ` (${i % 2 ? i / 2 + .5 + '...' : i / 2 + 1 + '.'} ${san} {[%clk 0:00:01]})` : '')).join(' ')
-  const pgn = drawnGame(side, 'https://www.chess.com/game/live/7', '2026.06.10', control, text)
+  const pgn = drawnGame(side, 'https://www.chess.com/game/live/7', '2026.06.10', control, text).replaceAll('1/2-1/2', result)
   const positions = readRecorded(pgn, start)
   const library = openLibrary(join(profile, 'games.sqlite'))
   try {
@@ -1865,6 +1915,240 @@ playthrough('review', 'chat follows the real game from the practice position and
   await close()
 })
 
+// Every sound in one game: castling on both sides, a quiet promotion, checks and mate that also capture.
+const soundGame = [
+  ['a4', 'move'], ['b5', 'move'], ['axb5', 'capture'], ['a6', 'move'], ['bxa6', 'capture'], ['Nc6', 'move'], ['a7', 'move'], ['Rb8', 'move'],
+  ['a8=Q', 'move'], ['Rxa8', 'capture'], ['Rxa8', 'capture'], ['e5', 'move'], ['e4', 'move'], ['Nf6', 'move'], ['Nf3', 'move'], ['Be7', 'move'],
+  ['Bc4', 'move'], ['O-O', 'castle'], ['O-O', 'castle'], ['h5', 'move'], ['Ng5', 'move'], ['Ne8', 'move'], ['Bxf7+', 'check'], ['Kh8', 'move'], ['Qxh5#', 'check']
+]
+
+playthrough('review', 'each move in Game, a line and chat plays its own sound once', { timeout: 60000 }, async t => {
+  const plies = soundGame.length
+  const sounds = soundGame.map(([, sound]) => sound)
+  const home = 22
+  const app = await openRecordedGame(t, {
+    name: 'sounds', side: 'w', plies, ply: home + 1, control: '600', clock: () => '', sans: soundGame.map(([san]) => san), result: '1-0'
+  })
+  const { page, positions, check, count, close } = app
+  const press = key => page.keyboard.press(key)
+  const click = id => page.locator('#' + id).click()
+  const { expect } = await listen(page)
+  await app.game()
+  await expect([], 'choosing Game is silent')
+  await press('Home')
+  await expect([])
+  for (const [i, sound] of sounds.entries()) {
+    await press('ArrowRight')
+    await expect([sound], `${i + 1}. ${positions[i + 1].san}`)
+  }
+  for (const sound of sounds.slice(-3).reverse()) {
+    await click('prev')
+    await expect([sound], 'stepping back sounds like the move it undoes')
+  }
+  await click('reset')
+  await expect([], 'a jump is silent')
+  await press('ArrowRight')
+  await expect(['move'])
+  await press('Home')
+  await expect([], 'Home is silent from the first move')
+  await press('ArrowRight')
+  await expect(['move'])
+  await click('reset')
+  await expect([])
+  await press('End')
+  await expect([])
+  await press('ArrowLeft')
+  await expect(['check'])
+  await press('End')
+  await expect(['check'], 'End sounds when it plays one move')
+  await page.locator('#line button').nth(plies - 2).click()
+  await expect(['check'], 'the next move in the list slides back one move')
+  await page.locator('#line button').nth(2).click()
+  await expect([])
+
+  await page.evaluate(() => {
+    for (let i = 0; i < 16; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+  })
+  assert.equal(await count(), `19 / ${plies}`)
+  await expect([sounds[3], 'castle'], 'a burst plays its first and last moves')
+
+  await page.locator('#rows button').first().click()
+  await expect(['capture'], 'a line that plays by itself sounds for its first move')
+  await page.locator('#guideCount', { hasText: '2 / 2' }).waitFor()
+  await expect(['capture'])
+  await app.game()
+
+  await holdReplies(app.app, 'coach', {
+    connect: { kind: 'connected' }, score: { kind: 'score', score: '0.00' },
+    ask: { kind: 'answer', answer: 'Synthetic.', lines: [['Bxf7+', 'Rxf7']] }
+  })
+  await click('ask')
+  await click('connect')
+  await click('applySettings')
+  await page.locator('#message').waitFor()
+  await expect([], 'opening chat is silent')
+  const { tap } = board({ page }, 'w')
+  await tap('c4', 'f7')
+  await expect(['check'], 'a tried move')
+  await tap('f8', 'f7')
+  await expect(['capture'])
+  await press('ArrowLeft')
+  await expect(['capture'])
+  await press('Home')
+  await expect([], 'Home is silent from the first move')
+  await press('ArrowRight')
+  await expect(['check'])
+  await click('home')
+  await expect([])
+  await page.locator('#message').fill('Why?')
+  await click('send')
+  await page.locator('#lineCount', { hasText: '2 / 2' }).waitFor()
+  await expect(['check', 'capture'], 'the moves in an answer')
+  await click('returnHere')
+  await click('closeChat')
+  await check(home)
+  await expect([], 'closing chat is silent')
+
+  // Shorten only the 30-second wait before the audio stream closes.
+  await page.evaluate(() => {
+    const { setTimeout } = window
+    window.setTimeout = (run, ms, ...args) => setTimeout(run, ms === 30_000 ? 100 : ms, ...args)
+  })
+  const audio = state => page.waitForFunction(state => window.tap.context.state === state, state)
+  await press('ArrowRight')
+  await audio('running')
+  await audio('suspended')
+  await page.evaluate(() => {
+    const { resume } = AudioContext.prototype
+    AudioContext.prototype.resume = () => new Promise(() => {})
+    window.restoreAudio = () => {
+      AudioContext.prototype.resume = resume
+      return window.tap.context.resume()
+    }
+  })
+  for (let i = 0; i < 2; i++) {
+    await press('ArrowRight')
+    await sleep(80)
+  }
+  await sleep(1100)
+  const paused = await page.evaluate(() => window.tap.context.currentTime)
+  await page.evaluate(() => window.restoreAudio())
+  // A real device takes a while to start, so wait on the audio clock.
+  await page.waitForFunction(paused => window.tap.context.currentTime > paused + .35, paused)
+  assert.ok(await page.evaluate(() => window.loudest(300)) < 1e-4, 'sounds held back by a missing device never play late')
+  await press('ArrowLeft')
+  await page.waitForFunction(() => window.loudest(300) > .01)
+  await close()
+})
+
+async function checkHeader(page, name) {
+  const boxes = await page.locator('header').evaluate(header => [header, ...header.children].filter(el => el.checkVisibility()).map(el => {
+    const { left, width } = el.getBoundingClientRect()
+    // A squeezed title keeps its narrow box while its text runs on.
+    return { id: el.id || el.className, left, right: left + (el.matches('.title') ? Math.max(width, el.scrollWidth) : width) }
+  }))
+  const [header, ...parts] = boxes
+  for (const part of ['mute', 'completed']) assert.ok(parts.some(({ id }) => id === part), `${name} shows ${part}`)
+  for (const [i, { id, left, right }] of parts.entries()) {
+    assert.ok(right <= header.right && left >= (parts[i - 1]?.right ?? header.left), `${name}: ${id} fits in the header`)
+  }
+  await shot(page, 'mute-' + name)
+}
+
+playthrough('practice', 'the mute button fits, silences everything and is remembered', { timeout: 60000 }, async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-mute-'))
+  const first = await launch(t, profile)
+  const { window, page } = first
+  const sizes = { laptop: [1366, 768], small: [940, 560] }
+  for (const [name, size] of Object.entries(sizes)) {
+    await resize(window, page, size)
+    await checkHeader(page, name + '-choose')
+  }
+  await first.app.evaluate(({ ipcMain }) => {
+    const open = ipcMain._invokeHandlers.get('drill')
+    ipcMain.removeHandler('drill')
+    ipcMain.handle('drill', async (event, command) => {
+      if (command.kind === 'sample') await new Promise(resolve => { globalThis.finishOpening = resolve })
+      return open(event, command)
+    })
+  })
+  await page.locator('#sample').click()
+  const reachable = () => page.locator('button').evaluateAll(all => all.filter(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+  }).map(el => el.id))
+  assert.deepEqual(await reachable(), ['mute'], 'only mute works while a position opens')
+  await page.locator('#mute').click()
+  await page.locator('#mute').click()
+  await first.app.evaluate(() => globalThis.finishOpening())
+  await page.locator('#start').waitFor()
+  assert.ok((await reachable()).includes('start'))
+  const surface = page.locator('#surface')
+  await checkHeader(page, 'small-ready')
+  const small = await surface.boundingBox()
+  const { expect } = await listen(page)
+  await page.locator('#clockButton').click()
+  await page.locator('#times button').last().click()
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  assert.deepEqual(await surface.boundingBox(), small)
+  await checkHeader(page, 'small-timed')
+  await resize(window, page, sizes.laptop)
+  await checkHeader(page, 'laptop-timed')
+  const { tap } = board({ page }, 'b')
+  await tap('f6', 'e4')
+  await page.locator('.pieces [data-piece="bn"][data-square="e4"]').waitFor()
+  await page.getByRole('button', { name: 'Mute sounds', exact: true }).click()
+  assert.ok(await page.locator('#calculate').isHidden(), 'mute works while the timed move lands')
+  assert.equal(await page.locator('#mute').getAttribute('title'), 'Unmute sounds')
+  await page.locator('#calculate').waitFor()
+  await expect(['capture'])
+  await checkHeader(page, 'laptop-calculate')
+  await resize(window, page, sizes.small)
+  await checkHeader(page, 'small-calculate')
+  const status = page.locator('#offline')
+  const { height } = await status.boundingBox()
+  await status.evaluate(el => { el.textContent = 'Asking Claude' })
+  await checkHeader(page, 'small-asking')
+  assert.equal((await status.boundingBox()).height, height, 'the status stays on one line')
+  await tap('c5', 'c4')
+  await expect([])
+  await page.locator('#change').click()
+  const mute = page.locator('#mute')
+  assert.equal(await mute.getAttribute('title'), 'Unmute sounds')
+  await page.getByRole('button', { name: 'Unmute sounds', exact: true }).click()
+  await tap('c5', 'c4')
+  await page.waitForFunction(() => window.tap && window.loudest(20) > .01)
+  await mute.click()
+  await sleep(100)
+  assert.ok(await page.evaluate(() => window.loudest(20)) < 1e-4, 'muting stops the sound that is playing')
+  await expect(['move'])
+  await page.locator('#change').click()
+  await mute.click()
+  await tap('c5', 'c4')
+  await page.waitForFunction(() => window.loudest(20) > .01)
+  await page.evaluate(() => window.tap.context.suspend())
+  await mute.click()
+  await sleep(100)
+  const paused = await page.evaluate(() => window.tap.context.currentTime)
+  await page.evaluate(() => window.tap.context.resume())
+  await page.waitForFunction(paused => window.tap.context.currentTime > paused + .1, paused)
+  assert.ok(await page.evaluate(() => window.loudest(100)) < 1e-4, 'a sound muted while the audio clock is stopped never resumes')
+  await expect(['move'])
+  await first.close()
+
+  const second = await launch(t, profile)
+  assert.equal(await second.page.locator('#mute').getAttribute('title'), 'Unmute sounds')
+  const later = await listen(second.page)
+  await second.page.locator('#sample').click()
+  await second.page.locator('#start').click()
+  await second.page.locator('#ring.live').waitFor()
+  await board(second, 'b').tap('f6', 'e4')
+  await second.page.locator('#calculate').waitFor()
+  await later.expect([], 'still muted after a restart')
+  await second.close()
+})
+
 async function checkClockRoom(page) {
   const boxes = {}
   for (const id of ['turn', 'tempo', 'theirClock', 'surface', 'yourClock', 'drawingHelp', 'panel']) boxes[id] = await page.locator('#' + id).boundingBox()
@@ -2031,7 +2315,7 @@ for (const [screen, half] of [['import', true], ['import'], ['search', true], ['
     assert.deepEqual(exposed.filter(node => node.role.value === 'progressbar').map(node => node.name.value), [name])
     if (screen === 'compare') {
       const focusable = exposed.filter(node => node.properties?.some(({ name, value }) => name === 'focusable' && value.value))
-      assert.deepEqual(focusable.map(node => node.role.value), ['RootWebArea'], 'Every control stays locked')
+      assert.deepEqual(focusable.map(node => node.role.value + ' ' + node.name.value), ['RootWebArea Afterthought', 'button Mute sounds'], 'Every control but mute stays locked')
     }
 
     for (const colorScheme of ['light', 'dark']) {

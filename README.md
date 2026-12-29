@@ -63,6 +63,10 @@ If a change cannot be saved, a notice stays on the page while the app keeps tryi
 
 **Clear progress** removes practice drafts and results after confirmation. Your games and the separate sample drill stay on this PC.
 
+## Sounds
+
+Each move plays one short wooden sound. A quiet move, a capture and castling each have their own. Any check or checkmate plays the check sound instead. You hear a sound when you play a move, and when a move plays or you step through it in review and chat. Jumping to another position is silent. The speaker button in the header mutes everything. The app remembers it for the next launch.
+
 ## Ask about a review
 
 1. Open a completed review and choose **Ask a question**.
@@ -106,6 +110,8 @@ For interactive development with analysis, put the same Stockfish executable bes
 On a Mac with the same Node.js and npm versions, `npm ci`, `npm run setup` and `npm test` run the same tests on the development app. They skip the practice test that needs the packaged Windows app, and they check the renderer sandbox without its Windows integrity level. Packaging and `verify:zip` need Windows.
 
 Extract the entire ZIP before opening `Afterthought.exe`. Keep its files together. The package includes the English runtime locale and third-party notices. The unmodified cm-chessboard standard piece sprite credits Cburnett, Rfc1394 and shaack under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+
+The four sounds are original. `node scripts/sounds.mjs` generates them, and they are under the same MIT license as the code.
 
 ## Review changes
 

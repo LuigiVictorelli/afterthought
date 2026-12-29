@@ -1,4 +1,5 @@
 import { DEFAULT_POSITION } from 'chess.js'
+import { playMove } from './sound.js'
 import { $, button, icon, select } from './ui.js'
 
 const names = ['Intuitive', 'Calculated', 'Game', 'Best']
@@ -32,7 +33,9 @@ function showPly(next, animate = true) {
   const { steps, home, clocks, start } = line ?? noLine
   if (next < 0 || next > steps.length) return
   const step = steps[next - 1] ?? start
-  review.draw(step, step && moveNumber(next - 1 - home), animate && Math.abs(next - ply) === 1, undefined, clocks[next])
+  const slides = animate && Math.abs(next - ply) === 1
+  review.draw(step, step && moveNumber(next - 1 - home), slides, undefined, clocks[next])
+  if (slides) playMove(steps[Math.max(next, ply) - 1].san)
   ply = next
   for (const [i, el] of [...$('line').children].entries()) el.setAttribute('aria-current', i + 1 === ply)
   showControls()
@@ -73,9 +76,9 @@ export function pausePlayer() {
   stopTimer()
   if (review) showControls()
 }
-function visit(next) {
+function visit(next, animate) {
   pausePlayer()
-  showPly(next)
+  showPly(next, animate)
 }
 function run() {
   timer = ply + 1 < line.steps.length ? setTimeout(run, plyTime) : 0
@@ -87,7 +90,7 @@ $('play').onclick = () => {
   if (ply === line.steps.length) showPly(0, false)
   run()
 }
-$('reset').onclick = () => visit(0)
+$('reset').onclick = () => visit(0, false)
 $('prev').onclick = () => visit(ply - 1)
 $('forward').onclick = () => visit(ply + 1)
 
@@ -95,7 +98,7 @@ export function playerKey(key) {
   if (!line) return false
   const target = { ArrowLeft: ply - 1, ArrowRight: ply + 1, Home: 0, End: line.steps.length }[key]
   if (target === undefined) return false
-  visit(target)
+  visit(target, key !== 'Home')
   return true
 }
 export const redrawPly = () => showPly(ply, false)

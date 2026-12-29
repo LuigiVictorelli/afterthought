@@ -17,6 +17,8 @@ Use the [skill](../SKILL.md) with synthetic PGNs or **Try the sample position**.
 
 Outside the timed turn, use the study sidebar for themes and the header toggles to restore hidden panels. The first window starts with Sage. At content widths up to 870 px the sidebar opens over the board, Escape dismisses it and the resize handle is hidden. On a typical desktop the window minimum prevents shrinking it that far.
 
+The speaker button in the header mutes and restores the move sounds. It stays available during the timed turn and keeps its state after reopening. Each move plays one sound when it is played or stepped through. Jumps and resets are silent.
+
 ## Recovery
 
 - Leave an imported position during the clock. Check for no new result and a different board next if available. If it was the only position, choose **Play again** or widen the selection. Leave during calculation and check that **Resume calculation** keeps the draft. If saving fails, keep the window open. Check disk space and try **Compare** again with the same choices.

@@ -6,6 +6,7 @@ import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './choo
 import './import-view.js'
 import { go, onPage, page } from './pages.js'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly } from './player.js'
+import { playMove } from './sound.js'
 import { $, button, icon, pause, preferences, remember, select, sideName } from './ui.js'
 
 const body = document.body
@@ -397,6 +398,7 @@ async function lock(move, dropped) {
   const state = await reply
   if (move && !state.timedOut) {
     show(move, dropped)
+    playMove(move.san)
     await Promise.allSettled($('pieces').getAnimations({ subtree: true }).map(motion => motion.finished))
     await pause(500)
     place(null)
@@ -411,7 +413,7 @@ $('start').onclick = async () => {
   hold()
   toggleClock(false)
   body.classList.add('focusMode')
-  const fading = [body, ...surroundings, $('conceal'), document.querySelector('figcaption')]
+  const fading = [body, header, ...surroundings, $('conceal'), document.querySelector('figcaption')]
   await Promise.allSettled(fading.flatMap(el => el.getAnimations().map(motion => motion.finished)))
   await afterPaint()
   send({ kind: 'start', seconds: preferences.seconds })
@@ -463,6 +465,7 @@ function reconsider(move, dropped) {
 }
 function choose(move, dropped) {
   reconsider(move, dropped)
+  if (move) playMove(move.san)
   saveDraft()
 }
 $('change').onclick = () => choose(null)
@@ -516,7 +519,9 @@ $('analyze').onclick = async () => {
   refreshLibrary()
 }
 
-const surroundings = [$('rail'), document.querySelector('header'), $('panel'), grip]
+const header = document.querySelector('header')
+// Mute works at any moment, so it stays out of every lock.
+const surroundings = [$('rail'), ...[...header.children].filter(el => el !== $('mute')), $('panel'), grip]
 
 function openPanel(id) {
   closePromotion()
@@ -699,7 +704,7 @@ function enter(state) {
   moves = new Map((state.moves ?? []).map(move => [move.uci, move]))
   if (attempt && attempt.side !== side) orient(attempt.side)
   body.classList.toggle('focusMode', phase === 'timed')
-  for (const el of surroundings) el.inert = phase === 'timed' && el.tagName !== 'HEADER'
+  for (const el of surroundings) el.inert = phase === 'timed' && !header.contains(el)
   $('writeError').hidden = true
   showUnsaved(state.unsaved)
   views[phase]?.(state)
