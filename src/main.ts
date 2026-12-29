@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Worker } from 'node:worker_threads'
+import { createAnalyst } from './analyst'
 import { createCoach } from './coach'
-import { analyze } from './engine'
 import { parseRequest, type Command, type Status } from './import'
 import type { Request } from './import-worker'
 import { localDate, parsePractice, type Facets, type PracticeReply, type SavedAttempt } from './practice'
@@ -102,10 +102,13 @@ function connectLibrary(window: BrowserWindow) {
 
 function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof connectLibrary>) {
   const store = openStore(join(app.getPath('userData'), 'drill.sqlite'))
-  const coach = createCoach(engine)
+  const analyst = createAnalyst(engine)
+  const coach = createCoach(engine, analyst.lines)
   const lifetime = new AbortController()
-  const session = createSession(() => performance.timeOrigin + performance.now(),
-    (fen, played, choices) => analyze(engine, fen, played, choices, lifetime.signal), coach.reset)
+  const session = createSession(() => performance.timeOrigin + performance.now(), analyst.compare, () => {
+    coach.reset()
+    analyst.reset()
+  })
   const sample: Saver = {
     start: async () => {},
     save: async () => {},
@@ -188,11 +191,14 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     window.close()
   }
   window.on('close', event => {
-    if (!session.unsaved()) return
+    const draft = session.unsaved()
+    if (!draft && !session.unsaved('review')) return
     event.preventDefault()
     if (closing) return
     closing = true
-    void closeWhenSaved()
+    if (draft) return void closeWhenSaved()
+    analyst.leave()
+    void session.saveResult().then(() => window.destroy())
   })
 
   ipcMain.handle('coach', (event, command: unknown) => {
@@ -201,7 +207,16 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
     if (review.kind !== 'review') throw Error('Unavailable')
     return coach.send(review, command)
   })
-  window.webContents.on('render-process-gone', coach.reset)
+  ipcMain.handle('analysis', (event, command: unknown) => {
+    if (!fromPage(window, event)) throw Error('Unavailable')
+    const review = session.review()
+    if (!review) throw Error('Unavailable')
+    return analyst.send(review, command)
+  })
+  window.webContents.on('render-process-gone', () => {
+    coach.reset()
+    analyst.leave()
+  })
   ipcMain.handle('drill', async (event, command: unknown) => {
     if (!fromPage(window, event)) throw Error('Unavailable')
     const kind = command && typeof command === 'object' && 'kind' in command ? command.kind : null
@@ -238,7 +253,7 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
         offered = null
         try {
           // Claiming a position discards one whose first move was never stored.
-          if (command.kind !== 'unanalyzed' && !await session.save()) {
+          if (command.kind !== 'unanalyzed' && session.unsaved() && !await session.save()) {
             return { kind: 'status', state: 'storage', games: 0, completed: 0 }
           }
           const reply = await send()
@@ -261,6 +276,7 @@ function connectDrill(window: BrowserWindow, { ask, exists }: ReturnType<typeof 
   })
   window.once('closed', () => {
     coach.reset()
+    analyst.reset()
     lifetime.abort()
     store.close()
   })
