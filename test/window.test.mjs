@@ -72,19 +72,23 @@ async function capturePaintedLabelInk(window, areas) {
   }
 }
 
+const launched = []
+
 async function launch(t, profile, workerSetup, scale = 1) {
   let child, exited
   const library = join(profile, 'games.sqlite')
   const deferWorker = workerSetup && existsSync(library)
   if (deferWorker) await rename(library, library + '.held')
-  t.after(async () => {
+  async function end() {
     // Playwright starts Electron through a shell, so a failed run must end the whole tree.
     if (child?.exitCode === null && child.signalCode === null) {
       if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
       else killTree(child.pid)
     }
     await exited
-  })
+  }
+  launched.push(end)
+  t.after(end)
   const app = await _electron.launch({
     executablePath: packagedPath ?? electron,
     // Other display scales round the native frame, so the content misses the requested size by a pixel or two.
@@ -465,7 +469,7 @@ const mode = external ? 'live Stockfish beside executable' : 'no engine, recover
 
 playthrough('drill', `play, restore and expire a held move (${mode})`, { timeout: 150000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-play-'))
-  const original = await withEngine(async () => {
+  const original = await withEngine(t, async () => {
     const laptop = await launch(t, profile)
     const result = await play(laptop, false)
     assert.equal(result.kind, external ? 'review' : 'failed')
@@ -475,15 +479,18 @@ playthrough('drill', `play, restore and expire a held move (${mode})`, { timeout
   await exerciseTimeout(t, profile, original)
 })
 
-async function withEngine(run) {
+async function withEngine(t, run) {
   if (!external) return run()
   await copyFile(external, neighbor, constants.COPYFILE_EXCL)
-  try {
-    return await run()
-  } finally {
-    // Windows can hold the executable briefly after chat stops the score engine.
-    await rm(neighbor, { recursive: true, maxRetries: 8 })
-  }
+  // After a failure the app can still hold the engine. A hook cannot replace the test's own error.
+  t.after(async () => {
+    for (const end of launched) await end()
+    await rm(neighbor, { recursive: true, force: true, maxRetries: 8 })
+  })
+  const result = await run()
+  // Windows can hold the executable briefly after chat stops the score engine.
+  await rm(neighbor, { recursive: true, maxRetries: 8 })
+  return result
 }
 
 async function exerciseTimeout(t, profile, original) {
@@ -502,7 +509,7 @@ async function exerciseTimeout(t, profile, original) {
   assert.equal(expired.kind, 'failed')
   const preferred = await desktop.page.locator('#surface').boundingBox()
   await desktop.close()
-  await withEngine(() => recover(t, profile, preferred, expired))
+  await withEngine(t, () => recover(t, profile, preferred, expired))
 }
 
 async function recover(t, profile, preferred, expired) {
@@ -751,7 +758,7 @@ async function importFiles({ app, window, page }, profile, requests) {
 }
 
 function query(profile, sql) {
-  const db = new DatabaseSync(join(profile, 'games.sqlite'), { readOnly: true })
+  const db = new DatabaseSync(join(profile, 'games.sqlite'), { readOnly: true, timeout: 2000 })
   try { return db.prepare(sql).all().map(row => ({ ...row })) }
   finally { db.close() }
 }
@@ -1312,7 +1319,7 @@ playthrough('practice', 'an imported decision plays from the picker, survives re
   await chooseAndCalculate(await launch(t, profile))
   assert.deepEqual(query(profile, 'SELECT stage, first, second, confidence, note, finished FROM attempt'),
     [{ stage: 'locked', first: 'h7g8n', second: 'a2a4', confidence: 0, note: 'Synthetic plan', finished: null }])
-  await withEngine(async () => finishAndClear(await launch(t, profile)))
+  await withEngine(t, async () => finishAndClear(await launch(t, profile)))
 })
 
 async function chooseAndCalculate(app) {
@@ -3126,19 +3133,26 @@ playthrough('practice', 'practice supplies unique decisions across shutdown and 
   if (!external) return
 
   const boards = []
-  await withEngine(async () => {
+  await withEngine(t, async () => {
     const first = await launch(t, profile)
     const begin = performance.now()
     assert.equal((await start(first.page)).games, games.length)
-    let reply
-    while ((reply = await send(first.page, { kind: 'next' })).kind !== 'pick') {
-      assert.equal(reply.state, 'scanning')
-      await pause()
-    }
-    t.diagnostic(`First pick in ${Math.round(performance.now() - begin)} ms including engine startup`)
-    assert.deepEqual(Object.keys(await drill(first.page, { kind: 'accept' })), ['kind', 'side', 'sample'])
-    const interrupted = await drill(first.page, { kind: 'start', seconds: 5 })
-    assert.equal(interrupted.kind, 'timed')
+    let interrupted, claims
+    // Once the mistakes run out, a well-played move can stay in the pool. Only a mistake must come back.
+    do {
+      if (interrupted) await drill(first.page, { kind: 'leave' })
+      let reply
+      while ((reply = await send(first.page, { kind: 'next' })).kind !== 'pick') {
+        assert.equal(reply.state, 'scanning')
+        await pause()
+      }
+      if (!interrupted) t.diagnostic(`First pick in ${Math.round(performance.now() - begin)} ms including engine startup`)
+      assert.deepEqual(Object.keys(await drill(first.page, { kind: 'accept' })), ['kind', 'side', 'sample'])
+      interrupted = await drill(first.page, { kind: 'start', seconds: 5 })
+      assert.equal(interrupted.kind, 'timed')
+      claims = query(profile, 'SELECT outcome FROM claimed')
+      assert.equal(claims.length, 1, 'a position left on the clock goes back to the pool')
+    } while (claims[0].outcome !== 'mistake')
     assert.ok((await send(first.page, { kind: 'status' })).completed < games.length)
     await first.close()
     const saved = snapshot()
@@ -3163,7 +3177,7 @@ playthrough('practice', 'practice supplies unique decisions across shutdown and 
       await pause()
     }
     assert.notEqual(boards[0].fen, interrupted.root)
-    assert.ok(boards.some(board => board.fen === interrupted.root), 'the interrupted position returns later')
+    assert.equal(boards.filter(board => board.fen === interrupted.root).length, 1, 'the interrupted mistake returns exactly once')
     assert.equal(completed, games.length)
     await start(page, { speeds: ['rapid', 'classical'] })
     const replies = await page.evaluate(() => Promise.allSettled(Array.from({ length: 4 }, () => window.practice.send({ kind: 'next' }))))
@@ -3375,7 +3389,7 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
   await page.locator('#aboutMove').waitFor()
   await capture('own')
   await mode(external ? 'check' : 'ok')
-  await withEngine(async () => {
+  await withEngine(t, async () => {
     await click('aboutMove')
     await page.locator('.turn .replayAnswer').first().waitFor()
     await page.locator('#triedMoves button[aria-current=true]').waitFor({ state: 'attached' })
