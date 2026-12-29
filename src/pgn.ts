@@ -270,23 +270,29 @@ const toSeconds = (text: string) => text.split(':').reduce((sum, part) => 60 * s
 const fromSeconds = (seconds: number) =>
   [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':')
 
-// A clock before the first move comes from the time control, so it shows only if the recorded clocks agree with it.
-function startingClocks(lichess: boolean, timeControl: string | null, firsts: (string | null | undefined)[]) {
+// A clock before the first move comes from the time control, so it shows only if that side's first recorded clock agrees with it.
+function startingClocks(site: ReturnType<typeof siteOf>, timeControl: string | null, firsts: (string | null | undefined)[]) {
   const [, base = 0, increment = 0] = timeControl?.match(/^(\d{1,6})(?:\+(\d+))?$/)?.map(Number) ?? []
   const seconds = firsts.map(clock => clock ? toSeconds(clock) : null)
   // Some files give minutes, which would read as a far shorter time.
   if (!base || seconds.some(first => first !== null && first > base + increment)) return [null, null]
   // Lichess halves a berserk clock without saying so. Its clocks do not run on a first move, so that time shows the real start.
-  return seconds.map(first => !lichess || first === base ? trimClock(fromSeconds(base)) : null)
+  // A file that names no site may come from there too.
+  const agrees = (first: number) => site === 'lichess' ? first === base : site === 'chesscom' || first > base / 2 + 1
+  return seconds.map(first => first !== null && agrees(first) ? trimClock(fromSeconds(base)) : null)
 }
 
-// Index p holds what each side had left after p half-moves.
-export function readClocks(source: string, id: string, pgn: string, timeControl: string | null): Clocks[] {
-  const header = readTags(pgn)
-  const recorded = header && readMainline(header.movetext)?.clocks
-  if (!recorded?.some(Boolean)) return []
-  const lichess = siteOf(source, id, header?.tags) === 'lichess'
-  const [w = null, b = null] = startingClocks(lichess, timeControl, [recorded[0], recorded[1]])
+// Index p holds what each side had left after p half-moves. Later copies of the game fill times the first one lacks.
+export function readClocks(source: string, id: string, copies: string[], timeControl: string | null): Clocks[] {
+  const recorded: (string | null)[] = []
+  for (const pgn of copies) {
+    const movetext = readTags(pgn)?.movetext
+    const found = movetext === undefined ? undefined : readMainline(movetext)?.clocks
+    for (const [i, text] of found?.entries() ?? []) recorded[i] ??= text
+  }
+  if (!recorded.some(Boolean)) return []
+  const site = siteOf(source, id, readTags(copies[0] ?? '')?.tags)
+  const [w = null, b = null] = startingClocks(site, timeControl, [recorded[0], recorded[1]])
   const clocks = [{ w, b }]
   for (const [i, text] of recorded.entries()) {
     clocks.push({ ...clocks[i]!, [i % 2 ? 'b' : 'w']: text && trimClock(text) })

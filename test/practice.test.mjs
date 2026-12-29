@@ -314,10 +314,9 @@ test('merging into a linked row preserves prior scans, claims and attempts', asy
   assert.ok(next.ply > ply + 2)
 })
 
-test('merging into a linked row without clocks keeps the times of the other copy', async t => {
+for (const [kind, line] of [['no', '1. e4 e5 2. Nf3 Nc6'], ['some', '1. e4 {[%clk 0:29:58]} e5 2. Nf3 {[%clk 0:29:40]} Nc6']]) test(`merging into a linked row with ${kind} clocks keeps the times of the other copy`, async t => {
   const library = reopenable(t)
   const timed = '1. e4 {[%clk 0:29:58]} e5 {[%clk 0:29:51]} 2. Nf3 {[%clk 0:29:40]} Nc6 {[%clk 0:29:30]}'
-  const line = '1. e4 e5 2. Nf3 Nc6'
   library.db.add('pgn', game({ date: '?', line }))
   library.db.add('pgn', game({ site: '?', line: timed }))
   await scan(library.store, ranking([1], line), { from: rapid.from })

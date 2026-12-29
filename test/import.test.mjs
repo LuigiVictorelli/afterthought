@@ -358,11 +358,11 @@ test('UCI exports deduplicate against SAN and require exact promotions and resul
 
 test('recorded clocks follow the mainline and are never guessed', () => {
   const read = (movetext, timeControl = '600', tags = {}, id = '') =>
-    readClocks('pgn', id, pgn(tags, movetext + ' 0-1'), timeControl).map(({ w, b }) => [w, b])
+    readClocks('pgn', id, [pgn(tags, movetext + ' 0-1')], timeControl).map(({ w, b }) => [w, b])
   const clk = (...times) => ['f3', 'e5', 'g4', 'Qh4#'].map((san, i) => san + (times[i] ? ` {[%clk ${times[i]}]}` : '')).join(' ')
   assert.deepEqual(read(clk('0:09:58.9', '0:10:00', '0:00:05.3', '1:05:00')),
     [['10:00', '10:00'], ['9:58.9', '10:00'], ['9:58.9', '10:00'], ['0:05.3', '10:00'], ['0:05.3', '1:05:00']])
-  assert.deepEqual(read(clk('00:59.0', '90:00', '0:00:00', '12:00:01'), '5400').slice(1),
+  assert.deepEqual(read(clk('00:59.0', '90:00', '0:00:00', '12:00:01'), '5400', {}, 'chesscom:live:1').slice(1),
     [['0:59.0', '1:30:00'], ['0:59.0', '90:00'], ['0:00', '90:00'], ['0:00', '12:00:01']])
 
   assert.deepEqual(read(mate), [])
@@ -372,16 +372,16 @@ test('recorded clocks follow the mainline and are never guessed', () => {
   const varied = '{[%clk 0:00:01]} 1. f3 {[%eval 0.1] [%clk 0:09:50] [%clk 0:00:02]} (1. e4 {[%clk 0:00:03]} e5 {[%clk 0:00:04]}) '
     + 'e5 (1... d5 {[%clk 0:00:05]}) {[%clk 0:09:40]} 2. g4 $4 (2. d4 {[%clk 0:00:06]}) Qh4# ; [%clk 0:09:30]\n'
   assert.deepEqual(read(varied), [['10:00', '10:00'], ['9:50', '10:00'], ['9:50', '9:40'], [null, '9:40'], [null, '9:30']])
-  assert.deepEqual(readClocks('pgn', '', pgn({}, mate + ' 0-1 {[%clk 0:00:09]}'), '600'), [], 'a clock after the result belongs to no move')
+  assert.deepEqual(readClocks('pgn', '', [pgn({}, mate + ' 0-1 {[%clk 0:00:09]}')], '600'), [], 'a clock after the result belongs to no move')
   for (const junk of ['junk', '10', '0:60:00', '0:9:5', '-0:09:00', '0:09:00.', '0:09:00,5', '1:0:09:00:00', '<b>0:09:00</b>', '0:09:00 x']) {
     assert.deepEqual(read(clk(junk)), [], junk)
   }
 
   const start = (timeControl, ...times) => read(clk(...times), timeControl)[0]
-  assert.deepEqual(start('180+2', '0:03:01.9'), ['3:00', '3:00'])
-  assert.deepEqual(start('5400+30', '1:30:20'), ['1:30:00', '1:30:00'])
+  assert.deepEqual(start('180+2', '0:03:01.9', '0:02:59'), ['3:00', '3:00'])
+  assert.deepEqual(start('5400+30', '1:30:20', '1:29:59'), ['1:30:00', '1:30:00'])
   for (const unclear of [null, '?', '-', '0', '0+5', '1/86400', '40/7200:3600', '180+', 'x180', '180.5']) {
-    assert.deepEqual(start(unclear, '0:03:01'), [null, null], String(unclear))
+    assert.deepEqual(start(unclear, '0:03:01', '0:03:00'), [null, null], String(unclear))
   }
 
   assert.deepEqual(read(clk('1:30:20', '1:29:59'), '90+30').slice(0, 3),

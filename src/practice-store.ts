@@ -255,15 +255,6 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     return { through: Number(pendingTail(selection)?.rank ?? Infinity) }
   }
 
-  // A copy merged into this game may be the only one with clocks.
-  function savedClocks(row: Record<string, SQLOutputValue>) {
-    const timeControl = typeof row.time_control === 'string' ? row.time_control : null
-    for (const pgn of JSON.parse(String(row.pgns)) as string[]) {
-      const clocks = readClocks(String(row.source), String(row.provider_id ?? ''), pgn, timeControl)
-      if (clocks.length) return clocks
-    }
-    return []
-  }
   function restore(row: Record<string, SQLOutputValue> | undefined): SavedAttempt | null {
     if (!row) return null
     const text = (value: SQLOutputValue | undefined) => typeof value === 'string' ? value : null
@@ -279,7 +270,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
           date: text(row.played_on), speed: text(row.speed) as Played['speed'],
           record: {
             ply: ply - 1, steps: replayMoves(DEFAULT_POSITION, moves),
-            clocks: savedClocks(row)
+            clocks: readClocks(String(row.source), String(row.provider_id ?? ''), JSON.parse(String(row.pgns)) as string[], text(row.time_control))
           } },
         analysis: typeof row.analysis === 'string' ? JSON.parse(row.analysis) as Evaluation[] : null
       }
