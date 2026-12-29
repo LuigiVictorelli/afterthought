@@ -426,9 +426,11 @@ async function play({ window, page, profile }, timeout) {
   await checkWaiting(page, 'c5')
   await shot(page, screen + '-' + result.kind)
   if (result.kind === 'review') {
-    assert.deepEqual(await page.locator('#rows .score').allInnerTexts(), result.rows.map(row => row.score))
-    for (const [i, row] of result.rows.entries()) {
+    assert.equal(await page.locator('#rows .score', { hasText: /\d/ }).count(), 4)
+    assert.match(await page.locator('#compared').innerText(), /^depth \d+$/)
+    for (const i of [0, 1, 3]) {
       await page.locator('#rows button').nth(i).click()
+      const row = await page.evaluate(async i => (await window.drill.send({ kind: 'load' })).rows[i], i)
       await page.locator('#play').click()
       const [from, dest] = [row.uci.slice(0, 2), row.uci.slice(2)]
       await page.waitForFunction(([from, dest]) =>
@@ -437,9 +439,6 @@ async function play({ window, page, profile }, timeout) {
       await checkBoard()
     }
     await shot(page, screen + '-best')
-    const best = result.rows[3].steps
-    const line = await page.locator('#line button').allTextContents()
-    assert.deepEqual(line.map(text => text.replace(/^\d+\.+/, '')), best.map(step => step.san))
     await page.locator('#reset').click()
     await page.locator('.pieces [data-square="f6"]').waitFor()
     assert.ok(await page.locator('#prev').isDisabled())
@@ -489,7 +488,11 @@ async function exerciseTimeout(t, profile, original) {
   const desktop = await launch(t, profile)
   await desktop.page.getByRole('button', { name: external ? 'Open the sample review' : 'Finish the sample analysis' }).click()
   await desktop.page.locator('#retry').waitFor()
-  assert.deepEqual(await desktop.page.evaluate(() => window.drill.send({ kind: 'load' })), original)
+  const restored = await desktop.page.evaluate(() => window.drill.send({ kind: 'load' }))
+  if (external) {
+    assert.ok(restored.depth >= original.depth)
+    assert.deepEqual(restored.rows.slice(0, 3).map(row => row.uci), original.rows.slice(0, 3).map(row => row.uci))
+  } else assert.deepEqual(restored, original)
   await checkWaiting(desktop.page, 'c5')
   await shot(desktop.page, 'restored')
   await desktop.page.locator('#retry').click()
@@ -1612,8 +1615,9 @@ playthrough('review', 'a finished comparison waits for a line and follows the pl
   assert.deepEqual(await guide(), ['Intuitive line', '1 / 2', 'Pause'])
   await page.locator('#rows button').nth(3).click()
   assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Pause'])
-  await page.locator('#ask').click()
-  await page.locator('#closeChat').click()
+  await page.locator('#openAnalysis').click()
+  assert.match(await page.locator('#triedMoves [aria-current=true]').textContent(), /hxg8=Q$/)
+  await page.locator('#back').click()
   assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Pause'])
   await page.locator('#play').click()
   assert.deepEqual(await guide(), ['Best line', '1 / 3', 'Resume'])
@@ -1638,11 +1642,6 @@ playthrough('review', 'a finished comparison waits for a line and follows the pl
   assert.ok(performance.now() - began > 1000, 'each move stays long enough to follow')
   assert.deepEqual(await guide(), ['Intuitive line', '2 / 2', 'Replay'])
   await shot(page, 'replay-line')
-  await page.locator('#rows button').nth(2).click()
-  assert.deepEqual([await text('guideTitle'), await text('guideCount')], ['Game line', '8 / 9'])
-  assert.ok(await page.locator('#play').isHidden())
-  await page.keyboard.press('End')
-
   const { ink, clear } = board(app, 'w')
   await ink('e4')
   assert.equal(await page.locator('#squaresInk .ink').count(), 1)
@@ -1651,7 +1650,7 @@ playthrough('review', 'a finished comparison waits for a line and follows the pl
   await page.getByRole('button', { name: 'Calculated', exact: true }).click()
   assert.deepEqual([await text('snapshotMove'), await text('snapshotDetail')], ['hxg8=N', 'Your calculated move · 75% confidence.'])
   await page.getByRole('button', { name: 'Back to review' }).click()
-  assert.deepEqual([await text('guideTitle'), await text('guideCount')], ['Game line', '9 / 9'])
+  assert.deepEqual([await text('guideTitle'), await text('guideCount')], ['Intuitive line', '2 / 2'])
   await close()
 })
 
@@ -1741,71 +1740,102 @@ async function openRecordedGame(t, game) {
   await page.locator('#instruction', { hasText: 'Select a line to play it.' }).waitFor()
   const { box } = await shown()
   const times = ({ w, b }) => game.side === 'w' ? [b, w] : [w, b]
+  const moves = page.locator('#gameMoves > tr:not(#tried) button')
   return {
-    ...app, positions, shown,
-    count: () => page.locator('#guideCount').innerText(),
+    ...app, positions, shown, moves,
+    // Which half-move of the game the list marks as current, or -1 in a tried line.
+    current: () => moves.evaluateAll(all => all.findIndex(el => el.getAttribute('aria-current') === 'true')),
     game: () => page.locator('#rows button').nth(2).click(),
     async check(ply, clocks = times(positions[ply].clocks)) {
       assert.deepEqual(await shown(), { pieces: piecesIn(positions[ply].fen), clocks, box }, `${game.name} after ${ply} half-moves`)
     }
   }
 }
+// The time each move took, from the clock comments alone.
+function expectedTimes({ plies, control, gap, clock }) {
+  const [base, increment = 0] = control.split('+').map(Number)
+  const left = Array.from({ length: plies }, (_, i) => {
+    const [, h, m, seconds] = (i !== gap && /(\d+):(\d+):([\d.]+)/.exec(clock(i))) || []
+    return h && Math.round(10 * (3600 * h + 60 * m + Number(seconds)))
+  })
+  return left.map((now, i) => {
+    const before = i < 2 ? base * 10 : left[i - 2]
+    const spent = before + increment * 10 - now
+    if (!(spent >= 0)) return null
+    const seconds = Math.floor(spent / 10)
+    return seconds >= 60 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+      : seconds < 10 && clock(i).includes('.') ? `${seconds}.${spent % 10}s` : `${seconds}s`
+  })
+}
 const noClocks = [null, null]
 
 for (const recorded of recordedGames) {
-  const { name, plies, ply } = recorded
-  playthrough('review', `Game steps through the whole ${name} game with its recorded clocks`, { timeout: 60000 }, async t => {
+  const { name, side, plies, ply } = recorded
+  playthrough('review', `Analysis steps through the whole ${name} game with its recorded clocks and times`, { timeout: 60000 }, async t => {
     const app = await openRecordedGame(t, recorded)
-    const { page, positions, check, count, close } = app
+    const { page, positions, moves, check, current, close } = app
     const home = ply - 1
     await check(home, noClocks)
     await app.game()
     await check(home)
-    assert.equal(await count(), `${home} / ${plies}`)
+    assert.equal(await current(), home)
+    const columns = await page.locator('#game thead th').allInnerTexts()
+    assert.deepEqual(columns.slice(0, 2), side === 'w' ? ['Ada', 'Opponent'] : ['Opponent', 'Ada'])
+    assert.deepEqual((await moves.allTextContents()).map(text => text.replace('Practice position', '')),
+      ['Starting position', ...positions.slice(1).map(({ san }) => san)])
+    assert.deepEqual(await page.getByRole('button', { name: /Practice position/ }).evaluateAll(all => all.map(el => el.textContent)),
+      [positions[home].san + 'Practice position'])
+    const wanted = expectedTimes(recorded)
+    assert.deepEqual(await page.locator('.time').allTextContents(),
+      wanted.flatMap((time, i) => time ? [(i % 2 ? 'Black ' : 'White ') + time] : []))
+    if (name !== 'untimed') {
+      const [time, row, bars] = await page.evaluate(() => {
+        const cells = [...document.querySelectorAll('#gameMoves > tr:nth-child(3) .time')]
+        return [cells.map(el => el.getBoundingClientRect().y), document.querySelector('#gameMoves > tr:nth-child(3)').getBoundingClientRect().height,
+          [...document.querySelectorAll('.time i')].map(el => parseFloat(el.style.getPropertyValue('--share')))]
+      })
+      assert.ok(time[0] < time[1] && time[1] - time[0] < row, 'White’s time is above Black’s in one row')
+      assert.equal(Math.max(...bars), 100)
+    }
+    await sleep(300)
     await shot(page, 'game-practice-' + name)
     if (name === 'white') {
-      await sleep(plyTime + 300)
-      assert.equal(await count(), `${home} / ${plies}`, 'Game never plays by itself')
+      await sleep(plyTime)
+      assert.equal(await current(), home, 'the game never plays by itself')
     }
-    await page.locator('#forward').click()
+    await page.locator('#stepForward').click()
     await check(ply)
     assert.match(await page.locator('#tempo').innerText(), new RegExp(`^${Math.ceil(ply / 2)}\\.+ `))
     assert.ok((await page.locator('#tempo').innerText()).endsWith(' ' + positions[ply].san), 'the first step is the real move')
-    await shot(page, 'game-played-' + name)
-    if (name === 'white') {
-      await sleep(plyTime + 300)
-      assert.equal(await count(), `${ply} / ${plies}`)
-    }
 
-    await page.locator('#reset').click()
+    await page.locator('#toStart').click()
     assert.equal(await page.locator('#board .mark').count(), 0)
     assert.equal(await page.locator('#tempo').innerText(), 'Starting position')
-    assert.ok(await page.locator('#prev').isDisabled())
+    assert.ok(await page.locator('#stepBack').isDisabled())
     for (let at = 0; at <= plies; at++) {
       if (at) await page.keyboard.press('ArrowRight')
       await check(at)
-      assert.ok(await page.locator('#line').evaluate(list => {
+      assert.equal(await current(), at)
+      assert.ok(await page.locator('#moves').evaluate(list => {
         const box = list.getBoundingClientRect()
-        const move = (list.querySelector('[aria-current=true]') ?? list.firstElementChild).getBoundingClientRect()
-        return move.top >= box.top && move.bottom <= box.bottom
+        const move = list.querySelector('[aria-current=true]').getBoundingClientRect()
+        return move.top >= list.querySelector('thead').getBoundingClientRect().bottom && move.bottom <= box.bottom
       }), 'the current move stays in view')
     }
-    assert.ok(await page.locator('#forward').isDisabled())
-    const numbers = positions.slice(1).map(({ san }, i) => (i % 2 ? '' : i / 2 + 1 + '.') + san)
-    assert.deepEqual(await page.locator('#line button').allTextContents(), numbers)
+    assert.ok(await page.locator('#stepForward').isDisabled())
     for (let at = plies - 1; at >= 0; at--) {
-      await page.locator('#prev').click()
+      await page.locator('#stepBack').click()
       await check(at)
     }
-    await app.game()
-    await check(home)
+    for (const at of [plies, home, 0]) {
+      await moves.nth(at).click()
+      await check(at)
+    }
     await page.keyboard.press('End')
     await check(plies)
 
-    await page.getByRole('button', { name: 'Calculated', exact: true }).click()
-    assert.deepEqual((await app.shown()).clocks, noClocks)
-    await page.getByRole('button', { name: 'Back to review' }).click()
-    await check(plies)
+    await page.locator('#back').click()
+    await check(home, noClocks)
     for (const row of [0, 1, 3]) {
       await page.locator('#rows button').nth(row).click()
       assert.equal(await page.locator('#guideCount').innerText(), '1 / 2')
@@ -1821,143 +1851,241 @@ for (const recorded of recordedGames) {
   })
 }
 
-playthrough('review', 'chat follows the real game from the practice position and gives the exact place back', { timeout: 60000 }, async t => {
-  const recorded = recordedGames.find(({ name }) => name === 'black')
-  const app = await openRecordedGame(t, recorded)
-  const { window, page, positions, check, count, close } = app
-  const home = recorded.ply - 1
-  const click = id => page.locator('#' + id).click()
-  const lineCount = () => page.locator('#lineCount').innerText()
-  const { ink, tap } = board({ page }, recorded.side)
-  const marks = page.locator('#squaresInk .ink')
-  const answer = positions.slice(home + 1, home + 4).map(({ san }) => san)
-  await holdReplies(app.app, 'coach', {
-    connect: { kind: 'connected' }, score: { kind: 'score', score: '0.00' }, ask: { kind: 'answer', answer: 'Synthetic.', lines: [answer] }
-  })
-  async function goTo(ply) {
-    await page.locator('#line button').nth(ply - 1).click()
+for (const recorded of recordedGames.slice(0, 2)) {
+  playthrough('review', `Analysis tries moves, asks Claude and returns to Compare in the ${recorded.name} game`, { timeout: 60000 }, async t => {
+    const app = await openRecordedGame(t, recorded)
+    const { window, page, positions, moves, check, current, close } = app
+    const { stopped } = await installFakeStockfish(app.app)
+    const { side, name } = recorded
+    const home = recorded.ply - 1
+    const click = id => page.locator('#' + id).click()
+    const tried = () => page.locator('#triedMoves button').allTextContents()
+    const { ink, tap } = board({ page }, side)
+    const marks = page.locator('#squaresInk .ink')
+    const other = at => new Chess(positions[at].fen).moves({ verbose: true })
+      .find(move => !move.promotion && move.san !== positions[at + 1].san && !new Chess(move.after).isGameOver())
+    const answer = positions.slice(home + 1, home + 3).map(({ san }) => san)
+    answer.push(other(home + 2).san)
+    await app.app.evaluate(({ ipcMain }, reply) => {
+      ipcMain.removeHandler('coach')
+      globalThis.asked = []
+      ipcMain.handle('coach', (event, command) => {
+        if (command.kind === 'ask') globalThis.asked.push(command)
+        return command.kind === 'ask' ? reply : { kind: 'connected' }
+      })
+    }, { kind: 'answer', answer: 'The rook belongs on the open file, and the pawn can wait.', ply: home, lines: [answer] })
+    const asked = async () => {
+      const { ply, path, question } = (await app.app.evaluate(() => globalThis.asked)).at(-1)
+      return [ply, path, question]
+    }
+
+    await page.locator('#rows button').nth(0).click()
+    await page.locator('#play').click()
+    const first = (await page.locator('#line button').allTextContents()).map(text => text.replace(/^\d+\.+/, ''))
+    await click('openAnalysis')
+    assert.deepEqual((await tried()).map(text => text.replace(/^\d+\.+/, '')), first, 'the open line comes along')
+    assert.equal(await page.locator('#author').innerText(), 'Intuitive line')
+    assert.equal(await current(), -1)
+    await click('back')
+    assert.equal(await page.locator('#guideCount').innerText(), '1 / 2')
+    await click('reset')
+
     await ink('e4')
-    await check(ply)
-  }
-  async function closeAt(ply) {
-    await click('closeChat')
-    await check(ply)
-    assert.equal(await count(), `${ply} / ${recorded.plies}`)
-    assert.equal(await marks.count(), 1, 'closing chat brings back the marks')
-  }
+    await click('openAnalysis')
+    await check(home)
+    assert.equal(await marks.count(), 1, 'the marks stay with the position')
+    await click('stepForward')
+    await click('back')
+    assert.equal(await marks.count(), 1)
+    await click('openAnalysis')
 
-  await app.game()
-  await goTo(home - 3)
-  await click('ask')
-  await check(home)
-  await closeAt(home - 3)
-  await click('ask')
-  await click('connect')
-  await click('applySettings')
-  await page.locator('#message').waitFor()
-  await check(home)
-  assert.equal(await lineCount(), 'Review line · 0 / 48')
-  await page.keyboard.press('End')
-  await check(home + 48)
-  await closeAt(home - 3)
+    // The game's next move only advances. Another one starts a line under the move it leaves.
+    const real = positions[home + 1]
+    await tap(real.from, real.to)
+    await check(home + 1)
+    assert.deepEqual(await tried(), [])
+    assert.ok(await page.locator('#backToGame').isHidden())
+    const own = other(home + 1)
+    await tap(own.from, own.to)
+    assert.deepEqual((await app.shown()).clocks, noClocks)
+    assert.equal(await current(), -1)
+    assert.ok((await page.locator('#triedMoves [aria-current=true]').innerText()).endsWith(own.san))
+    assert.ok(await page.evaluate(ply => {
+      const left = [...document.querySelectorAll('#gameMoves > tr:not(#tried) button')][ply]
+      return left.closest('tr').nextElementSibling.id === 'tried'
+    }, home + 1), 'the line shows under the move it leaves from')
+    await checkScores(page, own.after)
+    const reply = new Chess(own.after).moves({ verbose: true }).find(move => !move.promotion)
+    await tap(reply.from, reply.to)
+    assert.equal((await tried()).length, 2)
+    for (const size of [[1366, 768], [940, 560]]) {
+      await resize(window, page, size)
+      await sleep(300)
+      await shot(page, `analysis-moves-${name}-${size[0]}`)
+    }
+    await resize(window, page, [1366, 768])
+    await page.keyboard.press('ArrowLeft')
+    await page.locator('#triedMoves button').nth(1).click()
+    assert.deepEqual((await app.shown()).pieces, piecesIn(reply.after))
+    await page.keyboard.press('Home')
+    await check(0)
+    await page.keyboard.press('End')
+    assert.deepEqual((await app.shown()).pieces, piecesIn(reply.after), 'the line stays while stepping')
+    await click('backToGame')
+    await check(home + 1)
+    assert.deepEqual(await tried(), [])
+    await tap(own.from, own.to)
+    await moves.nth(home + 3).click()
+    await check(home + 3)
+    assert.deepEqual(await tried(), [], 'a later move of the game leaves the line')
 
-  await goTo(home + 49)
-  await click('ask')
-  await check(home)
-  await closeAt(home + 49)
+    await click('askTab')
+    await click('connect')
+    await click('applySettings')
+    await page.locator('#message').waitFor()
+    await check(home + 3)
+    await page.keyboard.press('ArrowLeft')
+    await check(home + 2)
+    await page.locator('#message').fill('Why?')
+    await click('send')
+    await page.locator('#backToGame').waitFor()
+    assert.deepEqual(await asked(), [home + 2, [], 'Why?'])
+    await page.locator('#stepForward:disabled').waitFor()
+    assert.deepEqual((await app.shown()).pieces, piecesIn(other(home + 2).after), 'Claude’s line plays from the position he asked about')
+    await click('movesTab')
+    assert.equal(await page.locator('#author').innerText(), 'Claude’s line')
+    assert.equal(await tried().then(list => list.length), 1, 'the moves it shares with the game stay in the game')
+    await click('askTab')
+    for (const size of [[1366, 768], [940, 560]]) {
+      await resize(window, page, size)
+      await sleep(300)
+      await checkPanel(page)
+      await shot(page, `analysis-ask-${name}-${size[0]}`)
+    }
+    await click('backToGame')
+    await tap(positions[home + 3].from, positions[home + 3].to)
+    const mine = other(home + 3)
+    await tap(mine.from, mine.to)
+    await click('aboutMove')
+    await page.locator('.turn').nth(1).locator('.replayAnswer').waitFor()
+    assert.deepEqual((await asked()).slice(0, 2), [home + 3, [mine.san]])
+    assert.match((await asked())[2], /^What about \d+\.+ /)
+    await page.locator('.prompt').first().click()
+    await page.locator('.turn').nth(2).locator('.replayAnswer').waitFor()
+    assert.deepEqual((await asked()).slice(0, 2), [home, []], 'a suggestion is about the practice position')
 
-  await goTo(home + 2)
-  await click('ask')
-  await check(home + 2)
-  assert.equal(await marks.count(), 1)
-  assert.equal(await lineCount(), 'Review line · 2 / 48')
-  await page.keyboard.press('ArrowRight')
-  await check(home + 3)
-  await page.keyboard.press('ArrowLeft')
-  await page.keyboard.press('ArrowLeft')
-  await check(home + 1)
-  const real = positions[home + 2]
-  await tap(real.from, real.to)
-  await check(home + 2)
-  assert.equal(await lineCount(), 'Your line · 2 / 2')
-  const next = positions[home + 3]
-  const other = new Chess(real.fen).moves({ verbose: true }).find(move => !move.promotion && move.san !== next.san)
-  await tap(other.from, other.to)
-  assert.deepEqual((await app.shown()).clocks, noClocks)
-  await click('returnHere')
-  await check(home + 2)
-  await page.locator('#message').fill('Why?')
-  await click('send')
-  await page.locator('#lineCount', { hasText: 'Claude’s line' }).waitFor()
-  assert.deepEqual((await app.shown()).clocks, noClocks)
-  await click('returnHere')
-  await check(home + 2)
-
-  await resize(window, page, [940, 560])
-  await checkClockRoom(page)
-  await shot(page, 'game-chat-small')
-  await resize(window, page, [1366, 768])
-  await closeAt(home + 2)
-  await resize(window, page, [940, 560])
-  await checkClockRoom(page)
-  await shot(page, 'game-small')
-  await page.evaluate(() => document.body.style.setProperty('--preferred', '280px'))
-  await click('reset')
-  await checkClockRoom(page)
-  await shot(page, 'game-smallest')
-  await page.evaluate(() => {
-    for (const clock of document.querySelectorAll('.clock')) clock.textContent = '19:28:41.123456'
-    document.getElementById('turn').textContent = 'Black to move · Check'
+    await page.keyboard.press('Escape')
+    await resize(window, page, [1366, 768])
+    await check(home, noClocks)
+    await resize(window, page, [940, 560])
+    await app.game()
+    await checkClockRoom(page)
+    await page.evaluate(() => document.body.style.setProperty('--preferred', '280px'))
+    await click('toStart')
+    await checkClockRoom(page)
+    await page.evaluate(() => {
+      for (const clock of document.querySelectorAll('.clock')) clock.textContent = '19:28:41.123456'
+      document.getElementById('turn').textContent = 'Black to move · Check'
+    })
+    await checkClockRoom(page)
+    await page.locator('#library').click()
+    await stopped()
+    await close()
   })
-  await checkClockRoom(page)
-  await shot(page, 'game-precise')
-  await page.locator('#rows button').nth(3).click()
-  await click('ask')
-  assert.deepEqual((await app.shown()).clocks, noClocks)
-  await close()
-})
+}
 
-// Speaks enough UCI for Compare and the bar. Each position gets its own made-up score, so a stale one cannot pass.
+// Nothing in the panel is cut off, and the lower half keeps a usable height.
+async function checkPanel(page) {
+  const boxes = await page.evaluate(() => Object.fromEntries(['panel', 'back', 'engine', 'engineBox', 'tabs', 'half', 'steps', 'toEnd'].map(id => {
+    const { top, bottom, left, right } = document.getElementById(id).getBoundingClientRect()
+    return [id, { top, bottom, left, right }]
+  })))
+  const { panel, half } = boxes
+  for (const [id, box] of Object.entries(boxes)) {
+    assert.ok(box.top >= panel.top && box.bottom <= panel.bottom && box.left >= panel.left && box.right <= panel.right, `${id} fits in the panel`)
+  }
+  assert.ok(boxes.engineBox.bottom <= boxes.tabs.top && boxes.tabs.bottom <= half.top && half.bottom <= boxes.steps.top)
+  assert.ok(half.bottom - half.top >= 180, `the lower half is ${half.bottom - half.top} px high`)
+}
+
+// Streams depths like Stockfish until its limit or `stop`. A test can hold it at a depth.
 function fakeStockfish(chessFile) {
   const { Chess } = require(chessFile)
-  const { madeUpScore } = globalThis
-  let count = 1, game
+  const { madeUpRanking } = globalThis
+  let count = 1, hold = 30, game, search
+  function end() {
+    if (!search) return
+    clearInterval(search.timer)
+    console.log('bestmove ' + search.best)
+    search = null
+  }
   require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
     const [command, kind, ...rest] = line.split(' ')
     if (command === 'uci') console.log('uciok')
     if (command === 'isready') console.log('readyok')
+    if (command === 'quit') process.exit()
+    if (command === 'stop') end()
+    if (command === 'hold') hold = Number(kind)
     if (line.includes('MultiPV')) count = Number(rest.at(-1))
     if (command === 'position') {
       game = new Chess(kind === 'fen' ? rest.join(' ') : undefined)
       if (kind === 'startpos') for (const move of rest.slice(1)) game.move(move)
     }
-    if (command === 'go') setTimeout(() => {
-      const all = game.moves({ verbose: true }).map(move => move.lan)
-      const picked = line.includes('searchmoves') ? [line.split(' ').at(-1)] : all.slice(0, count)
-      for (const [i, move] of picked.entries()) console.log(`info depth 14 multipv ${i + 1} score ${madeUpScore(game.fen())} nodes 1 pv ${move}`)
-      console.log('bestmove ' + picked[0])
-    }, 25)
+    if (command === 'go') {
+      const [limit, , ...only] = rest
+      let depth = 0
+      search = { timer: setInterval(() => {
+        if (depth >= hold) return
+        depth++
+        const ranking = madeUpRanking(Chess, game.fen(), depth, count, only)
+        for (const [i, { score, line }] of ranking.entries()) console.log(`info depth ${depth} multipv ${i + 1} score ${score} nodes 1 pv ${line.join(' ')}`)
+        search.best = ranking[0].line[0]
+        if (depth === Number(limit)) end()
+      }, 12) }
+    }
   })
 }
-// From the side to move, as Stockfish reports it.
-function madeUpScore(fen) {
-  let n = 7
+// Every position and depth gets its own made-up scores from the side to move, so a stale one cannot pass. Depth 20 prefers another move.
+function madeUpRanking(Chess, fen, depth, count, only = []) {
+  let n = 7 + depth
   for (const c of fen) n = (31 * n + c.charCodeAt(0)) % 100003
-  return n % 5 ? 'cp ' + (n % 1401 - 700) : 'mate ' + (n % 2 ? 1 : -1) * (n % 9 + 2)
+  const top = n % 1401 - 700, mate = n % 5 ? 0 : (n % 2 ? 1 : -1) * (n % 9 + 2)
+  const moves = new Chess(fen).moves({ verbose: true })
+  if (depth >= 20) moves.push(moves.shift())
+  const ranked = moves.map(({ lan, after }, i) =>
+    ({ lan, after, score: !mate ? `cp ${top - 40 * i}` : mate < 0 ? `mate ${Math.min(-1, mate + i)}` : i ? `cp ${900 - 40 * i}` : `mate ${mate}` }))
+  return ranked.filter(({ lan }) => !only.length || only.includes(lan)).slice(0, count).map(({ lan, after, score }) => {
+    const [reply] = new Chess(after).moves({ verbose: true })
+    return { score, line: reply ? [lan, reply.lan] : [lan] }
+  })
 }
-function expectedBar(fen) {
+const barLabel = score => score.startsWith('#') ? 'M' + score.replace(/\D/g, '') : Math.abs(score).toFixed(Math.abs(score) < 9.95 ? 1 : 0)
+function whiteScore(score, fen) {
+  const [unit, value] = score.split(' ')
+  const white = Number(value) * (fen.split(' ')[1] === 'w' ? 1 : -1)
+  return unit === 'mate' ? '#' + white : (white > 0 ? '+' : '') + (white / 100).toFixed(2)
+}
+// What the bar, the depth and the three lines must say together about a position.
+function expectedScores(fen, depth) {
   const game = new Chess(fen)
-  if (game.isCheckmate()) return game.turn() === 'w' ? '0-1' : '1-0'
-  if (game.isDraw()) return '½'
-  const [unit, value] = madeUpScore(fen).split(' ')
-  return unit === 'mate' ? 'M' + Math.abs(value) : (Math.abs(value) / 100).toFixed(1)
+  if (game.isCheckmate()) return { depth: null, bar: game.turn() === 'w' ? '0-1' : '1-0', leader: game.turn() === 'w' ? 'b' : 'w', lines: [] }
+  const lines = madeUpRanking(Chess, fen, depth, 3).map(({ score, line }) => {
+    const [, turn, , , , number] = fen.split(' ')
+    const [first, reply] = replay(fen, line)
+    const moves = turn === 'w' ? `${number}. ${first.san}${reply ? ' ' + reply.san : ''}`
+      : `${number}... ${first.san}${reply ? ` ${Number(number) + 1}. ${reply.san}` : ''}`
+    return [whiteScore(score, fen), moves]
+  })
+  const [score] = lines[0]
+  return { depth, bar: barLabel(score), leader: score.includes('-') ? 'b' : score === '0.00' ? '' : 'w', lines }
 }
 async function installFakeStockfish(app) {
   await app.evaluate((_, { script, digest }) => {
     const [cp, fs, crypto] = ['child_process', 'fs', 'crypto'].map(name => process.getBuiltinModule('node:' + name))
     const isEngine = file => String(file).endsWith('stockfish-windows-x86-64-universal.exe')
     const { spawn } = cp, { createReadStream } = fs
-    globalThis.engines = { started: 0, live: 0, most: 0, claude: 0, broken: false }
+    globalThis.engines = { started: 0, live: 0, most: 0, claude: 0, broken: false, hold: 30 }
+    globalThis.fakes = []
     fs.createReadStream = (file, ...rest) => isEngine(file) && !globalThis.engines.broken ? [] : createReadStream(file, ...rest)
     crypto.createHash = () => ({ update() {}, digest: () => digest })
     cp.spawn = (exe, args, options) => {
@@ -1967,18 +2095,24 @@ async function installFakeStockfish(app) {
         return spawn(exe, args, options)
       }
       const child = spawn(process.execPath, ['-e', script], { ...options, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      globalThis.fakes.push(child)
+      child.stdin.write(`hold ${engines.hold}\n`)
       engines.started++
       engines.most = Math.max(engines.most, ++engines.live)
       child.once('close', () => { engines.live-- })
       return child
     }
   }, {
-    script: `globalThis.madeUpScore = ${madeUpScore};(${fakeStockfish})(${JSON.stringify(createRequire(import.meta.url).resolve('chess.js'))})`,
+    script: `globalThis.madeUpRanking = ${madeUpRanking};(${fakeStockfish})(${JSON.stringify(createRequire(import.meta.url).resolve('chess.js'))})`,
     digest: '45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0'
   })
   const engines = () => app.evaluate(() => globalThis.engines)
   return {
     engines,
+    hold: depth => app.evaluate((_, depth) => {
+      globalThis.engines.hold = depth
+      for (const { stdin } of globalThis.fakes) if (stdin.writable) stdin.write(`hold ${depth}\n`)
+    }, depth),
     async stopped() {
       for (const end = performance.now() + 5000; (await engines()).live;) {
         assert.ok(performance.now() < end, 'an engine is still running')
@@ -1991,8 +2125,26 @@ const barText = page => page.locator('#evaluationScore').textContent()
 async function checkBar(page, text) {
   await page.waitForFunction(text => document.getElementById('evaluationScore').textContent === text, text)
 }
+const readScores = () => {
+  const text = id => document.getElementById(id).textContent
+  const depth = /^depth (\d+) · Stockfish 19$/.exec(text('engine'))?.[1]
+  return {
+    depth: depth ? Number(depth) : null, bar: text('evaluationScore'), leader: document.getElementById('evaluation').dataset.leader,
+    lines: [...document.querySelectorAll('#engineLines li')].map(line => [...line.children].map(el => el.textContent))
+  }
+}
+// The first answer for a position must already be right, at whatever depth it has.
+async function checkScores(page, fen, { deeper = 0 } = {}) {
+  await page.waitForFunction(deeper => {
+    const depth = Number(/^depth (\d+)/.exec(document.getElementById('engine').textContent)?.[1] ?? 0)
+    return document.getElementById('evaluationScore').textContent !== '…' && depth >= deeper
+  }, deeper)
+  const seen = await page.evaluate(readScores)
+  assert.deepEqual(seen, expectedScores(fen, seen.depth))
+  return seen
+}
 
-playthrough('review', 'the evaluation bar stays away until Compare finishes and never moves the board', { timeout: 60000 }, async t => {
+playthrough('review', 'nothing about the evaluation shows until Compare finishes, and the bar never moves the board', { timeout: 60000 }, async t => {
   const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-bar-')))
   const { window, page, close } = app
   const { engines, stopped } = await installFakeStockfish(app.app)
@@ -2000,7 +2152,9 @@ playthrough('review', 'the evaluation bar stays away until Compare finishes and 
   async function hidden(stage) {
     assert.ok(await bar.isHidden(), stage)
     assert.deepEqual([await barText(page), await bar.getAttribute('aria-label') ?? '', await bar.getAttribute('title') ?? ''], ['', '', ''], stage)
-    assert.match(await page.evaluate(() => window.coach.send({ kind: 'score', path: [] }).catch(error => error.message)), /Unavailable/)
+    assert.deepEqual(await page.evaluate(() => ['engine', 'engineLines', 'engineNote', 'compared', 'rows'].map(id => document.getElementById(id).textContent)), ['', '', '', '', ''], stage)
+    assert.doesNotMatch(JSON.stringify(await drill(page, { kind: 'load' })), /depth|lines|score|rows/, stage)
+    assert.match(await page.evaluate(() => window.analysis.send({ kind: 'watch', ply: 0, path: [], depth: 0 }).catch(error => error.message)), /Unavailable/)
     assert.equal((await engines()).started, 0, stage)
   }
   for (const size of [[1366, 768], [940, 528]]) {
@@ -2030,6 +2184,7 @@ playthrough('review', 'the evaluation bar stays away until Compare finishes and 
     const [box, board8, rail] = [await bar.boundingBox(), await surface(), await page.locator('#rail').boundingBox()]
     assert.ok(box.x >= rail.x + rail.width && box.x + box.width < board8.x, 'the bar fits between the sidebar and the board')
     assert.deepEqual([box.y, box.height], [board8.y, board8.height])
+    assert.ok(Number((await page.locator('#compared').innerText()).replace('depth ', '')) >= 14)
     await shot(page, 'bar-' + size[0])
     // Windows allows a content height of 521, which leaves the smallest board at any width.
     await window.evaluate(window => window.setMinimumSize(300, 300))
@@ -2052,77 +2207,70 @@ playthrough('review', 'the evaluation bar stays away until Compare finishes and 
 })
 
 for (const recorded of recordedGames.slice(0, 2)) {
-  playthrough('review', `the evaluation bar follows every step of the ${recorded.name} game`, { timeout: 60000 }, async t => {
+  playthrough('review', `the bar, depth and lines follow every step of the ${recorded.name} game`, { timeout: 60000 }, async t => {
     const app = await openRecordedGame(t, recorded)
-    const { page, positions, count, close } = app
+    const { page, positions, close } = app
     const { engines, stopped } = await installFakeStockfish(app.app)
     const { side, ply, plies } = recorded
-    const { fen: root } = positions[ply - 1]
-    const own = side === 'w' ? 1 : -1
-    const saved = own * 3
+    const home = ply - 1
+    const { fen: root } = positions[home]
     const bar = page.locator('#evaluation')
     await checkBar(page, '3.0')
-    assert.match(await bar.getAttribute('aria-label'), saved > 0 ? /\+3\.00/ : /-3\.00/)
+    assert.match(await bar.getAttribute('aria-label'), side === 'w' ? /\+3\.00/ : /-3\.00/)
+    const rows = await page.locator('#rows').innerText()
+    await page.reload()
+    await page.getByRole('button', { name: 'Back to drill' }).click()
 
-    // Records every frame, so a score that lingers for even one paint of the next position is caught.
-    await page.evaluate(() => {
+    // Records every frame, so a score or line that lingers for even one paint of the next position is caught.
+    await page.evaluate(read => {
+      const readScores = (0, eval)(read)
       globalThis.frames = new Set()
       function look() {
         const pieces = [...document.querySelectorAll('.pieces [data-square]')].map(el => el.dataset.square + el.dataset.piece).sort().join()
-        frames.add(pieces + ' ' + document.getElementById('guideCount').textContent + '|' + document.getElementById('evaluationScore').textContent)
+        frames.add(JSON.stringify([pieces, document.getElementById('tempo').textContent, readScores()]))
         requestAnimationFrame(look)
       }
       look()
-    })
+    }, `(${readScores})`)
+    const deep = await checkScores(page, root, { deeper: 15 })
+    assert.equal(await page.locator('#compared').innerText(), 'depth 14')
+    assert.equal(await page.locator('#rows').innerText(), rows, 'a saved comparison keeps its scores and labels')
     await app.game()
-    await page.locator('#reset').click()
-    await checkBar(page, expectedBar(positions[0].fen))
-    const known = new Map([[root, '3.0'], [positions[ply].fen, '1.0']])
-    const wanted = at => known.get(positions[at].fen) ?? expectedBar(positions[at].fen)
-    for (let at = 1; at <= Math.min(plies, ply + 6); at++) {
-      await page.keyboard.press('ArrowRight')
-      await checkBar(page, wanted(at))
-      const filled = await bar.evaluate(el => el.dataset.leader)
-      const [unit, value] = madeUpScore(positions[at].fen).split(' ')
-      if (!known.has(positions[at].fen)) {
-        const white = Number(value) * (positions[at].fen.split(' ')[1] === 'w' ? 1 : -1)
-        assert.equal(filled, white > 0 ? 'w' : white < 0 ? 'b' : '', unit)
-      }
+    await page.locator('#toStart').click()
+    for (let at = 0; at <= Math.min(plies, ply + 6); at++) {
+      if (at) await page.keyboard.press('ArrowRight')
+      await checkScores(page, positions[at].fen)
     }
     const { started } = await engines()
     await page.keyboard.press('Home')
     for (let at = 0; at < plies; at++) await page.keyboard.press('ArrowRight')
-    assert.equal(await count(), `${plies} / ${plies}`)
-    await checkBar(page, wanted(plies))
+    await checkScores(page, positions[plies].fen)
     const after = await engines()
-    assert.deepEqual([after.started, after.most], [started, 1], 'quick stepping keeps one engine')
-    const frames = await page.evaluate(() => [...globalThis.frames])
-    const right = new Map(positions.map(({ fen }, at) => [`${piecesIn(fen).join()} ${at} / ${plies}`, wanted(at)]))
-    for (const frame of frames) {
-      const [position, text] = frame.split('|')
-      if (right.has(position)) assert.ok(['…', right.get(position)].includes(text), `${text} never belonged to ${position}`)
-    }
+    assert.ok(after.started <= started + 1, 'quick stepping does not restart Stockfish at every move')
+    assert.equal(after.most, 1)
+    await checkScores(page, positions[plies].fen, { deeper: 30 })
 
+    await page.locator('#back').click()
+    assert.ok((await page.evaluate(readScores)).depth >= deep.depth, 'returning starts from the deepest result')
     for (const row of [0, 1, 3]) {
       await page.locator('#rows button').nth(row).click()
-      await page.locator('#guideCount', { hasText: '1 / 2' }).waitFor()
-      await checkBar(page, row === 3 ? '3.0' : '1.0')
-      await page.locator('#guideCount', { hasText: '2 / 2' }).waitFor()
       const next = new Chess(root)
-      for (const move of await page.locator('#line button').evaluateAll(list => list.map(el => el.title.split(' ').at(-1)))) next.move(move)
-      await checkBar(page, expectedBar(next.fen()))
+      for (const move of await page.locator('#line button').evaluateAll(list => list.map(el => el.title.split(' ').at(-1)))) {
+        next.move(move)
+        await page.locator('#guideCount', { hasText: `${next.history().length} / 2` }).waitFor()
+        await checkScores(page, next.fen())
+      }
     }
-    await page.getByRole('button', { name: 'Calculated', exact: true }).click()
-    await page.locator('#returnLive').waitFor()
-    await checkBar(page, '1.0')
-    await page.getByRole('button', { name: 'Back to review' }).click()
-
-    await app.game()
-    await page.locator('#ask').click()
-    await page.locator('#connect').waitFor()
-    await checkBar(page, '3.0')
-    assert.equal((await engines()).claude, 0, 'the bar never starts Claude')
-    await page.locator('#closeChat').click()
+    const right = new Map(positions.map(({ fen, san }, at) => [`${piecesIn(fen).join()} ${san ? `${Math.ceil(at / 2)}${at % 2 ? '.' : '...'} ${san}` : 'Starting position'}`, at]))
+    let checked = 0
+    for (const [pieces, tempo, seen] of await page.evaluate(() => [...globalThis.frames].map(frame => JSON.parse(frame)))) {
+      const at = right.get(`${pieces} ${tempo}`) ?? (pieces === piecesIn(root).join() ? home : null)
+      if (at === null || at === home && seen.depth === 14) continue
+      checked++
+      assert.deepEqual(seen, seen.depth ? expectedScores(positions[at].fen, seen.depth) : { depth: null, bar: '…', leader: '', lines: [] })
+    }
+    assert.ok(checked > plies)
+    assert.equal((await engines()).claude, 0, 'scores never start Claude')
 
     await app.app.evaluate(() => { globalThis.engines.broken = true })
     await page.locator('#library').click()
@@ -2134,66 +2282,128 @@ for (const recorded of recordedGames.slice(0, 2)) {
   })
 }
 
-playthrough('review', 'without Stockfish the bar keeps saved scores, admits what it lacks and scores tried moves in chat', { timeout: 60000 }, async t => {
+playthrough('review', 'without Stockfish the saved scores stay, and the screen says what it lacks', { timeout: 60000 }, async t => {
   const recorded = recordedGames[0]
   const app = await openRecordedGame(t, recorded)
   const { page, positions, close } = app
   const home = recorded.ply - 1
-  await checkBar(page, '3.0')
   await app.game()
-  await page.keyboard.press('ArrowRight')
-  await checkBar(page, '1.0')
+  await page.locator('#engine', { hasText: 'depth 14 · Stockfish unavailable' }).waitFor()
+  await checkBar(page, '3.0')
+  assert.equal(await page.locator('#engineLines li').count(), 1)
   await page.keyboard.press('ArrowRight')
   await checkBar(page, '–')
   assert.match(await page.locator('#evaluation').getAttribute('aria-label'), /No evaluation/)
-  await app.check(home + 2)
-  await page.keyboard.press('ArrowLeft')
-  await checkBar(page, '1.0')
-  await page.keyboard.press('ArrowLeft')
+  assert.equal(await page.locator('#engine').innerText(), 'Stockfish unavailable')
+  assert.match(await page.locator('#engineNote').innerText(), /stockfish-windows-x86-64-universal\.exe is beside/)
+  await app.check(home + 1)
+  await shot(page, 'analysis-no-engine')
 
   const { stopped } = await installFakeStockfish(app.app)
-  await page.evaluate(() => localStorage.setItem('afterthought.ask', JSON.stringify({ model: 'Opus', effort: 'Medium', connected: true })))
-  await page.reload()
-  await page.getByRole('button', { name: 'Back to drill' }).click()
-  await page.locator('#ask').click()
-  await page.locator('#message').waitFor()
-  const quiet = new Chess(positions[home].fen).moves({ verbose: true }).filter(move => !move.promotion)
-  const used = new Set(await page.evaluate(async () => (await window.drill.send({ kind: 'load' })).rows.map(row => row.uci)))
-  const tried = quiet.find(({ lan }) => !used.has(lan))
-  await board({ page }, recorded.side).tap(tried.from, tried.to)
-  await checkBar(page, expectedBar(tried.after))
-  await page.locator('#scoreDepth').waitFor()
-  await page.locator('#closeChat').click()
-  await checkBar(page, '3.0')
+  await page.keyboard.press('ArrowRight')
+  await checkScores(page, positions[home + 2].fen)
   await page.locator('#library').click()
-  await page.locator('#sample').click()
-  await page.locator('#start').waitFor()
   await stopped()
   await close()
 })
 
-playthrough('review', 'a draw by repetition stays with the moves that made it, and a hidden board starts no engine', { timeout: 60000 }, async t => {
+playthrough('review', 'Compare keeps improving at one shared depth without moving anything under the player', { timeout: 60000 }, async t => {
+  const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-deeper-')))
+  const { window, page, close } = app
+  const { engines, hold, stopped } = await installFakeStockfish(app.app)
+  await resize(window, page, [1366, 768])
+  await page.locator('#sample').click()
+  await page.locator('#start').click()
+  await page.locator('#ring').waitFor()
+  const { tap } = board(app, 'b')
+  await tap('f6', 'e4')
+  await page.locator('#calculate').waitFor()
+  await tap('c5', 'c4')
+  await page.locator('#scale button').last().click()
+  await hold(18)
+  // Reads Compare and the bar together in every frame.
+  await page.evaluate(() => {
+    globalThis.compared = () => {
+      const text = selector => [...document.querySelectorAll(selector)].map(el => el.textContent)
+      const [depth, bar] = text('#compared, #evaluationScore').sort().reverse()
+      return { depth: Number(depth.replace('depth ', '')), bar, moves: text('.replay b'), scores: text('.replay .score'), labels: text('.replay em') }
+    }
+    globalThis.frames = new Set()
+    function look() {
+      if (document.querySelector('.replay') && document.getElementById('tempo').textContent === 'Starting position') frames.add(JSON.stringify(compared()))
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  await page.locator('#compare').click()
+  const compared = () => page.evaluate(() => globalThis.compared())
+  const deep = depth => page.waitForFunction(depth => globalThis.compared().depth === depth, depth)
+  await deep(18)
+  const { root } = await drill(page, { kind: 'load' })
+
+  const rows = page.locator('#rows button')
+  await rows.nth(3).click()
+  await page.locator('#play').click()
+  const line = () => page.locator('#line').innerText()
+  const opened = await line()
+  const scoring = depth => page.waitForFunction(depth => document.getElementById('engine').textContent.startsWith('depth ' + depth), depth)
+  await page.waitForFunction(() => document.getElementById('engine').textContent === 'Stockfish 19')
+  await scoring(18)
+  await hold(30)
+  await scoring(30)
+  assert.equal((await compared()).depth, 18, 'Compare waits while another position is on the board')
+  await hold(19)
+  await page.locator('#reset').click()
+  await deep(19)
+  assert.equal(await line(), opened)
+  await rows.nth(3).focus()
+  await rows.nth(3).evaluate(el => { window.kept = el })
+  await hold(30)
+  await deep(30)
+  assert.notEqual(await line(), opened, 'at its start, an open line takes the new moves')
+  assert.ok(await page.evaluate(() => document.activeElement === window.kept && window.kept.ariaPressed === 'true'), 'the row keeps focus and selection')
+  const frames = await page.evaluate(() => [...globalThis.frames].map(frame => JSON.parse(frame)))
+  assert.equal(frames[0].depth, 14)
+  for (const { depth, bar, moves, scores } of frames) {
+    const ranking = madeUpRanking(Chess, root, depth, 99)
+    const wanted = ['f6e4', 'c5c4', 'c5d4', ranking[0].line[0]].map(uci => ranking.find(({ line }) => line[0] === uci))
+    assert.deepEqual(scores, wanted.map(({ score }) => whiteScore(score, root)), `every row has its score from depth ${depth}`)
+    assert.deepEqual([moves[3], bar], [replay(root, [ranking[0].line[0]])[0].san, barLabel(scores[3])], `Best and the bar agree at depth ${depth}`)
+  }
+  assert.ok(new Set(frames.map(({ moves }) => moves[3])).size > 1 && new Set(frames.map(({ labels }) => labels.join())).size > 1)
+  assert.equal((await engines()).most, 2)
+
+  const final = await compared()
+  await page.locator('#openAnalysis').click()
+  assert.equal((await page.evaluate(readScores)).depth, 30)
+  assert.ok(await page.locator('#noGame').isVisible())
+  await tap('a7', 'a5')
+  assert.equal(await page.locator('#triedMoves button').count(), 1)
+  await sleep(300)
+  await shot(page, 'analysis-sample')
+  await page.locator('#back').click()
+  assert.deepEqual(await compared(), final)
+  await page.locator('#library').click()
+  await stopped()
+  const { started } = await engines()
+  await sleep(400)
+  assert.equal((await engines()).started, started, 'nothing starts behind another page')
+  await page.locator('#resume').click()
+  assert.equal((await compared()).depth, 30)
+  await close()
+})
+
+playthrough('review', 'a draw by repetition stays with the moves that made it', { timeout: 60000 }, async t => {
   const shuffle = 'Nf3 Nf6 Ng1 Ng8'.split(' ')
   const app = await openRecordedGame(t, { name: 'repeated', side: 'w', ply: 1, control: '600', start: '10:00', clock: () => '', sans: [...shuffle, ...shuffle] })
   const { page, close } = app
-  const { engines, stopped } = await installFakeStockfish(app.app)
-  await page.evaluate(() => localStorage.setItem('afterthought.ask', JSON.stringify({ model: 'Opus', effort: 'Medium', connected: true })))
-  await page.reload()
-  await page.getByRole('button', { name: 'Back to drill' }).click()
+  const { stopped } = await installFakeStockfish(app.app)
   await app.game()
-  await page.keyboard.press('ArrowRight')
-  await page.keyboard.press('ArrowRight')
-  await page.locator('#library').click()
-  await sleep(600)
-  assert.equal((await engines()).started, 0, 'nothing to score behind another page')
-  await page.locator('#resume').click()
-  await page.waitForFunction(() => /\d/.test(document.getElementById('evaluationScore').textContent))
   await page.keyboard.press('End')
   await checkBar(page, '½')
-
+  assert.equal(await page.locator('#engineNote').innerText(), 'Draw')
+  assert.equal(await page.locator('#turn').innerText(), 'Draw')
   await page.keyboard.press('Home')
-  await page.locator('#ask').click()
-  await page.locator('#message').waitFor()
   const { tap } = board({ page }, 'w')
   const game = new Chess()
   for (const [from, to] of ['g1f3', 'g8f6', 'b1c3', 'b8c6', 'f3g1', 'f6g8', 'c3b1', 'c6b8'].map(move => [move.slice(0, 2), move.slice(2)])) {
@@ -2201,8 +2411,8 @@ playthrough('review', 'a draw by repetition stays with the moves that made it, a
     game.move({ from, to })
   }
   assert.ok(!game.isDraw())
-  await checkBar(page, expectedBar(game.fen()))
-  await page.locator('#closeChat').click()
+  await checkScores(page, game.fen())
+  await page.locator('#backToGame').click()
   await page.keyboard.press('End')
   await checkBar(page, '½')
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -2318,14 +2528,14 @@ const soundGame = [
   ['Bc4', 'move'], ['O-O', 'castle'], ['O-O', 'castle'], ['h5', 'move'], ['Ng5', 'move'], ['Ne8', 'move'], ['Bxf7+', 'check'], ['Kh8', 'move'], ['Qxh5#', 'check']
 ]
 
-playthrough('review', 'each move in Game, a line and chat plays its own sound once', { timeout: 60000 }, async t => {
+playthrough('review', 'each move in Analysis, a line and an answer plays its own sound once', { timeout: 60000 }, async t => {
   const plies = soundGame.length
   const sounds = soundGame.map(([, sound]) => sound)
   const home = 22
   const app = await openRecordedGame(t, {
     name: 'sounds', side: 'w', plies, ply: home + 1, control: '600', clock: () => '', sans: soundGame.map(([san]) => san), result: '1-0'
   })
-  const { page, positions, check, count, close } = app
+  const { page, positions, check, current, close } = app
   const press = key => page.keyboard.press(key)
   const click = id => page.locator('#' + id).click()
   const { expect } = await listen(page)
@@ -2337,11 +2547,14 @@ playthrough('review', 'each move in Game, a line and chat plays its own sound on
     await press('ArrowRight')
     await expect([sound], `${i + 1}. ${positions[i + 1].san}`)
   }
+  await checkBar(page, '1-0')
+  assert.equal(await page.locator('#engineNote').innerText(), 'Checkmate. White wins')
+  await shot(page, 'analysis-mate')
   for (const sound of sounds.slice(-3).reverse()) {
-    await click('prev')
+    await click('stepBack')
     await expect([sound], 'stepping back sounds like the move it undoes')
   }
-  await click('reset')
+  await click('toStart')
   await expect([], 'a jump is silent')
   await press('ArrowRight')
   await expect(['move'])
@@ -2349,7 +2562,7 @@ playthrough('review', 'each move in Game, a line and chat plays its own sound on
   await expect([], 'Home is silent from the first move')
   await press('ArrowRight')
   await expect(['move'])
-  await click('reset')
+  await click('toStart')
   await expect([])
   await press('End')
   await expect([])
@@ -2357,32 +2570,33 @@ playthrough('review', 'each move in Game, a line and chat plays its own sound on
   await expect(['check'])
   await press('End')
   await expect(['check'], 'End sounds when it plays one move')
-  await page.locator('#line button').nth(plies - 2).click()
+  await app.moves.nth(plies - 1).click()
   await expect(['check'], 'the next move in the list slides back one move')
-  await page.locator('#line button').nth(2).click()
+  await app.moves.nth(3).click()
   await expect([])
 
   await page.evaluate(() => {
     for (let i = 0; i < 16; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
   })
-  assert.equal(await count(), `19 / ${plies}`)
+  assert.equal(await current(), 19)
   await expect([sounds[3], 'castle'], 'a burst plays its first and last moves')
 
+  await click('back')
+  await expect([], 'going back is silent')
   await page.locator('#rows button').first().click()
   await expect(['capture'], 'a line that plays by itself sounds for its first move')
   await page.locator('#guideCount', { hasText: '2 / 2' }).waitFor()
   await expect(['capture'])
-  await app.game()
 
   await holdReplies(app.app, 'coach', {
-    connect: { kind: 'connected' }, score: { kind: 'score', score: '0.00' },
-    ask: { kind: 'answer', answer: 'Synthetic.', lines: [['Bxf7+', 'Rxf7']] }
+    connect: { kind: 'connected' }, ask: { kind: 'answer', answer: 'Synthetic.', ply: home, lines: [['Bxf7+', 'Rxf7']] }
   })
-  await click('ask')
+  await app.game()
+  await click('askTab')
   await click('connect')
   await click('applySettings')
   await page.locator('#message').waitFor()
-  await expect([], 'opening chat is silent')
+  await expect([], 'opening Ask Claude is silent')
   const { tap } = board({ page }, 'w')
   await tap('c4', 'f7')
   await expect(['check'], 'a tried move')
@@ -2391,19 +2605,22 @@ playthrough('review', 'each move in Game, a line and chat plays its own sound on
   await press('ArrowLeft')
   await expect(['capture'])
   await press('Home')
-  await expect([], 'Home is silent from the first move')
-  await press('ArrowRight')
-  await expect(['check'])
-  await click('home')
   await expect([])
+  await press('End')
+  await expect([])
+  await click('backToGame')
+  await expect([])
+  await check(home + 1)
+  await press('ArrowLeft')
+  await expect(['check'])
   await page.locator('#message').fill('Why?')
   await click('send')
-  await page.locator('#lineCount', { hasText: '2 / 2' }).waitFor()
+  await page.locator('#triedMoves button[aria-current=true]').waitFor({ state: 'attached' })
   await expect(['check', 'capture'], 'the moves in an answer')
-  await click('returnHere')
-  await click('closeChat')
+  await click('back')
+  await expect([], 'going back is silent')
+  await app.game()
   await check(home)
-  await expect([], 'closing chat is silent')
 
   // Shorten only the 30-second wait before the audio stream closes.
   await page.evaluate(() => {
@@ -2774,7 +2991,7 @@ playthrough('practice', 'practice supplies unique decisions across shutdown and 
     const { root, moves } = await drill(page, { kind: 'start', seconds: 5 })
     await drill(page, { kind: 'lock', root, uci: null })
     const { rows } = await drill(page, { kind: 'compare', root, uci: moves[0].uci, confidence: 50, note: '' })
-    return { fen: root, side, played: rows[2].uci, best: rows[3].uci, loss: rows[2].loss }
+    return { fen: root, side, played: rows[2].uci }
   }
   const snapshot = () => query(profile, 'SELECT game_id, ply, outcome FROM practice ORDER BY game_id, ply')
   await writeFile(file, text)
@@ -2846,8 +3063,7 @@ playthrough('practice', 'practice supplies unique decisions across shutdown and 
     const picks = query(profile, `
       SELECT p.detail FROM claimed c JOIN practice p USING(game_id, ply) ORDER BY c.rowid
     `).map(row => JSON.parse(row.detail))
-    assert.deepEqual(boards, picks.map(({ fen, side, played, best, loss }) => ({ fen, side, played: played.uci, best: best.uci, loss })),
-      'Compare repeats the scores that chose each position')
+    assert.deepEqual(boards, picks.map(({ fen, side, played }) => ({ fen, side, played: played.uci })))
     assert.ok(picks.length >= 10, JSON.stringify(picks))
     assert.equal(new Set(picks.map(p => p.fen.split(' ', 4).join(' '))).size, picks.length)
     for (const [index, p] of picks.entries()) {
@@ -2953,8 +3169,12 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
   await resize(window, page, [1366, 768])
   await click('sample')
   await checkWaiting(page, 'f6')
-  await click('ask')
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'closeChat')
+  const ask = async () => {
+    await click('openAnalysis')
+    await click('askTab')
+  }
+  await ask()
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'connect')
   await capture('out')
   assert.deepEqual(await calls(), [])
   for (const reason of ['missing', 'signedOut', 'offline', 'limit', 'slow', 'crash']) {
@@ -2963,13 +3183,13 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
     await page.locator('#again').waitFor()
     await capture(reason)
     await click('back')
-    await click('ask')
+    await ask()
   }
   await mode('off')
   assert.equal((await send({ kind: 'connect' })).kind, 'connected')
   await mode('unknown')
   assert.equal((await send({ kind: 'connect' })).reason, 'unverified')
-  const question = { kind: 'ask', question: 'Why?', model: 'Opus', effort: 'Medium', path: [] }
+  const question = { kind: 'ask', question: 'Why?', model: 'Opus', effort: 'Medium', ply: 0, path: [] }
   await mode('opusLimit')
   assert.equal((await send({ kind: 'connect' })).kind, 'connected')
   assert.equal((await send(question)).reason, 'limit')
@@ -2999,8 +3219,7 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
   await page.locator('#message').waitFor()
   assert.ok(await page.locator('#offline').isHidden())
   await capture('ready')
-  assert.equal(await page.locator('#lineCount').innerText(), 'Starting position')
-  for (const id of ['home', 'toggle', 'advance']) assert.ok(await page.locator('#' + id).isDisabled())
+  for (const id of ['toStart', 'stepBack', 'stepForward', 'toEnd']) assert.ok(await page.locator('#' + id).isDisabled())
   await page.keyboard.press('ArrowRight')
   await page.locator('.pieces [data-square="f6"]').waitFor()
   const black = board({ page }, 'b')
@@ -3011,10 +3230,10 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
     await black.tap('d3', 'e5')
   }
   assert.equal(await page.locator('#turn').innerText(), 'Draw')
-  await click('backOne')
-  await click('advance')
-  assert.equal(await page.locator('#score').innerText(), 'Draw')
-  await click('backOne')
+  await click('stepBack')
+  await click('stepForward')
+  await checkBar(page, '½')
+  await click('stepBack')
   await black.tap('d3', 'b4')
   assert.match(await page.locator('#tempo').innerText(), /Nb4$/)
   assert.notEqual(await page.locator('#turn').innerText(), 'Draw')
@@ -3023,7 +3242,7 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
     ['black', 'c5d4 g1h1 d4c3 h1g1 c3c2 g1h1', 'c2', 'd1', 'bn'],
     ['white', 'a7a5 d4d5 a5a4 d5e6 h7h6 e6f7 g8h7', 'f7', 'f8', 'wn']
   ]) {
-    await click('home')
+    await click('backToGame')
     for (const move of line.split(' ')) await black.tap(move.slice(0, 2), move.slice(2))
     const surface = page.locator('#surface')
     const before = await surface.screenshot({ animations: 'disabled' })
@@ -3041,7 +3260,7 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
     await page.locator(`.pieces [data-square="${to}"][data-piece="${piece}"]`).waitFor()
   }
   await resize(window, page, [1366, 768])
-  await click('home')
+  await click('backToGame')
   await black.tap('f6', 'e4')
   await page.locator('#aboutMove').waitFor()
   await capture('own')
@@ -3049,15 +3268,15 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
   await withEngine(async () => {
     await click('aboutMove')
     await page.locator('.turn .replayAnswer').first().waitFor()
-    await page.locator('#variation button[aria-current=true]').last().waitFor()
+    await page.locator('#triedMoves button[aria-current=true]').waitFor({ state: 'attached' })
     await page.locator('.pieces [data-piece="wp"][data-square="e4"]').waitFor()
     assert.equal(await page.locator('.replayAnswer').count(), 2)
-    if (external) await page.locator('#scoreDepth').waitFor()
+    if (external) await page.locator('#engine', { hasText: /^depth/ }).waitFor()
     await capture('reply')
-    await click('closeChat')
+    await click('back')
     await checkWaiting(page, 'f6')
     // Windows cannot delete an engine that still runs for the review.
-    await send({ kind: 'leave' })
+    await page.evaluate(() => window.analysis.send({ kind: 'leave' }))
   })
   const { input, args, env } = (await calls()).at(-1)
   const prompt = JSON.parse(input[1].message.content)
@@ -3079,13 +3298,13 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
       replay(result.fen, result.reply)
     }
   }
-  await click('ask')
+  await click('openAnalysis')
   assert.equal(await page.locator('.turn').count(), 1)
   await mode('ok')
   await page.locator('#message').fill('What if I wait here?')
   await page.locator('.prompt').first().click()
   await page.locator('.turn').last().locator('.replayAnswer').first().waitFor()
-  assert.equal(await page.locator('#lineCount').innerText(), 'Starting position')
+  assert.equal(await page.locator('#tempo').innerText(), 'Starting position', 'a draft keeps the answer off the board')
   await page.locator('#message').press('Enter')
   await page.locator('.turn').last().locator('.replayAnswer').first().waitFor()
   assert.deepEqual(JSON.parse((await calls()).at(-1).input[1].message.content).path, [])
@@ -3111,7 +3330,7 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
   assert.equal(await page.locator('#offline').innerText(), 'Asking Claude')
   await capture('pending')
   await page.keyboard.press('Escape')
-  await page.locator('#ask').waitFor()
+  await page.locator('#openAnalysis').waitFor()
   assert.equal(await page.locator('#offline').innerText(), 'Offline')
   await capture('restored')
   const deadline = Date.now() + 3000
@@ -3119,13 +3338,14 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
   const last = (await calls()).at(-1)
   assert.ok(last.stopped)
   assert.ok(last.args.includes('claude-sonnet-5-6') && last.args.includes('xhigh'))
-  await click('ask')
+  await click('openAnalysis')
   await page.locator('.problem').waitFor()
   await capture('stopped')
   await close()
   const reopened = await launch(t, profile)
   await reopened.page.locator('#sample').click()
-  await reopened.page.locator('#ask').click()
+  await reopened.page.locator('#openAnalysis').click()
+  await reopened.page.locator('#askTab').click()
   await reopened.page.keyboard.type('Why?')
   assert.equal(await reopened.page.locator('#message').inputValue(), 'Why?')
   await reopened.page.locator('#modelEffort').waitFor()
