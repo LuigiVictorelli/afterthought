@@ -2182,7 +2182,9 @@ for (const scale of [1, 1.25, 1.5]) {
   playthrough('drill', `no line shows between squares at ${scale * 100}% scaling`, { timeout: 60000 }, async t => {
     const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-seams-')), undefined, scale)
     const { window, page, close } = app
-    await window.evaluate((window, size) => window.setContentSize(...size), [1366, 768])
+    // A window that ends partway through a screen pixel gets its capture resampled, which blurs every edge.
+    await window.evaluate(window => window.setContentSize(1360, 768))
+    await page.waitForFunction(() => innerWidth === 1360 && innerHeight === 768)
     await page.locator('#sample').click()
     await page.locator('#clockButton').click()
     await page.locator('#times button').first().click()
@@ -2746,6 +2748,8 @@ playthrough('review', 'Ask checks the plan, keeps chat in the review and cancels
     await capture('reply')
     await click('closeChat')
     await checkWaiting(page, 'f6')
+    // Windows cannot delete an engine that still runs for the review.
+    await send({ kind: 'leave' })
   })
   const { input, args, env } = (await calls()).at(-1)
   const prompt = JSON.parse(input[1].message.content)
