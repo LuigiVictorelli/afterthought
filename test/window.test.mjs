@@ -2393,6 +2393,9 @@ playthrough('review', 'Compare keeps improving at one shared depth without movin
   await page.locator('#back').click()
   await rows.nth(3).focus()
   await rows.nth(3).evaluate(el => { window.kept = el })
+  // The labels differ here. Without the stop, a slow frame could miss it.
+  await hold(22)
+  await deep(22)
   await hold(30)
   await deep(30)
   assert.notEqual(await line(), opened, 'at its start, an open line takes the new moves')
@@ -2661,7 +2664,11 @@ playthrough('review', 'each move in Analysis, a line and an answer plays its own
   await expect([])
 
   await page.evaluate(() => {
+    // The clock stands still, so a slow machine cannot stretch the burst.
+    const now = performance.now()
+    performance.now = () => now
     for (let i = 0; i < 10; i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+    delete performance.now
   })
   assert.equal(await current(), 19)
   await expect([sounds[9], 'castle'], 'a burst plays its first and last moves')

@@ -103,7 +103,7 @@ export function showPrompts() {
   const prompts = work ? [] : suggestions(board.attempt()).filter(question => !asked.has(question)).slice(0, 3)
   if (prompts.join() === shownPrompts) return
   // Nothing changes under the pointer or the keyboard focus. The list catches up when the player leaves it.
-  if (prompts.length && box.matches(':is(:hover, :focus-within)')) return
+  if (!work && box.matches(':is(:hover, :focus-within)')) return
   shownPrompts = prompts.join()
   box.onmouseleave = box.onfocusout = () => setTimeout(showPrompts)
   box.hidden = !prompts.length
