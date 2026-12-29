@@ -1641,8 +1641,7 @@ function readRecorded(pgn, start) {
 }
 const piecesIn = fen => new Chess(fen).board().flat().filter(Boolean).map(({ square, color, type }) => square + color + type).sort()
 
-function seedRecordedGame(profile, { side, plies, ply, control, start, gap, clock }) {
-  const sans = madeUpGame(plies, ply)
+function seedRecordedGame(profile, { side, plies, ply, control, start, gap, clock, sans = madeUpGame(plies, ply) }) {
   const text = sans.map((san, i) => (i % 2 ? '' : i / 2 + 1 + '. ') + san + (i === gap ? '' : clock(i))
     + (i === ply ? ` (${i % 2 ? i / 2 + .5 + '...' : i / 2 + 1 + '.'} ${san} {[%clk 0:00:01]})` : '')).join(' ')
   const pgn = drawnGame(side, 'https://www.chess.com/game/live/7', '2026.06.10', control, text)
@@ -2110,6 +2109,68 @@ playthrough('review', 'without Stockfish the bar keeps saved scores, admits what
   await stopped()
   await close()
 })
+
+playthrough('review', 'a draw by repetition stays with the moves that made it, and a hidden board starts no engine', { timeout: 60000 }, async t => {
+  const shuffle = 'Nf3 Nf6 Ng1 Ng8'.split(' ')
+  const app = await openRecordedGame(t, { name: 'repeated', side: 'w', ply: 1, control: '600', start: '10:00', clock: () => '', sans: [...shuffle, ...shuffle] })
+  const { page, close } = app
+  const { engines, stopped } = await installFakeStockfish(app.app)
+  await page.evaluate(() => localStorage.setItem('afterthought.ask', JSON.stringify({ model: 'Opus', effort: 'Medium', connected: true })))
+  await page.reload()
+  await page.getByRole('button', { name: 'Back to drill' }).click()
+  await app.game()
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.locator('#library').click()
+  await sleep(600)
+  assert.equal((await engines()).started, 0, 'nothing to score behind another page')
+  await page.locator('#resume').click()
+  await page.waitForFunction(() => /\d/.test(document.getElementById('evaluationScore').textContent))
+  await page.keyboard.press('End')
+  await checkBar(page, '½')
+
+  await page.keyboard.press('Home')
+  await page.locator('#ask').click()
+  await page.locator('#message').waitFor()
+  const { tap } = board({ page }, 'w')
+  const game = new Chess()
+  for (const [from, to] of ['g1f3', 'g8f6', 'b1c3', 'b8c6', 'f3g1', 'f6g8', 'c3b1', 'c6b8'].map(move => [move.slice(0, 2), move.slice(2)])) {
+    await tap(from, to)
+    game.move({ from, to })
+  }
+  assert.ok(!game.isDraw())
+  await checkBar(page, expectedBar(game.fen()))
+  await page.locator('#closeChat').click()
+  await page.locator('#library').click()
+  await page.locator('#sample').click()
+  await stopped()
+  await close()
+})
+
+for (const scale of [1, 1.25, 1.5]) {
+  playthrough('drill', `the arrow keys resize the board by the same step both ways at ${scale * 100}% scaling`, async t => {
+    const { page, close } = await launch(t, await mkdtemp(join(profiles, 'afterthought-keys-')), undefined, scale)
+    await page.locator('#sample').click()
+    await page.locator('#start').waitFor()
+    const width = async () => Math.round((await page.locator('#surface').boundingBox()).width * scale)
+    const press = async key => {
+      await page.locator('#grip').press(key)
+      return width()
+    }
+    await page.evaluate(() => document.body.style.setProperty('--preferred', '420px'))
+    const before = await width()
+    assert.equal(before % 8, 0)
+    const smaller = await press('ArrowLeft')
+    assert.ok(smaller < before)
+    assert.equal(await press('ArrowRight'), before)
+    const larger = await press('ArrowRight')
+    assert.equal(larger - before, before - smaller)
+    await page.reload()
+    await page.getByRole('button', { name: 'Back to drill' }).click()
+    assert.equal(await width(), larger, 'the size survives reopening')
+    await close()
+  })
+}
 
 for (const scale of [1, 1.25, 1.5]) {
   playthrough('drill', `no line shows between squares at ${scale * 100}% scaling`, { timeout: 60000 }, async t => {

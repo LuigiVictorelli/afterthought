@@ -3,7 +3,7 @@ import { Chessboard, COLOR, FEN } from 'cm-chessboard/src/Chessboard.js'
 import { annotate, clearAnnotations } from './annotations.js'
 import { chatKey, chatOpen, chatPlayable, closeChat, connectChat, escapeChat, pauseChat, resetChat, tryMove } from './chat.js'
 import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser.js'
-import { resetEvaluation, showEvaluation } from './evaluation.js'
+import { resetEvaluation, scheduleEvaluation, showEvaluation } from './evaluation.js'
 import './import-view.js'
 import { go, onPage, page } from './pages.js'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly } from './player.js'
@@ -159,9 +159,10 @@ grip.onpointermove = e => {
 grip.onpointerup = () => finishSize(true)
 grip.onpointercancel = grip.onlostpointercapture = () => finishSize(false)
 grip.onkeydown = e => {
-  const step = { ArrowLeft: -8, ArrowDown: -8, ArrowRight: 8, ArrowUp: 8 }[e.key]
-  if (!step || phase !== 'ready') return
+  const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
+  if (!direction || phase !== 'ready') return
   e.preventDefault()
+  const step = direction * 8 * Math.round(devicePixelRatio) / devicePixelRatio
   setSize(Math.max(280, boardWidth() + step))
   saveSize()
 }
@@ -742,8 +743,10 @@ onPage('drill', {
   enter() {
     board.view.handleResize()
     showStages()
+    scheduleEvaluation()
   },
   leave() {
+    scheduleEvaluation()
     closeChat(false)
     pausePlayer()
     toggleClock(false)

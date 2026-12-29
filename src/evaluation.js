@@ -1,4 +1,5 @@
 import { winningChance } from './practice'
+import { page } from './pages.js'
 import { $, sideName } from './ui.js'
 
 const searchDelay = 120
@@ -22,39 +23,44 @@ export function resetEvaluation(review) {
   searching = null
   showEvaluation(null)
   if (!review) return
-  const { root, side, rows } = review
-  scores.set(root, rows[3].score)
-  for (const row of rows) if (row) scores.set(row.steps[0].fen, afterMove(row.score, side))
+  const { side, rows, record } = review
+  scores.set('', rows[3].score)
+  for (const row of rows) if (row) scores.set(row.san, afterMove(row.score, side))
+  if (!record) return
+  scores.set(record.ply, scores.get(''))
+  scores.set(record.ply + 1, scores.get(rows[2].san))
 }
 
 // `at` tells main how to reach the position: `{ ply }` in the real game or a `{ path }` from the practice position.
+// Scores belong to that route, because the same board can be a draw by repetition after other moves.
 export function showEvaluation(fen, at) {
-  if (shown?.fen !== fen) failed = false
-  shown = fen && { fen, at }
+  const key = fen && (at.ply ?? at.path.join(' '))
+  if (shown?.key !== key) failed = false
+  shown = fen && { fen, at, key }
   render()
-  schedule()
+  scheduleEvaluation()
 }
-export const currentScore = () => ({ score: scores.get(shown?.fen), failed })
+export const currentScore = () => ({ score: scores.get(shown?.key), failed })
 export function onEvaluation(listener) { changed = listener }
 
-// One search at a time. Positions passed while it runs are skipped, so quick stepping never restarts Stockfish.
-function schedule() {
+// One search at a time, and none behind another page. Positions passed while it runs are skipped, so quick stepping never restarts Stockfish.
+export function scheduleEvaluation() {
   clearTimeout(timer)
-  if (shown && !searching && !failed && !scores.has(shown.fen)) timer = setTimeout(search, searchDelay)
+  if (shown && page() === 'drill' && !searching && !failed && !scores.has(shown.key)) timer = setTimeout(search, searchDelay)
 }
 async function search() {
-  const { fen, at } = shown
+  const { at, key } = shown
   const job = searching = {}
   const reply = await window.coach.send({ kind: 'score', ...at }).catch(() => null)
   if (searching !== job) return
   searching = null
-  if (reply?.kind === 'score') scores.set(fen, reply.score)
-  else if (shown?.fen === fen) failed = true
-  if (shown?.fen === fen) {
+  if (reply?.kind === 'score') scores.set(key, reply.score)
+  else if (shown?.key === key) failed = true
+  if (shown?.key === key) {
     render()
     changed()
   }
-  schedule()
+  scheduleEvaluation()
 }
 
 // White's share of the bar, the short score and its spoken form.
@@ -70,7 +76,7 @@ function describe(score, turn) {
 function render() {
   const bar = $('evaluation')
   bar.hidden = !shown
-  const score = scores.get(shown?.fen)
+  const score = scores.get(shown?.key)
   const [white, text, label] = !shown ? [50, '', '']
     : score ? describe(score, shown.fen.split(' ')[1])
       : failed ? [50, '–', 'No evaluation. Stockfish could not score this position']
