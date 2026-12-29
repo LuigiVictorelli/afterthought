@@ -103,6 +103,7 @@ export function showPrompts() {
   const prompts = work ? [] : suggestions(board.attempt()).filter(question => !asked.has(question)).slice(0, 3)
   if (prompts.join() === shownPrompts) return
   shownPrompts = prompts.join()
+  const focused = box.contains(document.activeElement) && document.activeElement.textContent
   box.hidden = !prompts.length
   box.innerHTML = '<div class="label">About the practice position</div>' + prompts.map(question =>
     `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')
@@ -111,6 +112,7 @@ export function showPrompts() {
       board.goHome()
       ask(prompts[i])
     }
+    if (el.textContent === focused) el.focus({ preventScroll: true })
   }
 }
 export function showMove() {
@@ -150,11 +152,11 @@ async function ask(question, at = board.standing(), about = aboutHere()) {
   board.settle()
   const { model, effort } = choice
   const turn = { question, at, about, who: `${model} · ${effort}`, answer: null, ply: 0, lines: [], reason: null }
-  const before = keyOf(board.standing())
   chat.history.push(turn)
   setWork(turn)
   conversation()
   $('message').focus({ preventScroll: true })
+  const before = board.touches()
   const reply = await request({ kind: 'ask', ...at, question, model, effort })
   if (work !== turn) return
   setWork(null)
@@ -162,8 +164,8 @@ async function ask(question, at = board.standing(), about = aboutHere()) {
     const { answer, ply, lines } = reply
     Object.assign(turn, { answer, ply, lines })
     conversation()
-    // He may have moved on or started to type while Claude worked.
-    if (lines.length && !chat.draft && keyOf(board.standing()) === before) board.playAnswer({ ply, line: lines[0], asked: at })
+    // The player may have picked up a piece, moved on or started to type while Claude worked.
+    if (lines.length && board.touches() === before) board.playAnswer({ ply, line: lines[0], asked: at })
     return
   }
   turn.reason = reply.reason in problems ? reply.reason : 'failed'

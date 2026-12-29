@@ -92,7 +92,7 @@ export function createAnalyst(exe: string) {
   function watch({ root, side, choices, played, analysis }: Review, request: object): Reply | Promise<Reply> {
     if (!('depth' in request)) throw Error('invalid')
     const { depth } = request
-    if (typeof depth !== 'number' || !Number.isInteger(depth) || depth < 0 || depth >= deepest) throw Error('invalid')
+    if (typeof depth !== 'number' || !Number.isInteger(depth) || depth < 0 || depth > deepest) throw Error('invalid')
     const place = locate(gameOf(root, played), request)
     pass()
     if (place.over) {

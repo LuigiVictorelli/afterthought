@@ -353,24 +353,46 @@ test('a stopped search drains before the next one starts on the same process', a
   assert.deepEqual(engine.commands.filter(command => /^(?:stop|position|ucinewgame)/.test(command)), ['position fen one', 'stop', 'position fen two'])
 })
 
-test('only a silent search is killed, however long a search or a pause lasts', async t => {
+test('past ten million nodes only the last ranking of a depth counts', async t => {
   const { engines } = fakeEngines(t)
   const { search } = await startEngine(process.execPath, idle(), true)
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  t.mock.timers.tick(600000)
-  const result = search({ fen: 'one', depth: 30, count: 1 })
-  const failed = assert.rejects(result, /Engine stopped/)
+  const seen = []
+  const result = search({ fen: sample.fen, depth: 27, count: 2, onDepth: (depth, lines) => seen.push([depth, ...lines.map(({ uci }) => uci)]) })
   await settled()
   const [engine] = engines
-  for (let i = 0; i < 5; i++) {
-    t.mock.timers.tick(29000)
-    engine.print(['info depth 25 currmove a2a3 currmovenumber 1'])
-    await settled()
-  }
-  assert.ok(engine.alive)
+  const deep = (depth, moves) => engine.print(moves.map((move, i) =>
+    `info depth ${depth} seldepth 40 multipv ${i + 1} score cp ${50 - i} nodes 10000001 nps 1 pv ${move}`))
+  deep(25, ['a', 'b'])
+  deep(25, ['c', 'a'])
+  engine.print(['info depth 25 currmove a currmovenumber 1'])
+  await settled()
+  assert.deepEqual(seen, [], 'a full group can still be unfinished')
+  engine.print(['info depth 26 currmove a currmovenumber 1'])
+  await settled()
+  assert.deepEqual(seen, [[25, 'c', 'a']])
+  deep(26, ['c', 'a'])
+  deep(27, ['a', 'c'])
+  deep(27, ['b', 'c'])
+  engine.finish('b')
+  assert.deepEqual((await result).map(({ uci }) => uci), ['b', 'c'])
+  assert.deepEqual(seen, [[25, 'c', 'a'], [26, 'c', 'a'], [27, 'b', 'c']])
+})
+
+test('silence stops the scan’s Stockfish but never a live search', async t => {
+  const { engines } = fakeEngines(t)
+  const live = await startEngine(process.execPath, idle(), true)
+  const scan = await startEngine(process.execPath, idle())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const deep = live.search({ fen: 'one', depth: 30, count: 1 })
+  const failed = assert.rejects(scan.search({ fen: 'one', depth: 10, count: 1 }), /Engine stopped/)
+  await settled()
   t.mock.timers.tick(30000)
-  assert.ok(!engine.alive)
   await failed
+  assert.deepEqual(engines.map(({ alive }) => alive), [true, false])
+  t.mock.timers.tick(600000)
+  engines[0].depth(30, [['a', 'cp 1']])
+  engines[0].finish('a')
+  assert.equal((await deep)[0].uci, 'a')
 })
 
 test('the scan sends Stockfish the same commands as before', async t => {
@@ -453,7 +475,7 @@ test('Compare opens at depth 14 and every later result keeps all rows at one dep
 })
 
 test('Compare pauses away from the practice position and goes on when the player returns', async t => {
-  const { engines, session, comparing, both, watch } = await improving(t)
+  const { engines, analyst, session, comparing, both, watch } = await improving(t)
   const [every, compared] = engines
   await both(14)
   await comparing
@@ -476,6 +498,21 @@ test('Compare pauses away from the practice position and goes on when the player
   assert.equal(session.view().depth, 14)
   await both(15)
   assert.deepEqual([(await back).depth, session.view().depth, engines.length], [15, 15, 2])
+
+  const finished = watch(1, { ply: 0, path: ['c4'] })
+  await settled()
+  every.depth(30, [['a3a4', 'cp 5'], ['h2h3', 'cp 4'], ['g2g3', 'cp 3']])
+  every.finish('a3a4')
+  assert.equal((await finished).depth, 30)
+  const home = watch(15)
+  await settled()
+  assert.ok(every.searching && compared.searching)
+  const done = watch(30, { ply: 0, path: ['c4'] })
+  assert.deepEqual(await home, { kind: 'passed' })
+  await settled()
+  assert.ok(!every.searching && !compared.searching, 'a position that is already finished pauses Compare too')
+  await analyst.send(session.review(), { kind: 'leave' })
+  assert.deepEqual(await done, { kind: 'passed' })
 })
 
 test('leaving stops engines even while they start, and a dead engine is replaced', async t => {
@@ -534,6 +571,18 @@ test('a failed write of a deeper result is retried and never holds the player or
   await both(17)
   assert.equal(writes.length, 2)
   assert.equal(session.view().kind, 'ready')
+})
+
+test('a brief lock while the player moves on does not cost the deepest result', async t => {
+  const { session, comparing, both, writes, lock } = await improving(t)
+  await both(14)
+  await comparing
+  lock(true)
+  await both(30)
+  const left = session.replacePosition(async () => {})
+  setTimeout(lock, 250, false)
+  await left
+  assert.deepEqual(writes.map(([{ depth }]) => depth), [14, 30])
 })
 
 test('a comparison read back from storage keeps its scores while its lines go deeper', async t => {

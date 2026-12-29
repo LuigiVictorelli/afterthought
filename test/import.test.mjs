@@ -419,6 +419,9 @@ test('move times come from two recorded clocks and any increment, and are never 
   assert.deepEqual(read('60', ['0:00:59.9', '0:00:59.99', '0:00:58.1', '0:00:50', '0:00:48']), ['0.1s', '0.0s', '1.8s', '9.9s', '10s'])
   assert.deepEqual(read('7200', ['2:00:00', '1:59:00', '0:57:57', '1:58:55']), ['0s', '1:00', '1:02:03', '5s'])
   assert.deepEqual(read('300+5', ['0:05:03', '0:05:00', '0:05:01', '0:04:50']), ['2s', '5s', '7s', '15s'])
+  assert.deepEqual(read('300+5', ['', '0:05:00', '0:05:01', '0:04:56', '0:05:03', '0:04:51']), [null, '5s', null, '9s', '3s', '10s'],
+    'without its first clock, a game still adds the increment')
+  assert.deepEqual(read('60', ['0:00:59.0000', '0:00:59.9001', '0:00:49.0001', '0:00:59.9002']), ['1.0s', '0.0s', '9.9s', null])
   assert.deepEqual(read('300+5', ['0:05:00', '0:02:30', '0:04:55', '0:02:20'], lichess), [null, null, '10s', null], 'Black went berserk')
   assert.deepEqual(read('300', ['0:05:00', '0:02:30', '0:04:55', '0:02:20'], lichess), [null, null, '5s', '10s'], 'Lichess runs no clock on a first move')
   assert.deepEqual(read('300', ['0:04:50', '', '0:04:40', '0:04:30', '0:04:45', '0:04:10']), ['10s', null, '10s', null, null, '20s'],

@@ -272,14 +272,15 @@ const toSeconds = (text: string) => text.split(':').reduce((sum, part) => 60 * s
 const fromSeconds = (seconds: number) =>
   [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':')
 
-// Whole milliseconds, so that no difference picks up a rounding error.
-const toMs = (text: string) => {
+// Whole nanoseconds, so that no difference picks up a rounding error.
+const second = 1e9
+const toNs = (text: string) => {
   const [whole = '', fraction = ''] = text.split('.')
-  return toSeconds(whole) * 1000 + Number(fraction.padEnd(3, '0').slice(0, 3))
+  return toSeconds(whole) * second + Number(fraction.padEnd(9, '0').slice(0, 9))
 }
-function timeText(ms: number, tenths: boolean) {
-  const seconds = Math.floor(ms / 1000)
-  if (seconds < 10) return seconds + (tenths ? '.' + Math.floor(ms % 1000 / 100) : '') + 's'
+function timeText(ns: number, tenths: boolean) {
+  const seconds = Math.floor(ns / second)
+  if (seconds < 10) return seconds + (tenths ? '.' + Math.floor(ns % second / (second / 10)) : '') + 's'
   return seconds < 60 ? seconds + 's' : fromSeconds(seconds).replace(/^0(?:0:0?)?/, '')
 }
 
@@ -306,12 +307,14 @@ function moveTimes(chesscom: boolean, timeControl: string | null, starts: (strin
   const tenths = recorded.some(clock => clock?.includes('.'))
   return recorded.map((clock, i): MoveTime | null => {
     const confirmed = !!starts[i % 2]
-    // A Lichess berserk drops the increment, so an unconfirmed start leaves it unknown.
-    if (!control || !clock || control.increment && !confirmed) return null
+    // A Lichess berserk drops the increment, so an unconfirmed start leaves it unknown. Chess.com always adds it,
+    // so there only a first clock that contradicts the time control does.
+    const unclear = !confirmed && !(chesscom && !recorded[i % 2])
+    if (!control || !clock || control.increment && unclear) return null
     const before = i > 1 ? recorded[i - 2] : chesscom && confirmed ? String(control.base) : null
     if (!before) return null
-    const ms = toMs(before) + control.increment * 1000 - toMs(clock)
-    return ms < 0 ? null : { text: timeText(ms, tenths), ms }
+    const ns = toNs(before) + control.increment * second - toNs(clock)
+    return ns < 0 ? null : { text: timeText(ns, tenths), ms: ns / 1e6 }
   })
 }
 

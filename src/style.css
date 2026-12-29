@@ -2556,5 +2556,7 @@ body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
   #tabs [aria-pressed=true],
   #moves [aria-current=true],
   #moves [aria-current=true] :is(small, .icon) { forced-color-adjust: none; color: HighlightText; background: Highlight; }
+  .practiced { border: 1px solid; }
+  .practiced .icon { color: CanvasText; }
   .time i { forced-color-adjust: none; background-image: linear-gradient(CanvasText, CanvasText); }
 }

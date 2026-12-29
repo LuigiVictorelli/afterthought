@@ -2,8 +2,6 @@ import { winningChance } from './practice'
 import { page } from './pages.js'
 import { $, shownNumber, sideName } from './ui.js'
 
-const searchDelay = 120
-const deepest = 30
 const mate = /^#(-?)(\d+)$/
 
 let game = []
@@ -11,7 +9,6 @@ let results = new Map()
 let shown = null
 let watching = null
 let failed = false
-let timer = 0
 let improve = () => {}
 
 // Every position has one address, so a line that repeats the game's own moves moves along the game instead.
@@ -33,7 +30,6 @@ export function resetEvaluation(review) {
 }
 // Stops the engine, including one that is still starting. Returning to the board asks again.
 export function leaveEvaluation() {
-  clearTimeout(timer)
   watching = null
   failed = false
   if (shown) window.analysis.send({ kind: 'leave' }).catch(() => {})
@@ -47,25 +43,25 @@ export function showEvaluation(fen, at) {
   watching = null
   failed = false
   render()
-  scheduleEvaluation()
+  resumeEvaluation()
 }
 export function onImproved(listener) { improve = listener }
 
-// None behind another page. The wait keeps quick stepping from restarting Stockfish at every move.
-export function scheduleEvaluation() {
-  clearTimeout(timer)
-  if (shown && page() === 'drill' && !watching && !failed) timer = setTimeout(watch, searchDelay)
+// None behind another page.
+export function resumeEvaluation() {
+  if (shown && page() === 'drill' && !watching && !failed) watch()
 }
+// A finished position is watched too. Main has to know where the board is, or Compare would go on behind it.
 async function watch() {
   const { ply, path, key } = shown
   const known = results
   const job = watching = {}
-  for (let depth = known.get(key)?.depth ?? 0; depth < deepest && watching === job;) {
-    const reply = await window.analysis.send({ kind: 'watch', ply, path, depth }).catch(() => ({ kind: 'error' }))
+  for (let over; !over && watching === job;) {
+    const reply = await window.analysis.send({ kind: 'watch', ply, path, depth: known.get(key)?.depth ?? 0 }).catch(() => ({ kind: 'error' }))
     if (known !== results) return
     if (reply.kind === 'lines' || reply.kind === 'over') {
-      const { lines = [], rows, score: over } = reply
-      depth = reply.depth ?? deepest
+      const { depth, lines = [], rows } = reply
+      over = reply.score
       known.set(key, { depth, lines, over })
       if (rows) improve({ rows, depth })
     } else if (watching === job) {

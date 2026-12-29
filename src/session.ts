@@ -47,7 +47,11 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
   }
   // A locked library may cost the newest depth, but it never holds the player back.
   async function saveResult() {
-    if (unsaved('review')) await Promise.race([save(), sleep(1000, undefined, { ref: false })])
+    const end = performance.now() + 1000
+    while (unsaved('review') && performance.now() < end) {
+      const saved = await Promise.race([save(), sleep(end - performance.now(), false, { ref: false })])
+      if (!saved) await sleep(100)
+    }
   }
   async function exclusive<T>(work: () => Promise<T>) {
     if (busy) throw Error('Unavailable')

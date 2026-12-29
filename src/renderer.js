@@ -6,7 +6,7 @@ import {
 import { annotate, clearAnnotations } from './annotations.js'
 import { showPrompts } from './chat.js'
 import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser.js'
-import { leaveEvaluation, onImproved, resetEvaluation, scheduleEvaluation, showEvaluation } from './evaluation.js'
+import { leaveEvaluation, onImproved, resetEvaluation, resumeEvaluation, showEvaluation } from './evaluation.js'
 import './import-view.js'
 import { go, onPage, page } from './pages.js'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly, refreshRows } from './player.js'
@@ -750,7 +750,7 @@ onPage('drill', {
   enter() {
     board.view.handleResize()
     showStages()
-    scheduleEvaluation()
+    resumeEvaluation()
   },
   leave() {
     leaveEvaluation()

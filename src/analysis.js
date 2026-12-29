@@ -19,6 +19,7 @@ let tried = []
 let author = ''
 let cursor = 0
 let timer = 0
+let touches = 0
 let until = 0
 let spots = []
 let tab = 'moves'
@@ -54,9 +55,11 @@ function repeated() {
   return squares.filter(fen => fen === squares.at(-1)).length >= 3
 }
 
+// Everything the player does on the board or in the chat comes through here.
 function stop() {
   clearTimeout(timer)
   timer = 0
+  touches++
 }
 function moveTo(next, animated, dropped) {
   const steps = sequence()
@@ -66,7 +69,7 @@ function moveTo(next, animated, dropped) {
   const chess = new Chess(fenAt(cursor))
   const over = drawn(chess)
   board.settle()
-  board.setMoves(over && inLine() ? [] : chess.moves({ verbose: true }).map(({ lan, san, after }) => ({ uci: lan, san, fen: after })))
+  board.setMoves(over ? [] : chess.moves({ verbose: true }).map(({ lan, san, after }) => ({ uci: lan, san, fen: after })))
   board.draw(steps[cursor - 1] ?? { fen: game.start }, cursor && moveNumber(game.start, cursor - 1),
     { animated, dropped, at, drawn: over, clocks: inLine() ? undefined : game.clocks[cursor] })
   if (animated) playMove(passed)
@@ -274,7 +277,7 @@ export function connectAnalysis(hooks) {
     toEnd: () => visit(sequence().length)
   })) $(id).onclick = onclick
   connectChat({
-    attempt: hooks.attempt, settle: hooks.settle, standing, nameHere, playAnswer, stop,
+    attempt: hooks.attempt, settle: hooks.settle, standing, nameHere, playAnswer, stop, touches: () => touches,
     own: () => inLine() && author === 'Your line',
     home: () => ({ ply: game.home, path: [] }),
     goHome() {
