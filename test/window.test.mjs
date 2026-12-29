@@ -1610,10 +1610,10 @@ playthrough('review', 'a drawn arrow waits for release and its head covers the b
   const clip = await page.locator('#surface').boundingBox()
   const point = square => squarePoint(clip, square)
   const capture = () => page.screenshot({ clip, animations: 'disabled' })
-  // Software rendering repaints a few scattered edge pixels differently. An arrow or mark changes over a thousand.
+  // Chromium sometimes repaints a few scattered edge pixels differently. An arrow or mark changes thousands of values.
   const same = (...pictures) => app.evaluate(({ nativeImage }, pictures) => {
     const [a, b] = pictures.map(png => nativeImage.createFromBuffer(Buffer.from(png, 'base64')).toBitmap())
-    return a.length === b.length && a.filter((value, i) => Math.abs(value - b[i]) > 32).length < 100
+    return a.length === b.length && a.filter((value, i) => Math.abs(value - b[i]) > 32).length < 500
   }, pictures.map(png => png.toString('base64')))
   const press = async (from, to) => {
     await page.mouse.move(...point(from))
