@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { Chess, DEFAULT_POSITION } from 'chess.js'
+import { isPlaceholder } from './import'
 import { gameSpeed, readClocks } from './pgn'
 import { replay as replayMoves } from './position'
 import { drawGood } from './practice'
@@ -183,7 +184,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   const nextChange = '(SELECT coalesce(max(changed), 0) + 1 FROM attempt)'
   const begin = db.prepare(`INSERT INTO attempt(position, changed) VALUES (?, ${nextChange})`)
   const saved = `
-    SELECT a.*, c.ply, g.moves, g.result, g.source, g.provider_id, g.time_control, g.played_on, g.speed,
+    SELECT a.*, c.ply, g.moves, g.white, g.black, g.result, g.source, g.provider_id, g.time_control, g.played_on, g.speed,
       (SELECT json_group_array(pgn) FROM (
         SELECT g.pgn UNION ALL SELECT pgn FROM merged_pgn WHERE game_id = g.id
       )) AS pgns
@@ -262,6 +263,9 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
     const moves = String(row.moves).split(' ')
     const ply = Number(row.ply)
     const history = moves.slice(0, ply - 1).map(san => board.move(san).lan)
+    const name = String(ply % 2 ? row.white : row.black)
+    const { clocks, times } = readClocks(String(row.source), String(row.provider_id ?? ''),
+      JSON.parse(String(row.pgns)) as string[], text(row.time_control))
     return {
       fen: board.fen(), last: history.at(-1) ?? null, started: row.stage === 'locked', first: text(row.first), second: text(row.second),
       confidence: row.confidence === null ? null : Number(row.confidence), note: String(row.note),
@@ -270,7 +274,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
           date: text(row.played_on), speed: text(row.speed) as Played['speed'],
           record: {
             ply: ply - 1, drawn: row.result === '1/2-1/2', steps: replayMoves(DEFAULT_POSITION, moves),
-            clocks: readClocks(String(row.source), String(row.provider_id ?? ''), JSON.parse(String(row.pgns)) as string[], text(row.time_control))
+            name: isPlaceholder(name) ? null : name, clocks, times: moves.map((_, i) => times[i] ?? null)
           } },
         analysis: typeof row.analysis === 'string' ? JSON.parse(row.analysis) as Evaluation[] : null
       }

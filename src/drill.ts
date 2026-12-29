@@ -1,5 +1,5 @@
 import type { Evaluation, Played, SavedAttempt } from './practice'
-import { failedRows, reviewRows } from './review'
+import { failedRows, reviewLines, reviewRows } from './review'
 
 export type Move = { uci: string; san: string; fen: string }
 export type Position = { fen: string; side: 'w' | 'b'; last: string | null; moves: Move[] }
@@ -83,7 +83,7 @@ export function present(state: Attempt, { fen: root, side, last, moves }: Positi
       const shown = { side, root, last, confidence, note, date, speed, ...record && { record } }
       return state.kind === 'pending'
         ? { kind: 'failed' as const, ...shown, ...failedRows(root, choices, uci) }
-        : { kind: state.kind, ...shown, ...reviewRows(root, side, choices, uci, state.analysis) }
+        : { kind: state.kind, ...shown, ...reviewRows(root, side, choices, uci, state.analysis), ...reviewLines(root, side, state.analysis) }
     }
   }
 }

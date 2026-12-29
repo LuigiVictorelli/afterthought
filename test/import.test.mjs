@@ -358,7 +358,7 @@ test('UCI exports deduplicate against SAN and require exact promotions and resul
 
 test('recorded clocks follow the mainline and are never guessed', () => {
   const read = (movetext, timeControl = '600', tags = {}, id = 'chesscom:live:1') =>
-    readClocks('pgn', id, [pgn(tags, movetext + ' 0-1')], timeControl).map(({ w, b }) => [w, b])
+    readClocks('pgn', id, [pgn(tags, movetext + ' 0-1')], timeControl).clocks.map(({ w, b }) => [w, b])
   const clk = (...times) => ['f3', 'e5', 'g4', 'Qh4#'].map((san, i) => san + (times[i] ? ` {[%clk ${times[i]}]}` : '')).join(' ')
   assert.deepEqual(read(clk('0:09:58.9', '0:10:00', '0:00:05.3', '1:05:00')),
     [['10:00', '10:00'], ['9:58', '10:00'], ['9:58', '10:00'], ['0:05.3', '10:00'], ['0:05.3', '1:05:00']])
@@ -377,7 +377,7 @@ test('recorded clocks follow the mainline and are never guessed', () => {
   const varied = '{[%clk 0:00:01]} 1. f3 {[%eval 0.1] [%clk 0:09:50] [%clk 0:00:02]} (1. e4 {[%clk 0:00:03]} e5 {[%clk 0:00:04]}) '
     + 'e5 (1... d5 {[%clk 0:00:05]}) {[%clk 0:09:40]} 2. g4 $4 (2. d4 {[%clk 0:00:06]}) Qh4# ; [%clk 0:09:30]\n'
   assert.deepEqual(read(varied), [['10:00', '10:00'], ['9:50', '10:00'], ['9:50', '9:40'], [null, '9:40'], [null, '9:30']])
-  assert.deepEqual(readClocks('pgn', '', [pgn({}, mate + ' 0-1 {[%clk 0:00:09]}')], '600'), [], 'a clock after the result belongs to no move')
+  assert.deepEqual(readClocks('pgn', '', [pgn({}, mate + ' 0-1 {[%clk 0:00:09]}')], '600').clocks, [], 'a clock after the result belongs to no move')
   for (const junk of ['junk', '10', '0:60:00', '0:9:5', '-0:09:00', '0:09:00.', '0:09:00,5', '1:0:09:00:00', '<b>0:09:00</b>', '0:09:00 x']) {
     assert.deepEqual(read(clk(junk)), [], junk)
   }
@@ -408,6 +408,28 @@ test('recorded clocks follow the mainline and are never guessed', () => {
     assert.deepEqual(read(clk('0:05:00', '0:04:59'), '300+3', tags, id)[0], ['5:00', null], 'only Chess.com runs the clock on a first move')
   }
   assert.deepEqual(read(clk('0:05:00'), '300', site, '')[0], ['5:00', null])
+})
+
+test('move times come from two recorded clocks and any increment, and are never guessed', () => {
+  const read = (timeControl, clocks, id = 'chesscom:live:1') => {
+    const line = clocks.map((clock, i) => ['f3', 'e5', 'g4', 'd5', 'h3', 'h5'][i] + (clock ? ` {[%clk ${clock}]}` : '')).join(' ')
+    return readClocks('pgn', id, [pgn({}, line + ' 0-1')], timeControl).times.map(time => time?.text ?? null)
+  }
+  const lichess = 'lichess:AAAAAAAA'
+  assert.deepEqual(read('60', ['0:00:59.9', '0:00:59.99', '0:00:58.1', '0:00:50', '0:00:48']), ['0.1s', '0.0s', '1.8s', '9.9s', '10s'])
+  assert.deepEqual(read('7200', ['2:00:00', '1:59:00', '0:57:57', '1:58:55']), ['0s', '1:00', '1:02:03', '5s'])
+  assert.deepEqual(read('300+5', ['0:05:03', '0:05:00', '0:05:01', '0:04:50']), ['2s', '5s', '7s', '15s'])
+  assert.deepEqual(read('300+5', ['', '0:05:00', '0:05:01', '0:04:56', '0:05:03', '0:04:51']), [null, '5s', null, '9s', '3s', '10s'],
+    'without its first clock, a game still adds the increment')
+  assert.deepEqual(read('60', ['0:00:59.0000', '0:00:59.9001', '0:00:49.0001', '0:00:59.9002']), ['1.0s', '0.0s', '9.9s', null])
+  assert.deepEqual(read('60', ['0:00:59.9000000001', '', '0:00:49.9000000002', '']), [null, null, null, null], 'digits past nanoseconds settle nothing')
+  assert.deepEqual(read('300+5', ['0:05:00', '0:02:30', '0:04:55', '0:02:20'], lichess), [null, null, '10s', null], 'Black went berserk')
+  assert.deepEqual(read('300', ['0:05:00', '0:02:30', '0:04:55', '0:02:20'], lichess), [null, null, '5s', '10s'], 'Lichess runs no clock on a first move')
+  assert.deepEqual(read('300', ['0:04:50', '', '0:04:40', '0:04:30', '0:04:45', '0:04:10']), ['10s', null, '10s', null, null, '20s'],
+    'a gap or a clock that went up gives no time')
+  for (const control of [null, '-', '1/86400', '40/7200:3600']) assert.deepEqual(read(control, ['0:04:50', '0:04:50', '0:04:40']), [null, null, null])
+  assert.deepEqual(readClocks('pgn', '', [pgn({}, 'f3 {[%clk 0:04:58]} e5 0-1')], '300').times, [null, null])
+  assert.deepEqual(readClocks('chesscom', '', [pgn({}, 'f3 {[%clk 0:04:58]} e5 0-1')], '300').times, [{ text: '2s', ms: 2000 }, null])
 })
 
 test('a promotion is saved only as the piece the file names', async t => {

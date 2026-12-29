@@ -1,27 +1,22 @@
-import { DEFAULT_POSITION } from 'chess.js'
 import { playMove } from './sound.js'
-import { $, button, icon, select } from './ui.js'
+import { $, button, icon, moveNumber, select, shownNumber } from './ui.js'
 
 const names = ['Intuitive', 'Calculated', 'Game', 'Best']
 export const plyTime = 1500
 
-const noLine = { steps: [], home: 0, clocks: [], start: null }
 let review = null
+let draw = null
+let openGame = null
 let line = null
 let ply = 0
 let timer = 0
 
-export function moveNumber(index) {
-  const [, side, , , , first] = review.root.split(' ')
-  const half = index + (side === 'b' ? 1 : 0)
-  return Number(first) + Math.floor(half / 2) + (half % 2 ? '...' : '.')
-}
+const sansOf = steps => steps.map(({ san }) => san)
 
 function showControls() {
   $('playback').hidden = !line
   if (!line) return
   const { length } = line.steps
-  $('play').hidden = !!line.start
   const label = timer ? 'Pause' : ply === length ? 'Replay' : ply ? 'Resume' : 'Play'
   $('play').innerHTML = icon(timer ? 'pause' : 'play') + label
   $('guideCount').textContent = `${ply} / ${length}`
@@ -29,44 +24,49 @@ function showControls() {
   $('forward').disabled = ply === length
 }
 
+// Deeper analysis can change a line. Its new moves wait until the player is back at the start.
+function loadLine() {
+  const { steps } = review.rows[line.index]
+  if (sansOf(steps).join() === sansOf(line.steps ?? []).join()) return
+  line.steps = steps
+  $('cueMove').textContent = steps[0].san
+  showLine('line', review.root, sansOf(steps), visit)
+}
 function showPly(next, animate = true) {
-  const { steps, home, clocks, start } = line ?? noLine
+  if (line && !next) loadLine()
+  const steps = line?.steps ?? []
   if (next < 0 || next > steps.length) return
-  const step = steps[next - 1] ?? start
-  const at = start ? { ply: next } : { path: steps.slice(0, next).map(({ san }) => san) }
-  const slides = animate && Math.abs(next - ply) === 1
-  review.draw(step, step && moveNumber(next - 1 - home), slides, undefined, clocks[next], at)
-  if (slides) playMove(steps[Math.max(next, ply) - 1].san)
+  const step = steps[next - 1]
+  const at = { ply: review.record?.ply ?? 0, path: sansOf(steps.slice(0, next)) }
+  const animated = animate && Math.abs(next - ply) === 1
+  draw(step, step && moveNumber(review.root, next - 1), { animated, at })
+  if (animated) playMove(steps[Math.max(next, ply) - 1].san)
   ply = next
   for (const [i, el] of [...$('line').children].entries()) el.setAttribute('aria-current', i + 1 === ply)
   showControls()
-  const list = $('line'), current = list.children[ply - 1]
-  list.scrollTop = current ? current.offsetTop - list.offsetTop - (list.clientHeight - current.offsetHeight) / 2 : 0
 }
 
-export function showLine(id, sans, visit, home = 0) {
-  $(id).replaceChildren()
+export function showLine(id, fen, sans, visit) {
+  const list = $(id)
+  const focused = [...list.children].indexOf(document.activeElement)
+  list.replaceChildren()
   for (const [i, san] of sans.entries()) {
-    const number = moveNumber(i - home)
+    const number = shownNumber(fen, i)
     const el = button(id, '', () => visit(i + 1))
-    el.innerHTML = (number.endsWith('...') && i ? '' : `<small>${number}</small>`) + san
-    el.title = `Show ${number} ${san}`
+    el.innerHTML = (number && `<small>${number}</small>`) + san
+    el.title = `Show ${moveNumber(fen, i)} ${san}`
   }
+  list.children[focused]?.focus({ preventScroll: true })
 }
 
 function openLine(index) {
   stopTimer()
-  const { rows, record } = review
-  line = index === 2 && record
-    ? { steps: record.steps, home: record.ply, clocks: record.clocks, start: { fen: DEFAULT_POSITION } }
-    : { steps: rows[index].steps, home: 0, clocks: [], start: null }
+  line = { index }
   select('rows', $('rows').children[index])
   $('line').setAttribute('aria-label', names[index] + ' continuation')
-  showLine('line', line.steps.map(({ san }) => san), visit, line.home)
   $('guideTitle').textContent = names[index] + ' line'
-  $('cueMove').textContent = rows[index].san
-  showPly(line.home, false)
-  if (!line.start) run()
+  showPly(0, false)
+  run()
 }
 
 function stopTimer() {
@@ -74,8 +74,10 @@ function stopTimer() {
   timer = 0
 }
 export function pausePlayer() {
+  const playing = !!timer
   stopTimer()
   if (review) showControls()
+  return playing
 }
 function visit(next, animate) {
   pausePlayer()
@@ -102,22 +104,12 @@ export function playerKey(key) {
   visit(target, key !== 'Home')
   return true
 }
-export const redrawPly = () => showPly(ply, false)
-export function holdPlayer(longest) {
-  const playing = !!timer
-  pausePlayer()
-  const { steps, home, clocks } = line ?? noLine
-  const path = steps.slice(home, home + longest).map(({ san }) => san)
-  const reachable = ply >= home && ply <= home + path.length
-  return {
-    path, ply: reachable ? ply - home : 0, moved: !reachable, clocks: clocks.slice(home),
-    release(resume) {
-      redrawPly()
-      if (!playing || !resume) return
-      timer = setTimeout(run, plyTime)
-      showControls()
-    }
-  }
+export const openedLine = () => ({ name: names[line?.index] + ' line', sans: sansOf(line?.steps ?? []), ply })
+export function redrawPly(playing) {
+  showPly(ply, false)
+  if (!playing) return
+  timer = setTimeout(run, plyTime)
+  showControls()
 }
 export function closePlayer() {
   stopTimer()
@@ -126,25 +118,40 @@ export function closePlayer() {
 }
 
 const grades = { best: 'Best', good: 'Good', miss: 'Mistake' }
-function addRow(index, data, confidence) {
-  const el = button('rows', '', () => openLine(index))
+function addRow(index) {
+  const game = index === 2 && review.kind === 'review'
+  const el = button('rows', '', () => game ? openGame(el) : openLine(index))
+  const data = review.rows[index]
   el.className = 'replay'
   el.disabled = !data
-  el.innerHTML = `<span>${names[index]}</span><em></em><b></b><i class="score"></i>${data ? icon('play') : ''}`
-  const [label, badge, san, score] = el.children
-  if (index === 1) label.append(Object.assign(document.createElement('small'), { textContent: confidence + '%' }))
-  if (index < 3 && data?.grade) {
-    badge.className = 'verdict ' + data.grade
-    badge.textContent = grades[data.grade]
+  el.innerHTML = `<span>${names[index]}</span><em></em><b></b><i class="score"></i>${data ? icon(game ? 'step' : 'play') : ''}`
+  if (index === 1) el.firstElementChild.append(Object.assign(document.createElement('small'), { textContent: review.confidence + '%' }))
+}
+export function refreshRows() {
+  const { rows, depth } = review
+  for (const [i, el] of [...$('rows').children].entries()) {
+    const { san = 'No move', score, grade } = rows[i] ?? {}
+    const [, badge, move, value] = el.children
+    const graded = i < 3 && grade
+    badge.className = graded ? 'verdict ' + grade : ''
+    badge.textContent = graded ? grades[grade] : ''
+    move.textContent = san
+    value.textContent = score ?? ''
   }
-  san.textContent = data?.san ?? 'No move'
-  score.textContent = data?.score ?? ''
+  $('compared').textContent = depth ? `depth ${depth}` : ''
+  $('mates').hidden = !rows.some(row => row?.score?.startsWith('#'))
+  if (line && !ply) {
+    loadLine()
+    showControls()
+  }
 }
 
-export function openPlayer({ root, rows, record, confidence }, draw) {
-  review = { root, rows, record, draw }
+export function openPlayer(state, hooks) {
+  review = state;
+  ({ draw, openGame } = hooks)
   $('rows').replaceChildren()
   $('line').replaceChildren()
-  for (const [i, data] of rows.entries()) addRow(i, data, confidence)
+  for (const i of review.rows.keys()) addRow(i)
+  refreshRows()
   showPly(0, false)
 }

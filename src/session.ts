@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { advance, decide, present, restore, type Attempt, type Choices, type Draft, type Position } from './drill'
 import { positionAt } from './position'
 import type { Evaluation, Played, SavedAttempt } from './practice'
@@ -10,7 +11,8 @@ export type Saver = {
   reset?(): Promise<unknown>
 }
 type Open = { position: Position; state: Attempt; stored: Attempt; saver: Saver }
-type Analyze = (fen: string, played: Played, choices: string[]) => Promise<Evaluation[]>
+// Resolves with the first full result. Each deeper one goes to `improve`.
+type Analyze = (fen: string, played: Played, choices: string[], improve: (analysis: Evaluation[]) => void) => Promise<Evaluation[]>
 
 const writeFailed = { kind: 'writeFailed' } as const
 const succeeds = (work: Promise<unknown>) => work.then(() => true, () => false)
@@ -18,20 +20,40 @@ const succeeds = (work: Promise<unknown>) => work.then(() => true, () => false)
 export function createSession(clock: () => number, analyze: Analyze, resetReview = () => {}) {
   let open: Open | null = null
   let busy = false
+  let savingDeeper = false
 
   function view() {
     if (!open) return { kind: 'none' as const }
     return { ...present(open.state, open.position), sample: 'reset' in open.saver, ...unsaved() && { unsaved: true } }
   }
-  const unsaved = () => open?.state.kind === 'calculate' && open.stored !== open.state
-  // Always writes the newest draft, so a retry cannot bring back an older one.
+  const unsaved = (kind: 'calculate' | 'review' = 'calculate') => open?.state.kind === kind && open.stored !== open.state
+  // Always writes the newest draft or result, so a retry cannot bring back an older one.
   async function save() {
     const current = open
-    if (current?.state.kind !== 'calculate' || current.stored === current.state) return true
+    if (!current || current.stored === current.state) return true
     const { state, saver } = current
-    const stored = await succeeds(saver.save(state.first?.uci ?? null, state.draft))
+    if (state.kind !== 'calculate' && state.kind !== 'review') return true
+    const stored = await succeeds(state.kind === 'review'
+      ? saver.complete(state.analysis) : saver.save(state.first?.uci ?? null, state.draft))
     if (stored) current.stored = state
     return stored
+  }
+  // One write at a time, so a locked library cannot build up a queue. After a failure the next depth tries again.
+  async function saveDeeper() {
+    if (savingDeeper) return
+    savingDeeper = true
+    while (unsaved('review') && await save()) continue
+    savingDeeper = false
+  }
+  // A locked library may cost the newest depth, but it never holds the player back.
+  async function saveResult() {
+    const end = performance.now() + 1000
+    const left = () => Math.max(0, end - performance.now())
+    for (let last = false; unsaved('review') && !last;) {
+      last = !left()
+      const saved = await Promise.race([save(), sleep(Math.max(100, left()), false, { ref: false })])
+      if (!saved) await sleep(Math.min(100, left()))
+    }
   }
   async function exclusive<T>(work: () => Promise<T>) {
     if (busy) throw Error('Unavailable')
@@ -48,17 +70,29 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
     if (state.kind !== 'pending') throw Error('Unavailable action')
     const { choices, played } = state
     const moves = [choices.first, choices.second].flatMap(move => move ? [move.uci] : [])
-    const analysis = await analyze(position.fen, played, moves).catch(() => null)
+    const deeper: Evaluation[][] = []
+    function improve(analysis: Evaluation[]) {
+      deeper.push(analysis)
+      if (current.state.kind !== 'review') return
+      current.state = { ...current.state, analysis }
+      void saveDeeper()
+    }
+    const analysis = await analyze(position.fen, played, moves, improve).catch(() => null)
     if (!analysis) return view()
-    if (!await succeeds(saver.complete(analysis))) return { ...view(), storageError: true }
-    current.state = { ...state, kind: 'review', analysis }
+    if (!await succeeds(saver.complete(analysis))) {
+      resetReview()
+      return { ...view(), storageError: true }
+    }
+    current.state = current.stored = { ...state, kind: 'review', analysis }
+    const newest = deeper.at(-1)
+    if (newest) improve(newest)
     return view()
   }
 
   async function send(command: unknown) {
     const now = clock()
     if (!command || typeof command !== 'object' || !('kind' in command)) throw Error('Invalid request')
-    if (command.kind === 'save') return { unsaved: busy ? unsaved() : !await save() }
+    if (command.kind === 'save') return { unsaved: busy ? unsaved() : !await save() && unsaved() }
     if (busy) throw Error('Unavailable')
     if (command.kind === 'load') return view()
     if (!open) throw Error('Unavailable')
@@ -115,11 +149,16 @@ export function createSession(clock: () => number, analyze: Analyze, resetReview
   return {
     send,
     save,
+    saveResult,
     unsaved,
+    review: () => open?.state.kind === 'review' ? { root: open.position.fen, side: open.position.side, ...open.state } : null,
     canSelect: () => !busy && open?.state.kind !== 'timed',
     replacePosition<T>(work: () => Promise<T>) {
       if (open?.state.kind === 'timed') throw Error('Unavailable')
-      return exclusive(work)
+      return exclusive(async () => {
+        await saveResult()
+        return work()
+      })
     },
     show(saved: SavedAttempt, saver: Saver) {
       const resuming = open?.state.kind === 'calculate' && open.position.fen === saved.fen

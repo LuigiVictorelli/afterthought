@@ -22,8 +22,10 @@ const icons = {
   step: '<path d="m9 5 7 7-7 7"/>',
   import: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
   back: '<path d="M20 12H4m6-6-6 6 6 6"/>',
-  chat: '<path d="M6 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 4zM7 9h10M7 13h6"/>',
-  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  first: '<path d="m18 5-7 7 7 7M6 5v14"/>',
+  last: '<path d="m6 5 7 7-7 7M18 5v14"/>',
+  flag: '<path d="M6 21V4h12l-3 4.5 3 4.5H6"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>',
   sound: '<path d="M3 9.5v5h4l5 4.5V5L7 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4"/>',
   muted: '<path d="M3 9.5v5h4l5 4.5V5L7 9.5zM16 9.5l5 5m0-5-5 5"/>'
 }
@@ -40,6 +42,16 @@ export function select(parent, chosen) {
 }
 export const count = (n, noun) => n.toLocaleString('en-US') + ' ' + noun + (n === 1 ? '' : 's')
 export const sideName = side => side === 'w' ? 'White' : 'Black'
+export function moveNumber(fen, index) {
+  const [, side, , , , first] = fen.split(' ')
+  const half = index + (side === 'b' ? 1 : 0)
+  return Number(first) + Math.floor(half / 2) + (half % 2 ? '...' : '.')
+}
+// Black's moves carry a number only at the start of a line.
+export function shownNumber(fen, index) {
+  const number = moveNumber(fen, index)
+  return index && number.endsWith('...') ? '' : number
+}
 export const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const online = new Map()

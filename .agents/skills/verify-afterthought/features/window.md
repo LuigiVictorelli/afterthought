@@ -4,7 +4,7 @@ The app opens on **Choose games**. The tests cover the sample, synthetic imports
 
 ## Review questions
 
-The window test substitutes a fake Claude process. Check subscription refusal, enabled but unspendable credits, a tried move, line playback, cancellation and settings after restart. The header hides Offline in chat, shows Asking Claude while waiting and restores Offline on close when no import is running. With the verified engine, Claude also requests a local board check. No real account is needed.
+The window test substitutes a fake Claude process. Check subscription refusal, enabled but unspendable credits, a tried move, line playback, cancellation and settings after restart. The header hides Offline in Analysis, shows Asking Claude while waiting and restores Offline on Back when no import is running. With the verified engine, Claude also requests a local board check. No real account is needed.
 
 ## Driving it with Playwright
 
@@ -41,13 +41,13 @@ Only the extracted app runs the scan test, through the sandboxed practice API. S
 
 With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and elapsed intervals between observed progress updates after reopening. Without an engine, the extracted check ends after verifying the filters and missing-engine state.
 
-## The real game
+## Analysis
 
-The tests step through four made-up games in both directions. They cover both colors, an increment with a missing time, and a game without clocks. They compare every square and both clocks with a separate reading of the PGN. Check that **Game** never plays by itself, that the board stays in place when clocks appear, and that other lines hide the clocks. A chat test opens chat before, inside and beyond its 48 half-moves and checks that closing it restores the exact move and marks. Inspect the `game-*` captures.
+The tests step through four made-up games in both directions. They cover both colors, an increment with a missing time, and a game without clocks. They compare every square, both clocks and every move time with a separate reading of the PGN. They check the names over the columns, the flag on the practice position, that the current move stays in view, that the game never plays by itself, and that the board stays in place when clocks appear. As White and as Black, a second test tries moves, returns to the game, asks Claude and goes back to Compare. Inspect the `game-*` and `analysis-*` captures.
 
-## Evaluation bar
+## Stockfish scores
 
-The tests replace Stockfish with a small script that gives each position its own made-up score. They check that nothing about the evaluation shows before Compare finishes, that the board does not move, and that the bar matches every step of two games. They record every frame, so a score that stays for one frame of the next position fails. They also check quick stepping with one process, no process left after the review, a missing engine, and a move tried in chat. Inspect the `bar-*` captures.
+The tests replace Stockfish with a small script that streams depths 1 to 30 and gives each position and depth its own made-up scores. They check that nothing about the evaluation shows before Compare finishes, that the board does not move, and that the bar, depth and lines match every step of two games. They record every frame, so a score or line that stays for one frame of the next position fails. One test holds the script at a depth and checks that all Compare rows share it, that Compare waits while another position is on the board, and that new results keep focus, the selection and an open line. They also check quick stepping, no process left after the review, a missing engine and a draw by repetition. Inspect the `bar-*` captures.
 
 ## Squares
 
@@ -55,7 +55,7 @@ The test captures the board at 100%, 125% and 150% scaling in all four themes an
 
 ## Sounds
 
-The app runs with `--mute-audio` and a fake audio output, so the tests are silent and need no sound card. The tests identify each sound that starts by comparing its samples with the WAV files. They cover timed and calculated moves, Game with castling, captures, a promotion, checks and mate, a line that plays by itself, and chat. Opening, jumping, **Home** and **Change** must stay silent. A burst of steps must play only its first and last moves. The output must be silent after muting, and when a missing audio device returns. The mute test also checks that the header fits. Inspect the `mute-*` captures.
+The app runs with `--mute-audio` and a fake audio output, so the tests are silent and need no sound card. The tests identify each sound that starts by comparing its samples with the WAV files. They cover timed and calculated moves, Analysis with castling, captures, a promotion, checks and mate, a line that plays by itself, and Claude's answer. Opening, jumping, **Home** and **Change** must stay silent. A burst of steps must play only its first and last moves. The output must be silent after muting, and when a missing audio device returns. The mute test also checks that the header fits. Inspect the `mute-*` captures.
 
 ## Board arrows
 

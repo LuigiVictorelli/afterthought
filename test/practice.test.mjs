@@ -116,8 +116,8 @@ function ranking(wellPlayed = [], line = moves) {
   return async ({ fen, count, only }) => {
     const { lan, ply } = played.get(fen)
     if (only) {
-      assert.equal(lan, only)
-      return [{ uci: only, unit: 'cp', value: -180 }]
+      assert.deepEqual(only, [lan])
+      return [{ uci: lan, unit: 'cp', value: -180 }]
     }
     const others = new Chess(fen).moves({ verbose: true }).map(move => move.lan).filter(uci => uci !== lan)
     if (wellPlayed.includes(ply)) others.unshift(lan)
@@ -306,7 +306,7 @@ test('merging into a linked row preserves prior scans, claims and attempts', asy
   assert.equal(library.db.count(), 1)
   library.reopen()
   const saved = library.store.unanalyzed()
-  assert.deepEqual([saved.fen, saved.first, saved.finished.played], [fen, played.uci, { uci: played.uci, history: 'e2e4', date: '2024-02-29', speed: 'rapid', record: wholeGame(1) }])
+  assert.deepEqual([saved.fen, saved.first, saved.finished.played], [fen, played.uci, { uci: played.uci, history: 'e2e4', date: '2024-02-29', speed: 'rapid', record: wholeGame(1, 'Bo') }])
   assert.equal(library.store.pending({}).sides, 3)
   await scan(library.store)
   const next = library.store.claim({})
@@ -465,12 +465,12 @@ test('the scan keeps large drops and missed winning moves but skips small losses
   assert.deepEqual(outcomes, { 1: 'mistake', 3: 'mistake', 5: 'mistake', 7: 'decided', 9: 'sameBand', 11: 'mistake' })
 })
 
-test('Compare weighs moves like the picker and never ranks one above the best', async () => {
+test('the picker never ranks the game move above the best', async () => {
   const queries = []
   const replies = { c2c4: { unit: 'cp', value: 80 }, a2a3: { unit: 'cp', value: -20 }, b1c3: { unit: 'mate', value: 4 }, f2f3: { unit: 'mate', value: -9 } }
   const { best, score } = await weigh(async query => {
     queries.push(query)
-    if (query.only) return [{ uci: query.only, pv: [query.only], ...replies[query.only] }]
+    if (query.only) return query.only.map(uci => ({ uci, pv: [uci], ...replies[uci] }))
     return [['e2e4', 30], ['d2d4', 25]].map(([uci, value]) => ({ uci, unit: 'cp', value, pv: [uci] }))
   }, { fen: 'root', depth: 14 })
   const value = async uci => {
@@ -482,7 +482,7 @@ test('Compare weighs moves like the picker and never ranks one above the best', 
   assert.equal(queries.length, 1, 'ranked moves need no second search')
   assert.deepEqual([await value('a2a3'), await value('f2f3')], [['cp', -20], ['mate', -9]])
   assert.deepEqual([await value('c2c4'), await value('b1c3')], [['cp', 30], ['cp', 30]])
-  assert.deepEqual(queries.slice(0, 2), [{ fen: 'root', depth: 14, count: 2 }, { fen: 'root', depth: 14, count: 1, only: 'a2a3' }])
+  assert.deepEqual(queries.slice(0, 2), [{ fen: 'root', depth: 14, count: 2 }, { fen: 'root', depth: 14, count: 1, only: ['a2a3'] }])
 })
 
 function reopenable(t) {
@@ -506,7 +506,7 @@ function reopenable(t) {
 }
 const analysis = [{ uci: 'e2e4', score: { unit: 'cp', value: 30 }, line: ['e2e4'] }]
 
-const wholeGame = ply => ({ ply, steps: replay(undefined, moves.replace(/\d+\. /g, '').split(' ')), clocks: [], drawn: false })
+const wholeGame = (ply, name = 'Ada') => ({ ply, steps: replay(undefined, moves.replace(/\d+\. /g, '').split(' ')), clocks: [], times: Array(12).fill(null), name, drawn: false })
 
 test('one attempt resumes, finishes and keeps its result across restarts', async t => {
   const library = reopenable(t)
@@ -539,6 +539,10 @@ test('one attempt resumes, finishes and keeps its result across restarts', async
   library.reopen()
   assert.equal(library.store.unanalyzed(), null)
   assert.deepEqual(act({ action: 'latest' }).finished, { ...finished, analysis })
+  const deeper = analysis.map(row => ({ ...row, depth: 22 }))
+  act({ action: 'complete', fen, analysis: deeper })
+  library.reopen()
+  assert.deepEqual(act({ action: 'latest' }).finished.analysis, deeper)
   assert.deepEqual(['2026-01-01', '2026-01-02'].map(day => library.store.facets(day).done.count), [1, 0])
 
   const next = library.store.claim({})
@@ -569,6 +573,8 @@ test('an attempt already in a version 5 library gains the whole game only once i
   assert.deepEqual(played.record.clocks, [
     ['30:00', '30:00'], ['29:58', '30:00'], ['29:58', '29:51'], ['29:40', '29:51'], ['29:40', null], ['29:12', null]
   ].map(([w, b]) => ({ w, b })))
+  assert.deepEqual(played.record.times.map(time => time?.text ?? null), ['6.5s', '14s', '23s', null, '33s'])
+  assert.equal(played.record.name, 'Ada')
 })
 
 test('a lone interrupted position needs an explicit replay and never records a miss', async t => {

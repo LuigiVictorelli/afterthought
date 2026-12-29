@@ -49,11 +49,21 @@ Afterthought is not affiliated with or endorsed by Chess.com or Lichess.
 
 Review opens on the starting position and waits. Select **Intuitive**, **Calculated** or **Best** to play that line once. Pause it, or use the left and right arrow keys to step through it. **Home** returns to the starting position. **End** shows the last move.
 
-**Game** steps through the game you really played. It opens on the practice position and never plays by itself. Step forward to see your real move, then go on to the last move. **Home** goes to the start of the game. Select **Game** again to return to the practice position.
+**Compare** opens at depth 14. Its scores, labels and best move keep improving up to depth 30 while the practice position is on the board, and every move is always compared at the depth shown. The deepest result is saved. Comparisons you finished earlier stay as they were.
 
-While **Game** is open, both clocks show the time each player had left, with your opponent above the board and you below. The times come from the imported game and show tenths only below ten seconds. If it has no time for a position, no clock appears. Lichess games imported by username before clocks were added have none, and importing them again does not add them.
+## Analysis
 
-The bar on the left of the board shows Stockfish's score for the position on the board, with your color at the bottom. `M3` means mate in 3. It appears once **Compare** finishes and follows every step, including moves you try in **Ask a question**. It shows `…` while Stockfish works on a new position. Without Stockfish it still shows the saved scores for the practice position and the first move of each line, and a dash elsewhere.
+Select **Game** to open the game you really played at the practice position, or **Analysis** to open the position on the board. **Back** or Escape returns to Compare.
+
+The top shows how deep Stockfish has searched and its three best lines. They improve as you watch, up to depth 30. Below them are the moves of your game, with your username over your column. The practice position has a flag. Click a move, use the buttons at the bottom or press the arrow keys. **Home** goes to the start and **End** to the last move. The game never plays by itself.
+
+At the right edge you see how long each player took for a move, White above Black. Longer bars mean more time. The times come from the saved clocks, count any increment and show tenths only below ten seconds. A move without enough clock data shows no time.
+
+Play a move on the board to try your own line. It appears under the move where it leaves the game. **Back to game** drops it.
+
+While a move of the game is on the board, both clocks show the time each player had left, with your opponent above the board and you below. If the game has no time for a position, no clock appears. Lichess games imported by username before clocks were added have none, and importing them again does not add them.
+
+The bar on the left of the board shows Stockfish's score for the position on the board, with your color at the bottom. `M3` means mate in 3. It appears once **Compare** finishes and follows every step, including moves you try. It shows `…` until Stockfish has a score. Without Stockfish it still shows the saved score for the practice position, and a dash elsewhere.
 
 **Best** is Stockfish's top choice. The scores favor White when positive and Black when negative. **Good** means the move lost less than five percentage points of winning chances compared with the best move. If you can checkmate in one move, any move that leaves the game going counts as a **Mistake**, even if you still have a winning position.
 
@@ -67,15 +77,15 @@ If a change cannot be saved, a notice stays on the page while the app keeps tryi
 
 ## Sounds
 
-Each move plays one short sound of real chess pieces. A quiet move, a capture and castling each have their own. Any check or checkmate plays the check sound instead. You hear a sound when you play a move, and when a move plays or you step through it in review and chat. Jumping to another position is silent. The speaker button in the header mutes everything. The app remembers it for the next launch.
+Each move plays one short sound of real chess pieces. A quiet move, a capture and castling each have their own. Any check or checkmate plays the check sound instead. You hear a sound when you play a move, and when a move plays or you step through it in a review. Jumping to another position is silent. The speaker button in the header mutes everything. The app remembers it for the next launch.
 
 ## Ask about a review
 
-1. Open a completed review and choose **Ask a question**.
+1. Open a completed review, choose **Analysis**, then **Ask Claude**.
 2. Choose **Connect Claude**. Afterthought checks the native Windows Claude Code installation in `%USERPROFILE%\.local\bin\claude.exe`. Sign in to your Claude subscription in Claude Code itself.
-3. Choose a model and effort, then **Start chat**. The defaults are Opus 5.6 and Medium. Select the model above the chat to change either setting.
-4. Type a question about the board, choose a suggestion about the original position, or play a move and choose **Ask about this move**. Claude can be wrong. Replay the line and check the Stockfish score.
-5. Press Escape or close chat to stop a pending answer and return to your review. Reopen chat to continue. Starting another position or quitting clears the conversation. **Disconnect** leaves Claude Code signed in.
+3. Choose a model and effort, then **Start chat**. The defaults are Opus 5.6 and Medium. Select the model below the chat to change either setting.
+4. Type a question about the board, choose a suggestion about the practice position, or play a move and choose **Ask about this move**. Claude can be wrong. Replay the line and check Stockfish's lines.
+5. Press Escape or choose **Back** to stop a pending answer and return to Compare. Switching to **Moves** keeps it going. Open **Analysis** again to continue the chat. Starting another position or quitting clears the conversation. **Disconnect** leaves Claude Code signed in.
 
 Only connecting or asking starts Claude Code. It checks your subscription once per question when usage credits are off. If credits are enabled but Claude says they cannot pay, chat opens normally. In that case, Afterthought checks again before sending Stockfish results because your balance or monthly limit can change automatically. If credits can pay, Ask stops even when plan time remains. In Claude, open **Settings** then **Usage**, turn off **Usage credits** and retry. Keep them off while asking. Claude Code cannot lock the billing setting between the check and the request. Practice still works if the check fails. Afterthought never uses an API key.
 

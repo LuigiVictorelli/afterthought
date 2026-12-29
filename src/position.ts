@@ -1,5 +1,6 @@
-import { Chess, type Move as BoardMove } from 'chess.js'
+import { Chess, DEFAULT_POSITION, type Move as BoardMove } from 'chess.js'
 import type { Move, Position } from './drill'
+import type { GameRecord } from './practice'
 
 const toMove = ({ lan, san, after }: BoardMove): Move => ({ uci: lan, san, fen: after })
 
@@ -17,3 +18,50 @@ export const sample = {
   fen: 'r2r2k1/p1q2ppp/1pb1pn2/2p1N3/3PPB2/P1P2P2/6PP/R2QR1K1 b - - 2 16',
   played: { uci: 'c5d4', date: null, speed: null }
 }
+
+export const maxPlies = 48
+
+export function play(root: string, path: unknown) {
+  if (!Array.isArray(path) || path.length > maxPlies) throw Error('invalid')
+  const board = new Chess(root)
+  for (const san of path) {
+    const legal = board.moves().find(move => move === san || move.replace(/[+#]$/, '') === san || move.replace(/#$/, '+') === san)
+    if (!legal) throw Error('invalid')
+    board.move(legal)
+  }
+  return board
+}
+
+const squares = (fen: string) => fen.split(' ', 4).join(' ')
+function repeated(fens: string[]) {
+  const seen = fens.map(squares)
+  return seen.filter(fen => fen === seen.at(-1)).length >= 3
+}
+
+// Finds a position of a review: `ply` half-moves into the real game, then the tried moves in `path`.
+// Tried moves that follow the game count as the game, so each position has one address.
+export function locate({ root, record }: { root: string; record?: GameRecord }, request: object) {
+  const game = record?.steps ?? []
+  if (!('ply' in request && 'path' in request)) throw Error('invalid')
+  let { ply } = request
+  if (typeof ply !== 'number' || !Number.isInteger(ply) || ply < 0 || ply > game.length) throw Error('invalid')
+  const start = record ? DEFAULT_POSITION : root
+  const board = play(game[ply - 1]?.fen ?? start, request.path)
+  const tried = board.history({ verbose: true }).map(toMove)
+  while (tried[0] && tried[0].uci === game[ply]?.uci) {
+    tried.shift()
+    ply++
+  }
+  const path = tried.map(({ san }) => san)
+  const line = [...game.slice(0, ply), ...tried]
+  const drawn = board.isDraw() || repeated([start, ...line.map(({ fen }) => fen)])
+  // The real game can go on after a repetition that nobody claimed, or end in a win on time. Only its own result makes it a draw.
+  const over = board.isCheckmate() ? 'Checkmate' as const
+    : drawn && (path.length || record?.drawn && ply === game.length) ? 'Draw' as const : null
+  return {
+    ply, path, over, key: [ply, ...path].join(' '), base: game[ply - 1]?.fen ?? start,
+    fen: board.fen(), side: board.turn(), legal: board.moves().length,
+    home: !path.length && ply === (record?.ply ?? 0), history: record ? line.map(({ uci }) => uci).join(' ') : ''
+  }
+}
+export type Place = ReturnType<typeof locate>

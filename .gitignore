@@ -51,6 +51,8 @@
 !/src/index.html
 !/src/style.css
 !/src/renderer.js
+!/src/analysis.js
+!/src/analyst.ts
 !/src/annotations.js
 !/src/chat.js
 !/src/coach.ts
