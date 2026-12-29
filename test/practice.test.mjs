@@ -613,6 +613,7 @@ test('an interrupted well-played move waits for two mistakes, then comes back on
   assert.equal(offered.fen, good)
   library.store.attempt({ action: 'start', fen: good }, '2026-01-01')
   library.reopen()
+  assert.equal(library.store.attempt({ action: 'latest' }), null)
   draw = 0.99
   await open()
   assert.equal(next().fen, mistake)
