@@ -389,6 +389,13 @@ test('recorded clocks follow the mainline and are never guessed', () => {
   assert.deepEqual(start('90+30', '', '', '1:30:20', '1:30:25'), [null, null], 'a start needs a first clock')
   assert.deepEqual(start('600', '0:09:50'), ['10:00', null])
 
+  for (const Site of ['Chess.com', 'https://www.chess.com/', 'HTTPS://WWW.Chess.com:443/game', 'chess.com.']) {
+    assert.deepEqual(read(clk('0:04:58', '0:02:20'), '300+3', { Site }, '')[0], ['5:00', '5:00'], Site)
+  }
+  for (const Site of ['London ENG', 'https://chess.com.example/', 'https://example.com/chess.com', 'notchess.com', '']) {
+    assert.deepEqual(read(clk('0:04:58', '0:02:20'), '300+3', { Site }, '')[0], [null, null], Site)
+  }
+
   const site = { Site: 'https://lichess.org/AAAAAAAA' }
   for (const [tags, id] of [[site, ''], [{ Site: '?', Link: 'https://Lichess.org:443/AAAAAAAA' }, ''], [{ Site: '?' }, ''], [{ Site: 'lichess.org' }, ''], [{ Site: '?' }, 'lichess:AAAAAAAA']]) {
     assert.deepEqual(read(clk('0:05:00', '0:02:30', '0:05:01', '0:02:20'), '300+3', tags, id),

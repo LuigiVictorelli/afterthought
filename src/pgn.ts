@@ -394,8 +394,8 @@ export function providerId(url: string | undefined) {
 const known = (value: string | undefined) => value && !/^[?.\-\s]*$/.test(value) ? value : null
 
 function siteOf(source: string, id: string, tags: Map<string, string> | undefined) {
-  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')?.toLowerCase())
-  const host = site?.replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
+  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')) || ''
+  const host = URL.parse(/^https?:\/\//i.test(site) ? site : 'https://' + site)?.hostname.replace(/^www\.|\.$/g, '')
   return host === 'chesscom' || host === 'chess.com' ? 'chesscom'
     : host === 'lichess' || host === 'lichess.org' ? 'lichess' : null
 }
