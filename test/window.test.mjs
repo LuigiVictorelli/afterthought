@@ -2183,8 +2183,13 @@ for (const scale of [1, 1.25, 1.5]) {
     const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-seams-')), undefined, scale)
     const { window, page, close } = app
     // A window that ends partway through a screen pixel gets its capture resampled, which blurs every edge.
-    await window.evaluate(window => window.setContentSize(1360, 768))
-    await page.waitForFunction(() => innerWidth === 1360 && innerHeight === 768)
+    // At 125%, Windows can round the window up a pixel, so ask again for one less.
+    const exact = () => page.waitForFunction(() => innerWidth === 1360 && innerHeight === 768, null, { timeout: 3000 }).then(() => true, () => false)
+    for (const less of [0, 1, 2]) {
+      await window.evaluate((window, less) => window.setContentSize(1360 - less, 768 - less), less)
+      if (await exact()) break
+    }
+    assert.ok(await exact(), 'the window covers whole screen pixels')
     await page.locator('#sample').click()
     await page.locator('#clockButton').click()
     await page.locator('#times button').first().click()
