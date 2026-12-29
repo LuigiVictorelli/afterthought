@@ -1597,6 +1597,92 @@ playthrough('review', 'a finished comparison waits for a line and follows the pl
   await close()
 })
 
+playthrough('review', 'a drawn arrow waits for release and its head covers the body', { timeout: 60000 }, async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-arrows-'))
+  const { app, window, page, close } = await launch(t, profile)
+  await resize(window, page, [1366, 768])
+  await page.locator('#sample').click()
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  const { tap, ink, clear } = board({ page }, 'b')
+  await tap('f6', 'e4')
+  await page.locator('#calculate').waitFor()
+  const clip = await page.locator('#surface').boundingBox()
+  const point = square => squarePoint(clip, square)
+  const capture = () => page.screenshot({ clip, animations: 'disabled' })
+  // Repaints shift some antialiased pixels by a level or two, so only a visible difference counts.
+  const same = (...pictures) => app.evaluate(({ nativeImage }, pictures) => {
+    const [a, b] = pictures.map(png => nativeImage.createFromBuffer(Buffer.from(png, 'base64')).toBitmap())
+    return a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= 16)
+  }, pictures.map(png => png.toString('base64')))
+  const press = async (from, to) => {
+    await page.mouse.move(...point(from))
+    await page.mouse.down({ button: 'right' })
+    await page.mouse.move(...point(to), { steps: 3 })
+  }
+  const release = () => page.mouse.up({ button: 'right' })
+  const arrow = async (from, to) => {
+    await press(from, to)
+    await release()
+  }
+
+  const empty = await capture()
+  await ink('b7')
+  await arrow('g2', 'g5')
+  const marked = await capture()
+  assert.ok(!await same(marked, empty))
+  await press('a2', 'd4')
+  assert.ok(await same(marked, await capture()), 'Nothing may change on the board during a drag')
+  await release()
+  const added = await capture()
+  assert.ok(!await same(added, marked), 'The arrow must appear on release')
+  await press('a2', 'd4')
+  assert.ok(await same(added, await capture()), 'A repeated arrow must stay until release')
+  await release()
+  assert.ok(await same(marked, await capture()), 'Repeating an arrow must remove it')
+  await press('a2', 'd4')
+  await page.mouse.move(clip.x - 20, clip.y + 20)
+  await release()
+  assert.ok(await same(marked, await capture()), 'Letting go off the board must cancel')
+  await clear('h5')
+  assert.ok(await same(empty, await capture()))
+
+  const near = ['c3', 'c4', 'c5', 'd3', 'd5', 'e3', 'e4', 'e5']
+  const knight = ['b3', 'b5', 'c2', 'c6', 'e2', 'e6', 'f3', 'f5']
+  const far = ['a1a8', 'a8a1', 'a1h1', 'h1a1', 'a1h8', 'h8a1', 'a8h1', 'h1a8', 'a1b8', 'b8a1', 'a1h2', 'h7a8', 'b1g8', 'h3a6']
+  for (const path of [...[...near, ...knight].map(to => 'd4' + to), ...far]) {
+    const [from, to] = [path.slice(0, 2), path.slice(2)]
+    await arrow(from, to)
+    const orange = await app.evaluate(({ nativeImage }, png) => {
+      const image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'))
+      const pixels = image.toBitmap()
+      const { width } = image.getSize()
+      const found = []
+      for (let i = 0; i < pixels.length; i += 4) {
+        if (pixels[i + 2] > 215 && pixels[i] < 95) found.push([i / 4 % width + .5, Math.floor(i / 4 / width) + .5])
+      }
+      return found
+    }, (await capture()).toString('base64'))
+    const [start, end] = [point(from), point(to)].map(([x, y]) => [x - clip.x, y - clip.y])
+    const [dx, dy] = [end[0] - start[0], end[1] - start[1]]
+    // A knight arrow turns after its long leg, so its head follows the short one.
+    const leg = !knight.includes(to) ? [dx, dy] : Math.abs(dx) > Math.abs(dy) ? [0, dy] : [dx, 0]
+    const [ux, uy] = leg.map(n => n / Math.hypot(...leg))
+    const unit = clip.width / 800
+    // The tip sits 4 board units before the square's center. The head is 49 long and 52 wide.
+    const head = orange.map(([x, y]) => [
+      (end[0] - x) * ux + (end[1] - y) * uy - 4 * unit, Math.abs((end[0] - x) * uy - (end[1] - y) * ux)
+    ]).filter(([back]) => back < 49 * unit)
+    const outside = head.filter(([back, side]) => side > Math.max(back, 0) * 26 / 49 + 1.2)
+    assert.equal(outside.length, 0, `${path} paints ${outside.length} pixels outside its head`)
+    for (let back = 6; back < 49 * unit; back++) {
+      assert.ok(head.some(([b, side]) => Math.abs(b - back) < 1 && side < 1), `${path} has a gap ${back} px behind its tip`)
+    }
+    await arrow(from, to)
+  }
+  await close()
+})
+
 async function holdReplies(app, channel, replies) {
   await app.evaluate(({ ipcMain }, [channel, replies]) => {
     ipcMain.removeHandler(channel)
