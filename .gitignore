@@ -38,6 +38,7 @@
 !/src/position.ts
 !/src/engine.ts
 !/src/drill.ts
+!/src/evaluation.js
 !/src/review.ts
 !/src/session.ts
 !/src/main.ts

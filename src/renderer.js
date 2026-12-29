@@ -3,6 +3,7 @@ import { Chessboard, COLOR, FEN } from 'cm-chessboard/src/Chessboard.js'
 import { annotate, clearAnnotations } from './annotations.js'
 import { chatKey, chatOpen, chatPlayable, closeChat, connectChat, escapeChat, pauseChat, resetChat, tryMove } from './chat.js'
 import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser.js'
+import { resetEvaluation, showEvaluation } from './evaluation.js'
 import './import-view.js'
 import { go, onPage, page } from './pages.js'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly } from './player.js'
@@ -110,6 +111,13 @@ showClock()
 
 const surface = $('surface')
 const grip = $('grip')
+const boardWidth = () => surface.getBoundingClientRect().width
+// Display scaling can make a CSS pixel cover part of a screen pixel. The stylesheet uses whole screen pixels for every square.
+function measureScreen() {
+  document.documentElement.style.setProperty('--dot', 1 / devicePixelRatio + 'px')
+  matchMedia(`(resolution:${devicePixelRatio}dppx)`).addEventListener('change', measureScreen, { once: true })
+}
+measureScreen()
 const sizeKey = 'afterthought.boardSize'
 const setSize = n => body.style.setProperty('--preferred', n + 'px')
 let sizing = null
@@ -120,13 +128,13 @@ try {
 } catch {}
 
 function saveSize() {
-  const width = surface.offsetWidth
+  const width = boardWidth()
   setSize(width)
   try { localStorage.setItem(sizeKey, String(width)) } catch {}
 }
 function finishSize(commit) {
   if (!sizing) return
-  if (commit && surface.offsetWidth !== sizing.width) saveSize()
+  if (commit && boardWidth() !== sizing.width) saveSize()
   else body.style.setProperty('--preferred', sizing.prior)
   sizing = null
   grip.classList.remove('dragging')
@@ -135,7 +143,7 @@ function finishSize(commit) {
 grip.onpointerdown = e => {
   if (phase !== 'ready' || !e.isPrimary || e.button !== 0) return
   e.preventDefault()
-  sizing = { id: e.pointerId, x: e.clientX, y: e.clientY, width: surface.offsetWidth, prior: body.style.getPropertyValue('--preferred') }
+  sizing = { id: e.pointerId, x: e.clientX, y: e.clientY, width: boardWidth(), prior: body.style.getPropertyValue('--preferred') }
   grip.setPointerCapture(e.pointerId)
   grip.classList.add('dragging')
 }
@@ -154,7 +162,7 @@ grip.onkeydown = e => {
   const step = { ArrowLeft: -8, ArrowDown: -8, ArrowRight: 8, ArrowUp: 8 }[e.key]
   if (!step || phase !== 'ready') return
   e.preventDefault()
-  setSize(Math.max(280, surface.offsetWidth + step))
+  setSize(Math.max(280, boardWidth() + step))
   saveSize()
 }
 
@@ -220,18 +228,19 @@ function showClocks(clocks) {
     $(id).textContent = time ?? ''
   }
 }
-// Every new position passes through here, so clocks stay only while a draw supplies them.
-function place(move, clocks) {
+// Every new position passes through here, so clocks and the evaluation stay only while a draw supplies them.
+function place(move, clocks, at) {
   clearAnnotations()
   showClocks(clocks)
+  showEvaluation(phase === 'review' && at ? move?.fen ?? root : null, at)
   draw(move?.fen ?? root)
   shown = move
   selected = null
   highlight()
 }
-function show(move, dropped, clocks) {
+function show(move, dropped, clocks, at) {
   const before = board.state.position.clone()
-  place(move, clocks)
+  place(move, clocks, at)
   const changed = squares.filter(square => before.getPiece(square) !== board.getPiece(square))
   for (const square of changed) {
     const piece = board.getPiece(square)
@@ -562,7 +571,7 @@ async function showSnapshot(index) {
   openPanel(null)
   snapshot = index
   $('snapshot').hidden = false
-  place(move)
+  place(move, undefined, { path: move ? [move.san] : [] })
   $('snapshotStage').textContent = steps[index].textContent + ' · Finished'
   $('snapshotMove').textContent = move?.san ?? 'Time expired'
   $('snapshotDetail').textContent = !move ? 'No intuitive move was recorded.'
@@ -587,11 +596,11 @@ function showLive() {
 for (const [i, step] of steps.entries()) step.onclick = () => openStage(i)
 $('returnLive').onclick = showLive
 
-function drawPly(step, number, animated, dropped, clocks) {
+function drawPly(step, number, animated, dropped, clocks, at) {
   const game = new Chess(step?.fen ?? root)
   const next = game.turn()
-  if (animated) show(step, dropped, clocks)
-  else place(step, clocks)
+  if (animated) show(step, dropped, clocks, at)
+  else place(step, clocks, at)
   $('turn').classList.toggle('white', next === COLOR.white)
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate'
     : game.isInsufficientMaterial() ? 'Draw' : sideName(next) + ' to move'
@@ -694,6 +703,7 @@ function enter(state) {
   attempt = state.kind === 'none' ? null : state
   $('resume').hidden = !attempt
   phase = state.kind
+  resetEvaluation(phase === 'review' ? state : null)
   live = phase === 'calculate' ? 1 : phase === 'review' || phase === 'failed' ? 2 : 0
   root = state.root ?? FEN.empty
   moves = new Map((state.moves ?? []).map(move => [move.uci, move]))

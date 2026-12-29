@@ -1,11 +1,12 @@
-import { Chess } from 'chess.js'
+import { Chess, DEFAULT_POSITION } from 'chess.js'
 import { claude } from './claude'
 import { verifiedDepth, withEngine, type ScoreEngine } from './engine'
 import { replay } from './position'
 import { whiteScore } from './review'
+import type { GameRecord } from './practice'
 import type { reviewRows } from './review'
 
-type Review = { root: string; rows: ReturnType<typeof reviewRows>['rows'] }
+type Review = { root: string; rows: ReturnType<typeof reviewRows>['rows']; record?: GameRecord }
 type Turn = { path: string[]; question: string; answer: string; lines: string[][] }
 const models = new Map([['Opus', 'claude-opus-5-6'], ['Sonnet', 'claude-sonnet-5-6'], ['Haiku', 'claude-haiku-5-5']])
 const efforts = ['Low', 'Medium', 'High', 'XHigh', 'Max']
@@ -44,6 +45,34 @@ async function evaluate(engine: string, games: (Chess | null | 'tooLong')[], sig
   return results
 }
 
+// The real game went on after any draw that nobody claimed, so only its last position can be over.
+function displayed({ root, record }: Review, request: object) {
+  if ('ply' in request) {
+    const { ply } = request
+    if (!record || typeof ply !== 'number' || !Number.isInteger(ply) || ply < 0 || ply > record.steps.length) throw Error('invalid')
+    const steps = record.steps.slice(0, ply)
+    const seen = [DEFAULT_POSITION, ...steps.map(({ fen }) => fen)]
+    const game = new Chess(seen.at(-1))
+    const same = seen.filter(fen => squares(fen) === squares(game.fen())).length
+    return { game, played: { history: moveList(steps) }, over: ply === record.steps.length && (game.isGameOver() || same >= 3) }
+  }
+  if (!('path' in request)) throw Error('invalid')
+  const game = board(root, request.path)
+  const steps = game.history({ verbose: true }).map(({ lan }) => ({ uci: lan }))
+  const played = record ? { history: moveList([...record.steps.slice(0, record.ply), ...steps]) } : {}
+  return { game, played, over: game.isGameOver() }
+}
+const squares = (fen: string) => fen.split(' ', 4).join(' ')
+const moveList = (steps: { uci: string }[]) => steps.map(({ uci }) => uci).join(' ')
+
+async function scoreOf(engine: string, { game, played, over }: ReturnType<typeof displayed>, signal: AbortSignal, scores: ScoreEngine) {
+  if (over) return game.isCheckmate() ? 'Checkmate' : 'Draw'
+  const [best] = await withEngine(engine, signal,
+    search => search({ fen: game.fen(), ...played, depth: verifiedDepth, count: 1 }), scores).catch(() => { throw Error('engine') })
+  if (!best) throw Error('engine')
+  return whiteScore(best, game.turn())
+}
+
 function answer(root: string, text: string) {
   const [, prose, show] = /^ANSWER:?\s+([\s\S]+?)\s*\nSHOW:?\s+([^\n]+)$/.exec(text) ?? []
   const lines = show?.split('|')
@@ -60,9 +89,7 @@ export function createCoach(engine: string) {
   let scoring: AbortController | undefined
   function close() {
     pending?.abort()
-    scoring?.abort()
-    scores.idle?.stop()
-    pending = scoring = undefined
+    pending = undefined
   }
   async function send(review: Review, request: unknown) {
     if (!request || typeof request !== 'object' || !('kind' in request)) throw Error('invalid')
@@ -82,14 +109,13 @@ export function createCoach(engine: string) {
         await claude(signal)
         return { kind: 'connected' }
       }
+      if (score) {
+        const result = await scoreOf(engine, displayed(review, request), signal, scores)
+        signal.throwIfAborted()
+        return { kind: 'score', score: result }
+      }
       if (!('path' in request)) throw Error('invalid')
       const game = board(root, request.path)
-      if (score) {
-        const [result] = await evaluate(engine, [game], signal, scores)
-        signal.throwIfAborted()
-        if (!result || !('score' in result)) throw Error('engine')
-        return { kind: 'score', score: result.score }
-      }
       if (request.kind !== 'ask' || !('model' in request) || !('effort' in request) || !('question' in request)) throw Error('invalid')
       const { question, effort } = request
       const model = typeof request.model === 'string' && models.get(request.model)
@@ -126,6 +152,9 @@ export function createCoach(engine: string) {
   }
   return { send, reset() {
     close()
+    scoring?.abort()
+    scoring = undefined
+    scores.idle?.stop()
     history.length = 0
   } }
 }

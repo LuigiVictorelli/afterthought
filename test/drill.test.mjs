@@ -8,7 +8,7 @@ import test from 'node:test'
 import claude from '../build/claude.js'
 import { createCoach } from '../build/coach.js'
 import { advance, decide, present, restore } from '../build/drill.js'
-import { positionAt, sample } from '../build/position.js'
+import { positionAt, replay, sample } from '../build/position.js'
 import { reviewRows, whiteScore } from '../build/review.js'
 import { createSession } from '../build/session.js'
 
@@ -294,7 +294,7 @@ function coachFixture(t) {
   return { review, coach, score, commands, hashes, launches, holdNext, reads, result }
 }
 
-test('coach reuses only a completed search and stops the engine at review boundaries', async t => {
+test('scores reuse only a completed search, outlive the chat and stop the engine with the review', async t => {
   const { review, coach, score, commands, hashes, launches, holdNext } = coachFixture(t)
   const expected = { kind: 'score', score: '-0.20' }
   assert.deepEqual(await score(), expected)
@@ -310,8 +310,8 @@ test('coach reuses only a completed search and stops the engine at review bounda
   await coach.send(review, { kind: 'close' })
   assert.deepEqual(await score(), expected)
   coach.reset()
-  assert.equal(hashes.mock.callCount(), 3)
-  assert.equal(launches.mock.callCount(), 3)
+  assert.equal(hashes.mock.callCount(), 2)
+  assert.equal(launches.mock.callCount(), 2)
   for (const { result } of launches.mock.calls) assert.equal(result.kill.mock.callCount(), 1)
 })
 
@@ -344,6 +344,26 @@ test('PLAY reuses the display engine and keeps it when a concurrent score finish
   assert.equal(commands.filter(command => command === 'ucinewgame').length, 4)
   coach.reset()
   assert.equal(busy.kill.mock.callCount(), 1)
+})
+
+test('a score follows the real game with its history and calls a draw only where the game ended', async t => {
+  const { review, coach, commands, launches } = coachFixture(t)
+  const shuffle = 'g1f3 g8f6 f3g1 f6g8'
+  const line = [...`${shuffle} ${shuffle} e2e4 e7e5`.split(' ')]
+  const steps = replay(undefined, line)
+  const at = (length, request) => coach.send({ ...review, root: steps[3].fen, record: { ply: 4, steps: steps.slice(0, length), clocks: [] } },
+    { kind: 'score', ...request })
+  assert.deepEqual(await at(8, { ply: 8 }), { kind: 'score', score: 'Draw' }, 'the game ended on the third repetition')
+  assert.equal(launches.mock.callCount(), 0)
+  assert.deepEqual(await at(10, { ply: 8 }), { kind: 'score', score: '+0.20' }, 'the players went on')
+  assert.equal(commands.at(-2), 'position startpos moves ' + line.slice(0, 8).join(' '))
+  assert.deepEqual(await at(10, { ply: 9 }), { kind: 'score', score: '-0.20' })
+  await at(10, { path: ['e4'] })
+  assert.equal(commands.at(-2), `position startpos moves ${shuffle} e2e4`)
+  await at(10, { ply: 0 })
+  assert.equal(commands.at(-2), 'position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')
+  for (const ply of [-1, 11, .5, '1', null]) assert.equal((await at(10, { ply })).reason, 'invalid')
+  assert.equal((await coach.send(review, { kind: 'score', ply: 0 })).reason, 'invalid', 'the sample has no real game')
 })
 
 test('Ask accepts check notation for mate and legal moves after a draw', async () => {

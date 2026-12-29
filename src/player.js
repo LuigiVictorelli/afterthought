@@ -32,7 +32,8 @@ function showPly(next, animate = true) {
   const { steps, home, clocks, start } = line ?? noLine
   if (next < 0 || next > steps.length) return
   const step = steps[next - 1] ?? start
-  review.draw(step, step && moveNumber(next - 1 - home), animate && Math.abs(next - ply) === 1, undefined, clocks[next])
+  const at = start ? { ply: next } : { path: steps.slice(0, next).map(({ san }) => san) }
+  review.draw(step, step && moveNumber(next - 1 - home), animate && Math.abs(next - ply) === 1, undefined, clocks[next], at)
   ply = next
   for (const [i, el] of [...$('line').children].entries()) el.setAttribute('aria-current', i + 1 === ply)
   showControls()

@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { existsSync } from 'node:fs'
 import { access, constants, copyFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -71,7 +72,7 @@ async function capturePaintedLabelInk(window, areas) {
   }
 }
 
-async function launch(t, profile, workerSetup) {
+async function launch(t, profile, workerSetup, scale = 1) {
   let child, exited
   const library = join(profile, 'games.sqlite')
   const deferWorker = workerSetup && existsSync(library)
@@ -87,7 +88,7 @@ async function launch(t, profile, workerSetup) {
   const app = await _electron.launch({
     executablePath: packagedPath ?? electron,
     // Other display scales round the native frame, so the content misses the requested size by a pixel or two.
-    args: [`--user-data-dir=${profile}`, '--force-device-scale-factor=1', ...(packagedPath ? [] : ['.'])],
+    args: [`--user-data-dir=${profile}`, `--force-device-scale-factor=${scale}`, ...(packagedPath ? [] : ['.'])],
     cwd: packagedPath ? dirname(packagedPath) : process.cwd(),
     env: Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(ELECTRON_RUN_AS_NODE|NODE_OPTIONS|AFTERTHOUGHT_ENGINE|AFTERTHOUGHT_VERIFY_ENGINE)$/i.test(key))),
@@ -1618,7 +1619,7 @@ const clockComment = (seconds, tenths) => {
   return ` {[%clk ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}${tenths ? '.' + seconds % 10 : ''}]}`
 }
 const recordedGames = [
-  { name: 'white', side: 'w', plies: 30, ply: 11, control: '600', start: '10:00', clock: i => clockComment(599 - 9 * i, true) },
+  { name: 'white', side: 'w', plies: 30, ply: 11, control: '600', start: '10:00', clock: i => clockComment(Math.max(599 - 21 * i, 30 - i), true) },
   { name: 'black', side: 'b', plies: 70, ply: 12, control: '5400', start: '1:30:00', clock: i => clockComment(5390 - 53 * i, true) },
   { name: 'increment', side: 'w', plies: 24, ply: 9, control: '180+5', start: '3:00', gap: 13, clock: i => clockComment(184 - 3 * i + i % 5) },
   { name: 'untimed', side: 'b', plies: 20, ply: 8, control: '600', start: null, clock: () => '' }
@@ -1633,7 +1634,8 @@ function readRecorded(pgn, start) {
   const clocks = { w: start, b: start }
   return [{ fen: moves[0].before, clocks: { ...clocks } }, ...moves.map(({ after, color, san, from, to }) => {
     const [, h, m, s] = /%clk (\d+):(\d+):([\d.]+)/.exec(comments.get(after) ?? '') ?? []
-    clocks[color] = !h ? null : Number(h) ? `${h}:${m}:${s}` : `${Number(m)}:${s}`
+    const seconds = Number(h) || Number(m) || s >= 10 ? s?.slice(0, 2) : s
+    clocks[color] = !h ? null : Number(h) ? `${h}:${m}:${seconds}` : `${Number(m)}:${seconds}`
     return { fen: after, san, from, to, clocks: { ...clocks } }
   })]
 }
@@ -1864,6 +1866,307 @@ playthrough('review', 'chat follows the real game from the practice position and
   assert.deepEqual((await app.shown()).clocks, noClocks)
   await close()
 })
+
+// Speaks enough UCI for Compare and the bar. Each position gets its own made-up score, so a stale one cannot pass.
+function fakeStockfish(chessFile) {
+  const { Chess } = require(chessFile)
+  const { madeUpScore } = globalThis
+  let count = 1, game
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const [command, kind, ...rest] = line.split(' ')
+    if (command === 'uci') console.log('uciok')
+    if (command === 'isready') console.log('readyok')
+    if (line.includes('MultiPV')) count = Number(rest.at(-1))
+    if (command === 'position') {
+      game = new Chess(kind === 'fen' ? rest.join(' ') : undefined)
+      if (kind === 'startpos') for (const move of rest.slice(1)) game.move(move)
+    }
+    if (command === 'go') setTimeout(() => {
+      const all = game.moves({ verbose: true }).map(move => move.lan)
+      const picked = line.includes('searchmoves') ? [line.split(' ').at(-1)] : all.slice(0, count)
+      for (const [i, move] of picked.entries()) console.log(`info depth 14 multipv ${i + 1} score ${madeUpScore(game.fen())} nodes 1 pv ${move}`)
+      console.log('bestmove ' + picked[0])
+    }, 25)
+  })
+}
+// From the side to move, as Stockfish reports it.
+function madeUpScore(fen) {
+  let n = 7
+  for (const c of fen) n = (31 * n + c.charCodeAt(0)) % 100003
+  return n % 5 ? 'cp ' + (n % 1401 - 700) : 'mate ' + (n % 2 ? 1 : -1) * (n % 9 + 2)
+}
+function expectedBar(fen) {
+  const game = new Chess(fen)
+  if (game.isCheckmate()) return game.turn() === 'w' ? '0-1' : '1-0'
+  if (game.isDraw()) return '½'
+  const [unit, value] = madeUpScore(fen).split(' ')
+  return unit === 'mate' ? 'M' + Math.abs(value) : (Math.abs(value) / 100).toFixed(1)
+}
+async function installFakeStockfish(app) {
+  await app.evaluate((_, { script, digest }) => {
+    const [cp, fs, crypto] = ['child_process', 'fs', 'crypto'].map(name => process.getBuiltinModule('node:' + name))
+    const isEngine = file => String(file).endsWith('stockfish-windows-x86-64-universal.exe')
+    const { spawn } = cp, { createReadStream } = fs
+    globalThis.engines = { started: 0, live: 0, most: 0, claude: 0, broken: false }
+    fs.createReadStream = (file, ...rest) => isEngine(file) && !globalThis.engines.broken ? [] : createReadStream(file, ...rest)
+    crypto.createHash = () => ({ update() {}, digest: () => digest })
+    cp.spawn = (exe, args, options) => {
+      const { engines } = globalThis
+      if (!isEngine(exe)) {
+        engines.claude++
+        return spawn(exe, args, options)
+      }
+      const child = spawn(process.execPath, ['-e', script], { ...options, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+      engines.started++
+      engines.most = Math.max(engines.most, ++engines.live)
+      child.once('close', () => { engines.live-- })
+      return child
+    }
+  }, {
+    script: `globalThis.madeUpScore = ${madeUpScore};(${fakeStockfish})(${JSON.stringify(createRequire(import.meta.url).resolve('chess.js'))})`,
+    digest: '45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0'
+  })
+  const engines = () => app.evaluate(() => globalThis.engines)
+  return {
+    engines,
+    async stopped() {
+      for (const end = performance.now() + 5000; (await engines()).live;) {
+        assert.ok(performance.now() < end, 'an engine is still running')
+        await sleep(50)
+      }
+    }
+  }
+}
+const barText = page => page.locator('#evaluationScore').textContent()
+async function checkBar(page, text) {
+  await page.waitForFunction(text => document.getElementById('evaluationScore').textContent === text, text)
+}
+
+playthrough('review', 'the evaluation bar stays away until Compare finishes and never moves the board', { timeout: 60000 }, async t => {
+  const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-bar-')))
+  const { window, page, close } = app
+  const { engines, stopped } = await installFakeStockfish(app.app)
+  const bar = page.locator('#evaluation')
+  async function hidden(stage) {
+    assert.ok(await bar.isHidden(), stage)
+    assert.deepEqual([await barText(page), await bar.getAttribute('aria-label') ?? '', await bar.getAttribute('title') ?? ''], ['', '', ''], stage)
+    assert.match(await page.evaluate(() => window.coach.send({ kind: 'score', path: [] }).catch(error => error.message)), /Unavailable/)
+    assert.equal((await engines()).started, 0, stage)
+  }
+  for (const size of [[1366, 768], [940, 560]]) {
+    await resize(window, page, size)
+    if (size[0] === 1366) await page.locator('#sample').click()
+    await page.locator('#start').waitFor()
+    const surface = () => page.locator('#surface').boundingBox()
+    const before = await surface()
+    if (size[0] === 1366) await hidden('ready')
+    await page.locator('#start').click()
+    await page.locator('#ring').waitFor()
+    if (size[0] === 1366) await hidden('timed')
+    const { tap } = board({ page }, 'b')
+    await tap('f6', 'e4')
+    await page.locator('#calculate').waitFor()
+    await tap('c5', 'c4')
+    await page.locator('#scale button').last().click()
+    if (size[0] === 1366) await hidden('rating')
+    await page.locator('.stages .step').first().click()
+    await page.locator('#returnLive').waitFor()
+    if (size[0] === 1366) await hidden('looking back at Intuitive')
+    await page.locator('#returnLive').click()
+    await page.locator('#compare').click()
+    await page.locator('#rows button').nth(3).waitFor()
+    await bar.waitFor()
+    assert.deepEqual(await surface(), before, 'the board keeps its place and size')
+    const [box, board8, rail] = [await bar.boundingBox(), await surface(), await page.locator('#rail').boundingBox()]
+    assert.ok(box.x >= rail.x + rail.width && box.x + box.width < board8.x, 'the bar fits between the sidebar and the board')
+    assert.deepEqual([box.y, box.height], [board8.y, board8.height])
+    await shot(page, 'bar-' + size[0])
+    await page.locator('#retry').click()
+    await page.locator('#start').waitFor()
+    assert.ok(await bar.isHidden())
+    assert.equal(await barText(page), '')
+  }
+  await stopped()
+  await close()
+})
+
+for (const recorded of recordedGames.slice(0, 2)) {
+  playthrough('review', `the evaluation bar follows every step of the ${recorded.name} game`, { timeout: 60000 }, async t => {
+    const app = await openRecordedGame(t, recorded)
+    const { page, positions, count, close } = app
+    const { engines, stopped } = await installFakeStockfish(app.app)
+    const { side, ply, plies } = recorded
+    const { fen: root } = positions[ply - 1]
+    const own = side === 'w' ? 1 : -1
+    const saved = own * 3
+    const bar = page.locator('#evaluation')
+    await checkBar(page, '3.0')
+    assert.match(await bar.getAttribute('aria-label'), saved > 0 ? /\+3\.00/ : /-3\.00/)
+
+    // Records every frame, so a score that lingers for even one paint of the next position is caught.
+    await page.evaluate(() => {
+      globalThis.frames = new Set()
+      function look() {
+        const pieces = [...document.querySelectorAll('.pieces [data-square]')].map(el => el.dataset.square + el.dataset.piece).sort().join()
+        frames.add(pieces + ' ' + document.getElementById('guideCount').textContent + '|' + document.getElementById('evaluationScore').textContent)
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    await app.game()
+    await page.locator('#reset').click()
+    await checkBar(page, expectedBar(positions[0].fen))
+    const known = new Map([[root, '3.0'], [positions[ply].fen, '1.0']])
+    const wanted = at => known.get(positions[at].fen) ?? expectedBar(positions[at].fen)
+    for (let at = 1; at <= Math.min(plies, ply + 6); at++) {
+      await page.keyboard.press('ArrowRight')
+      await checkBar(page, wanted(at))
+      const filled = await bar.evaluate(el => el.dataset.leader)
+      const [unit, value] = madeUpScore(positions[at].fen).split(' ')
+      if (!known.has(positions[at].fen)) {
+        const white = Number(value) * (positions[at].fen.split(' ')[1] === 'w' ? 1 : -1)
+        assert.equal(filled, white > 0 ? 'w' : white < 0 ? 'b' : '', unit)
+      }
+    }
+    const { started } = await engines()
+    await page.keyboard.press('Home')
+    for (let at = 0; at < plies; at++) await page.keyboard.press('ArrowRight')
+    assert.equal(await count(), `${plies} / ${plies}`)
+    await checkBar(page, wanted(plies))
+    const after = await engines()
+    assert.deepEqual([after.started, after.most], [started, 1], 'quick stepping keeps one engine')
+    const frames = await page.evaluate(() => [...globalThis.frames])
+    const right = new Map(positions.map(({ fen }, at) => [`${piecesIn(fen).join()} ${at} / ${plies}`, wanted(at)]))
+    for (const frame of frames) {
+      const [position, text] = frame.split('|')
+      if (right.has(position)) assert.ok(['…', right.get(position)].includes(text), `${text} never belonged to ${position}`)
+    }
+
+    for (const row of [0, 1, 3]) {
+      await page.locator('#rows button').nth(row).click()
+      await page.locator('#guideCount', { hasText: '1 / 2' }).waitFor()
+      await checkBar(page, row === 3 ? '3.0' : '1.0')
+      await page.locator('#guideCount', { hasText: '2 / 2' }).waitFor()
+      const next = new Chess(root)
+      for (const move of await page.locator('#line button').evaluateAll(list => list.map(el => el.title.split(' ').at(-1)))) next.move(move)
+      await checkBar(page, expectedBar(next.fen()))
+    }
+    await page.getByRole('button', { name: 'Calculated', exact: true }).click()
+    await page.locator('#returnLive').waitFor()
+    await checkBar(page, '1.0')
+    await page.getByRole('button', { name: 'Back to review' }).click()
+
+    await app.game()
+    await page.locator('#ask').click()
+    await page.locator('#connect').waitFor()
+    await checkBar(page, '3.0')
+    assert.equal((await engines()).claude, 0, 'the bar never starts Claude')
+    await page.locator('#closeChat').click()
+
+    await app.app.evaluate(() => { globalThis.engines.broken = true })
+    await page.locator('#library').click()
+    await page.locator('#sample').click()
+    await page.locator('#start').waitFor()
+    assert.ok(await bar.isHidden())
+    await stopped()
+    await close()
+  })
+}
+
+playthrough('review', 'without Stockfish the bar keeps saved scores, admits what it lacks and scores tried moves in chat', { timeout: 60000 }, async t => {
+  const recorded = recordedGames[0]
+  const app = await openRecordedGame(t, recorded)
+  const { page, positions, close } = app
+  const home = recorded.ply - 1
+  await checkBar(page, '3.0')
+  await app.game()
+  await page.keyboard.press('ArrowRight')
+  await checkBar(page, '1.0')
+  await page.keyboard.press('ArrowRight')
+  await checkBar(page, '–')
+  assert.match(await page.locator('#evaluation').getAttribute('aria-label'), /No evaluation/)
+  await app.check(home + 2)
+  await page.keyboard.press('ArrowLeft')
+  await checkBar(page, '1.0')
+  await page.keyboard.press('ArrowLeft')
+
+  const { stopped } = await installFakeStockfish(app.app)
+  await page.evaluate(() => localStorage.setItem('afterthought.ask', JSON.stringify({ model: 'Opus', effort: 'Medium', connected: true })))
+  await page.reload()
+  await page.getByRole('button', { name: 'Back to drill' }).click()
+  await page.locator('#ask').click()
+  await page.locator('#message').waitFor()
+  const quiet = new Chess(positions[home].fen).moves({ verbose: true }).filter(move => !move.promotion)
+  const used = new Set(await page.evaluate(async () => (await window.drill.send({ kind: 'load' })).rows.map(row => row.uci)))
+  const tried = quiet.find(({ lan }) => !used.has(lan))
+  await board({ page }, recorded.side).tap(tried.from, tried.to)
+  await checkBar(page, expectedBar(tried.after))
+  await page.locator('#scoreDepth').waitFor()
+  await page.locator('#closeChat').click()
+  await checkBar(page, '3.0')
+  await page.locator('#library').click()
+  await page.locator('#sample').click()
+  await page.locator('#start').waitFor()
+  await stopped()
+  await close()
+})
+
+for (const scale of [1, 1.25, 1.5]) {
+  playthrough('drill', `no line shows between squares at ${scale * 100}% scaling`, { timeout: 60000 }, async t => {
+    const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-seams-')), undefined, scale)
+    const { window, page, close } = app
+    await window.evaluate((window, size) => window.setContentSize(...size), [1366, 768])
+    await page.locator('#sample').click()
+    await page.locator('#clockButton').click()
+    await page.locator('#times button').first().click()
+    await page.locator('#start').click()
+    await page.locator('#ring').waitFor()
+    await board({ page }, 'b').tap('f6', 'e4')
+    await page.locator('#calculate').waitFor()
+    await page.evaluate(() => {
+      const plain = new CSSStyleSheet()
+      plain.replaceSync('#pieces, #board i { visibility: hidden }')
+      document.adoptedStyleSheets = [plain]
+    })
+    // Marks cover a run of squares, because their edges can open a line of their own.
+    for (const square of ['a1', 'b1', 'b2', 'c3', 'd3', 'e4', 'e5', 'h8']) await board({ page }, 'b').ink(square)
+    const themes = await page.locator('#swatches button').count()
+    const lines = []
+    for (const [i, size] of [280, 283, 301, 334, 349, 377, 418, 437, 455, 482, 499, 521, 540, 563, 576, 577, 578, 579, 580, 583].entries()) {
+      const box = await page.evaluate(async ([size, theme]) => {
+        document.body.style.setProperty('--preferred', size + 'px')
+        document.querySelectorAll('#swatches button')[theme].click()
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        const { x, y, width } = document.getElementById('surface').getBoundingClientRect()
+        return [x, y, width].map(n => n * devicePixelRatio)
+      }, [size, i % themes])
+      lines.push(...await window.evaluate(findLines, { box, size }))
+    }
+    assert.deepEqual(lines, [])
+    await close()
+  })
+}
+
+// Every pixel near an edge must have the exact color of one of the two squares that meet there.
+async function findLines(window, { box: [x, y, width], size }) {
+  const image = await window.webContents.capturePage()
+  const pixels = image.toBitmap()
+  const stride = Math.round(Math.sqrt(pixels.length / 4 * image.getAspectRatio()))
+  const square = width / 8
+  const lines = []
+  for (const down of [true, false]) for (let lane = 0; lane < 8; lane++) for (let edge = 1; edge < 8; edge++) {
+    const across = Math.round((down ? x : y) + (lane + .3) * square)
+    const along = Math.round((down ? y : x) + edge * square)
+    const read = d => pixels.readUInt32LE(4 * (down ? (along + d) * stride + across : across * stride + along + d))
+    const [before, after] = [read(-Math.round(square / 3)), read(Math.round(square / 3))]
+    const near = [-3, -2, -1, 0, 1, 2, 3].map(read)
+    const turn = near.indexOf(after)
+    if (before === after || turn < 1 || near.some((color, i) => color !== (i < turn ? before : after))) {
+      lines.push([size, down ? 'row' : 'column', lane, edge, near.map(color => color.toString(16)).join(' ')])
+    }
+  }
+  return lines
+}
 
 async function checkClockRoom(page) {
   const boxes = {}

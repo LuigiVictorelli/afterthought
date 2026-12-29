@@ -567,7 +567,7 @@ test('an attempt already in a version 5 library gains the whole game only once i
   assert.deepEqual(played.record.steps.map(step => step.san), ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'])
   assert.equal(played.record.steps[1].fen, fen)
   assert.deepEqual(played.record.clocks, [
-    ['30:00', '30:00'], ['29:58.5', '30:00'], ['29:58.5', '29:51'], ['29:40', '29:51'], ['29:40', null], ['29:12', null]
+    ['30:00', '30:00'], ['29:58', '30:00'], ['29:58', '29:51'], ['29:40', '29:51'], ['29:40', null], ['29:12', null]
   ].map(([w, b]) => ({ w, b })))
 })
 

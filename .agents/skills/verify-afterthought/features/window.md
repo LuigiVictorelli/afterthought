@@ -45,6 +45,14 @@ With Stockfish, the test also closes the window mid-scan and mid-clock, then res
 
 The tests step through four made-up games in both directions. They cover both colors, an increment with a missing time, and a game without clocks. They compare every square and both clocks with a separate reading of the PGN. Check that **Game** never plays by itself, that the board stays in place when clocks appear, and that other lines hide the clocks. A chat test opens chat before, inside and beyond its 48 half-moves and checks that closing it restores the exact move and marks. Inspect the `game-*` captures.
 
+## Evaluation bar
+
+The tests replace Stockfish with a small script that gives each position its own made-up score. They check that nothing about the evaluation shows before Compare finishes, that the board does not move, and that the bar matches every step of two games. They record every frame, so a score that stays for one frame of the next position fails. They also check quick stepping with one process, no process left after the review, a missing engine, and a move tried in chat. Inspect the `bar-*` captures.
+
+## Squares
+
+The test captures the board at 100%, 125% and 150% scaling in all four themes and at 20 sizes, with some squares marked. Every pixel within three pixels of an edge must have the exact color of one of its two squares.
+
 ## Board arrows
 
 The test compares window pixels. A right-drag must change nothing on the board until release, and the arrow's body must stay inside its head in every direction.
