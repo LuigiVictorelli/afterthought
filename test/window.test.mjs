@@ -2149,7 +2149,9 @@ playthrough('review', 'a draw by repetition stays with the moves that made it, a
 
 for (const scale of [1, 1.25, 1.5]) {
   playthrough('drill', `the arrow keys resize the board by the same step both ways at ${scale * 100}% scaling`, async t => {
-    const { page, close } = await launch(t, await mkdtemp(join(profiles, 'afterthought-keys-')), undefined, scale)
+    const { window, page, close } = await launch(t, await mkdtemp(join(profiles, 'afterthought-keys-')), undefined, scale)
+    await window.evaluate(window => window.setContentSize(1366, 768))
+    await page.waitForFunction(() => innerWidth > 1300)
     await page.locator('#sample').click()
     await page.locator('#start').waitFor()
     const width = async () => Math.round((await page.locator('#surface').boundingBox()).width * scale)
