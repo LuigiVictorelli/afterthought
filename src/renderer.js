@@ -202,7 +202,7 @@ function mark(square, type = '', parent = $('board')) {
 }
 function highlight() {
   for (const el of $('board').querySelectorAll('.mark')) el.remove()
-  const path = shown?.uci ?? (phase === 'waiting' ? null : attempt?.last)
+  const path = shown ? shown.uci : phase === 'waiting' ? null : attempt?.last
   if (path) {
     mark(path.slice(0, 2), shown ? '' : 'last')
     mark(path.slice(2, 4), shown ? '' : 'last')
@@ -214,16 +214,24 @@ function highlight() {
     }
   }
 }
-function place(move) {
+function showClocks(clocks) {
+  for (const [id, time] of [['theirClock', clocks?.[side === COLOR.white ? COLOR.black : COLOR.white]], ['yourClock', clocks?.[side]]]) {
+    $(id).hidden = !time
+    $(id).textContent = time ?? ''
+  }
+}
+// Every new position passes through here, so clocks stay only while a draw supplies them.
+function place(move, clocks) {
   clearAnnotations()
+  showClocks(clocks)
   draw(move?.fen ?? root)
   shown = move
   selected = null
   highlight()
 }
-function show(move, dropped) {
+function show(move, dropped, clocks) {
   const before = board.state.position.clone()
-  place(move)
+  place(move, clocks)
   const changed = squares.filter(square => before.getPiece(square) !== board.getPiece(square))
   for (const square of changed) {
     const piece = board.getPiece(square)
@@ -579,15 +587,15 @@ function showLive() {
 for (const [i, step] of steps.entries()) step.onclick = () => openStage(i)
 $('returnLive').onclick = showLive
 
-function drawPly(step, number, animated, dropped) {
+function drawPly(step, number, animated, dropped, clocks) {
   const game = new Chess(step?.fen ?? root)
   const next = game.turn()
-  if (animated) show(step, dropped)
-  else place(step)
+  if (animated) show(step, dropped, clocks)
+  else place(step, clocks)
   $('turn').classList.toggle('white', next === COLOR.white)
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate'
     : game.isInsufficientMaterial() ? 'Draw' : sideName(next) + ' to move'
-  $('tempo').textContent = step ? `${number} ${step.san}` : 'Starting position'
+  $('tempo').textContent = step?.san ? `${number} ${step.san}` : 'Starting position'
 }
 
 const longDate = date => new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
@@ -682,6 +690,7 @@ function enter(state) {
   resetChat()
   release()
   closePlayer()
+  showClocks()
   attempt = state.kind === 'none' ? null : state
   $('resume').hidden = !attempt
   phase = state.kind

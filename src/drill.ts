@@ -78,9 +78,9 @@ export function present(state: Attempt, { fen: root, side, last, moves }: Positi
     }
     case 'pending':
     case 'review': {
-      const { choices, played: { uci, date, speed } } = state
+      const { choices, played: { uci, date, speed, record } } = state
       const { confidence, note } = choices
-      const shown = { side, root, last, confidence, note, date, speed }
+      const shown = { side, root, last, confidence, note, date, speed, ...record && { record } }
       return state.kind === 'pending'
         ? { kind: 'failed' as const, ...shown, ...failedRows(root, choices, uci) }
         : { kind: state.kind, ...shown, ...reviewRows(root, side, choices, uci, state.analysis) }

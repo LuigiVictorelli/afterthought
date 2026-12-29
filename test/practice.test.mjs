@@ -9,6 +9,7 @@ import { Chess } from 'chess.js'
 import { openLibrary } from '../build/library.js'
 import { readGame } from '../build/pgn.js'
 import { parsePractice, speedFor, verdict, winningChance } from '../build/practice.js'
+import { replay } from '../build/position.js'
 import { reviewRows } from '../build/review.js'
 import { weigh } from '../build/engine.js'
 import { createPractice, scanGame } from '../build/selector.js'
@@ -305,12 +306,28 @@ test('merging into a linked row preserves prior scans, claims and attempts', asy
   assert.equal(library.db.count(), 1)
   library.reopen()
   const saved = library.store.unanalyzed()
-  assert.deepEqual([saved.fen, saved.first, saved.finished.played], [fen, played.uci, { uci: played.uci, history: 'e2e4', date: '2024-02-29', speed: 'rapid' }])
+  assert.deepEqual([saved.fen, saved.first, saved.finished.played], [fen, played.uci, { uci: played.uci, history: 'e2e4', date: '2024-02-29', speed: 'rapid', record: wholeGame(1) }])
   assert.equal(library.store.pending({}).sides, 3)
   await scan(library.store)
   const next = library.store.claim({})
   assert.equal(next.gameId, 1)
   assert.ok(next.ply > ply + 2)
+})
+
+for (const [kind, line] of [['no', '1. e4 e5 2. Nf3 Nc6'], ['some', '1. e4 {[%clk 0:29:58]} e5 2. Nf3 {[%clk 0:29:40]} Nc6']]) test(`merging into a linked row with ${kind} clocks keeps the times of the other copy`, async t => {
+  const library = reopenable(t)
+  const timed = '1. e4 {[%clk 0:29:58]} e5 {[%clk 0:29:51]} 2. Nf3 {[%clk 0:29:40]} Nc6 {[%clk 0:29:30]}'
+  library.db.add('pgn', game({ date: '?', line }))
+  library.db.add('pgn', game({ site: '?', line: timed }))
+  await scan(library.store, ranking([1], line), { from: rapid.from })
+  const { fen } = library.store.claim({})
+  startAndCompare(library.store, { fen })
+  const clocks = () => library.store.attempt({ action: 'find', fen }, '2026-01-01').finished.played.record.clocks
+  const before = clocks()
+  assert.deepEqual(before.at(-1), { w: '29:40', b: '29:30' })
+  library.db.transaction(() => library.db.add('pgn', game({ line })))
+  assert.equal(library.db.count(), 1)
+  assert.deepEqual(clocks().slice(2), before.slice(2))
 })
 
 test('a missing engine leaves work available to retry and stop cancels an in-flight start', async t => {
@@ -489,6 +506,8 @@ function reopenable(t) {
 }
 const analysis = [{ uci: 'e2e4', score: { unit: 'cp', value: 30 }, line: ['e2e4'] }]
 
+const wholeGame = ply => ({ ply, steps: replay(undefined, moves.replace(/\d+\. /g, '').split(' ')), clocks: [] })
+
 test('one attempt resumes, finishes and keeps its result across restarts', async t => {
   const library = reopenable(t)
   const act = (command, today = '2026-01-01') => library.store.attempt(command, today)
@@ -508,7 +527,7 @@ test('one attempt resumes, finishes and keeps its result across restarts', async
   assert.deepEqual(library.store.unfinished({}), { ...fresh, started: true, first: 'd2d4', second: 'g1f3', note: 'Plan' })
   assert.deepEqual(library.store.facets('2026-01-01').drafts.map(row => ({ ...row })), [{ month: '2024-02', speed: 'rapid' }])
 
-  const finished = { played: { uci: 'e2e4', history: '', date: '2024-02-29', speed: 'rapid' }, analysis: null }
+  const finished = { played: { uci: 'e2e4', history: '', date: '2024-02-29', speed: 'rapid', record: wholeGame(0) }, analysis: null }
   assert.deepEqual(act({ action: 'compare', ...choices }).finished, finished)
   library.reopen()
   assert.equal(library.store.unfinished({}), null)
@@ -527,6 +546,29 @@ test('one attempt resumes, finishes and keeps its result across restarts', async
   assert.equal(act({ action: 'latest' }).fen, next.fen, 'the newest position reopens first')
   assert.ok(next.fen.includes(' ' + next.side + ' '))
   assert.equal(act({ action: 'latest' }).last, 'g1f3')
+})
+
+test('an attempt already in a version 5 library gains the whole game only once it is finished', async t => {
+  const library = reopenable(t)
+  const line = '1. e4 {[%clk 0:29:58.5]} e5 {[%clk 0:29:51]} 2. Nf3 {[%clk 0:29:40]} (2. f4 {[%clk 0:00:01]}) Nc6 3. Bc4 {[%clk 0:29:12]}'
+  library.db.add('pgn', game({ line, clock: '1800+5' }))
+  await scan(library.store, ranking([1], line))
+  const { fen, ply } = library.store.claim({})
+  assert.equal(ply, 3)
+  const saved = () => library.store.attempt({ action: 'find', fen }, '2026-01-01')
+  library.reopen("UPDATE attempt SET stage = 'locked', first = 'a2a3', second = 'g1f3', confidence = 50")
+  assert.equal(saved().finished, null)
+  assert.doesNotMatch(JSON.stringify(saved()), /Nf3|29:/, 'the real move stays private until Compare')
+  library.reopen("PRAGMA user_version = 5; UPDATE attempt SET finished = '2026-01-01'")
+  const { played } = saved().finished
+  assert.equal(played.uci, 'g1f3')
+  assert.equal(played.history, 'e2e4 e7e5')
+  assert.equal(played.record.ply, 2)
+  assert.deepEqual(played.record.steps.map(step => step.san), ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4'])
+  assert.equal(played.record.steps[1].fen, fen)
+  assert.deepEqual(played.record.clocks, [
+    ['30:00', '30:00'], ['29:58.5', '30:00'], ['29:58.5', '29:51'], ['29:40', '29:51'], ['29:40', null], ['29:12', null]
+  ].map(([w, b]) => ({ w, b })))
 })
 
 test('a lone interrupted position needs an explicit replay and never records a miss', async t => {

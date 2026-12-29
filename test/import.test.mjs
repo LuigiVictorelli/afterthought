@@ -11,7 +11,7 @@ import { Chess } from 'chess.js'
 import { parseRequest } from '../build/import.js'
 import { createImporter, isLocalFile } from '../build/importer.js'
 import { openLibrary } from '../build/library.js'
-import { MainlineCache, readLines, splitGames } from '../build/pgn.js'
+import { MainlineCache, readClocks, readLines, splitGames } from '../build/pgn.js'
 
 const mate = '1. f3 e5 2. g4 Qh4#'
 function pgn(tags = {}, movetext = mate + ' 0-1') {
@@ -356,6 +356,55 @@ test('UCI exports deduplicate against SAN and require exact promotions and resul
   ])
 })
 
+test('recorded clocks follow the mainline and are never guessed', () => {
+  const read = (movetext, timeControl = '600', tags = {}, id = 'chesscom:live:1') =>
+    readClocks('pgn', id, [pgn(tags, movetext + ' 0-1')], timeControl).map(({ w, b }) => [w, b])
+  const clk = (...times) => ['f3', 'e5', 'g4', 'Qh4#'].map((san, i) => san + (times[i] ? ` {[%clk ${times[i]}]}` : '')).join(' ')
+  assert.deepEqual(read(clk('0:09:58.9', '0:10:00', '0:00:05.3', '1:05:00')),
+    [['10:00', '10:00'], ['9:58.9', '10:00'], ['9:58.9', '10:00'], ['0:05.3', '10:00'], ['0:05.3', '1:05:00']])
+  assert.deepEqual(read(clk('00:59.0', '90:00', '0:00:00', '12:00:01'), '5400').slice(1),
+    [['0:59.0', '1:30:00'], ['0:59.0', '90:00'], ['0:00', '90:00'], ['0:00', '12:00:01']])
+
+  assert.deepEqual(read(mate), [])
+  assert.deepEqual(read(clk('0:09:50', '0:09:40', '', '0:09:20')).slice(2),
+    [['9:50', '9:40'], [null, '9:40'], [null, '9:20']], 'an older time never covers a gap')
+
+  const varied = '{[%clk 0:00:01]} 1. f3 {[%eval 0.1] [%clk 0:09:50] [%clk 0:00:02]} (1. e4 {[%clk 0:00:03]} e5 {[%clk 0:00:04]}) '
+    + 'e5 (1... d5 {[%clk 0:00:05]}) {[%clk 0:09:40]} 2. g4 $4 (2. d4 {[%clk 0:00:06]}) Qh4# ; [%clk 0:09:30]\n'
+  assert.deepEqual(read(varied), [['10:00', '10:00'], ['9:50', '10:00'], ['9:50', '9:40'], [null, '9:40'], [null, '9:30']])
+  assert.deepEqual(readClocks('pgn', '', [pgn({}, mate + ' 0-1 {[%clk 0:00:09]}')], '600'), [], 'a clock after the result belongs to no move')
+  for (const junk of ['junk', '10', '0:60:00', '0:9:5', '-0:09:00', '0:09:00.', '0:09:00,5', '1:0:09:00:00', '<b>0:09:00</b>', '0:09:00 x']) {
+    assert.deepEqual(read(clk(junk)), [], junk)
+  }
+
+  const start = (timeControl, ...times) => read(clk(...times), timeControl)[0]
+  assert.deepEqual(start('180+2', '0:03:01.9', '0:02:59'), ['3:00', '3:00'])
+  assert.deepEqual(start('5400+30', '1:30:20', '1:29:59'), ['1:30:00', '1:30:00'])
+  for (const unclear of [null, '?', '-', '0', '0+5', '1/86400', '40/7200:3600', '180+', 'x180', '180.5']) {
+    assert.deepEqual(start(unclear, '0:03:01', '0:03:00'), [null, null], String(unclear))
+  }
+
+  assert.deepEqual(read(clk('1:30:20', '1:29:59'), '90+30').slice(0, 3),
+    [[null, null], ['1:30:20', null], ['1:30:20', '1:29:59']], 'a time control in minutes is not a start in seconds')
+  assert.deepEqual(start('90+30', '', '', '1:30:20', '1:30:25'), [null, null], 'a start needs a first clock')
+  assert.deepEqual(start('600', '0:09:50'), ['10:00', null])
+
+  for (const Site of ['Chess.com', 'https://www.chess.com/', 'HTTPS://WWW.Chess.com:443/game', 'chess.com.']) {
+    assert.deepEqual(read(clk('0:04:58', '0:02:20'), '300+3', { Site }, '')[0], ['5:00', '5:00'], Site)
+  }
+  for (const Site of ['London ENG', 'https://chess.com.example/', 'https://example.com/chess.com', 'notchess.com', '/chess.com/game/live/7', '']) {
+    assert.deepEqual(read(clk('0:04:58', '0:02:20'), '300+3', { Site }, '')[0], [null, null], Site)
+  }
+
+  const site = { Site: 'https://lichess.org/AAAAAAAA' }
+  for (const [tags, id] of [[site, ''], [{ Site: '?', Link: 'https://Lichess.org:443/AAAAAAAA' }, ''], [{ Site: '?' }, ''], [{ Site: 'lichess.org' }, ''], [{ Site: '?' }, 'lichess:AAAAAAAA']]) {
+    assert.deepEqual(read(clk('0:05:00', '0:02:30', '0:05:01', '0:02:20'), '300+3', tags, id),
+      [['5:00', null], ['5:00', null], ['5:00', '2:30'], ['5:01', '2:30'], ['5:01', '2:20']], 'Black went berserk')
+    assert.deepEqual(read(clk('0:05:00', '0:04:59'), '300+3', tags, id)[0], ['5:00', null], 'only Chess.com runs the clock on a first move')
+  }
+  assert.deepEqual(read(clk('0:05:00'), '300', site, '')[0], ['5:00', null])
+})
+
 test('a promotion is saved only as the piece the file names', async t => {
   const game = (move, i) => pgn({ White: move, Round: i }, `1. d4 e5 2. dxe5 d6 3. exd6 a6 4. dxc7 h6 5. ${move} Rxb8 0-1`)
   const named = {
@@ -535,7 +584,7 @@ test('Lichess streams one bounded record at a time and reports damage', async t 
     const { run } = await open(t, dir, { fetch: site.fetch }).run({ kind: 'lichess', username: 'Ada_1' })
     assert.deepEqual([run.state, run.units[0].state, run.imported, reasons(run.skipped)], [state, unit, imported, skipped])
     assert.deepEqual(readTable(dir).map(({ user_sides }) => user_sides), [1, 2].slice(0, imported))
-    assert.deepEqual(site.urls(), ['/api/games/user/Ada_1?pgnInJson=true&ongoing=false&finished=true'])
+    assert.deepEqual(site.urls(), ['/api/games/user/Ada_1?pgnInJson=true&ongoing=false&finished=true&clocks=true'])
     assert.equal(site.requests[0].headers.accept, 'application/x-ndjson')
   }
   const html = await provider(t, ({ response }) => response.writeHead(200, { 'Content-Type': 'text/html' }).end('<p>\n<p>'))

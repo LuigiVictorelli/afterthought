@@ -47,9 +47,13 @@ Afterthought is not affiliated with or endorsed by Chess.com or Lichess.
 6. Choose **Compare**. The app saves your choices before Stockfish evaluates them. It keeps looking for more positions while you review.
 7. Choose **Next position** when you are ready for the clock to start again.
 
-Review opens on the starting position and waits. Select any row to play that line once. Pause it, or use the left and right arrow keys to step through it. **Home** returns to the starting position. **End** shows the last move.
+Review opens on the starting position and waits. Select **Intuitive**, **Calculated** or **Best** to play that line once. Pause it, or use the left and right arrow keys to step through it. **Home** returns to the starting position. **End** shows the last move.
 
-**Game** is the move you played in the imported game. **Best** is Stockfish's top choice. The scores favor White when positive and Black when negative. **Good** means the move lost less than five percentage points of winning chances compared with the best move. If you can checkmate in one move, any move that leaves the game going counts as a **Mistake**, even if you still have a winning position.
+**Game** steps through the game you really played. It opens on the practice position and never plays by itself. Step forward to see your real move, then go on to the last move. **Home** goes to the start of the game. Select **Game** again to return to the practice position.
+
+While **Game** is open, both clocks show the time each player had left, with your opponent above the board and you below. The times come from the imported game. If it has no time for a position, no clock appears. Lichess games imported by username before clocks were added have none, and importing them again does not add them.
+
+**Best** is Stockfish's top choice. The scores favor White when positive and Black when negative. **Good** means the move lost less than five percentage points of winning chances compared with the best move. If you can checkmate in one move, any move that leaves the game going counts as a **Mistake**, even if you still have a winning position.
 
 If the selection runs out, widen the dates or select another time control. If Stockfish is missing, follow the setup steps above. Your games stay on this computer.
 

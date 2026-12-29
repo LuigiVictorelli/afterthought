@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { Chess, DEFAULT_POSITION } from 'chess.js'
 import { accountPattern, isPlaceholder, normalName, type Skip } from './import'
-import { speedFor } from './practice'
+import { speedFor, type Clocks } from './practice'
 
 export const userSides = { white: 1, black: 2, both: 3 } as const
 type Sides = typeof userSides[keyof typeof userSides]
@@ -231,14 +231,20 @@ function readTags(pgn: string) {
   return { tags, names, movetext: rest }
 }
 
-function readMainline(movetext: string): { moves: string[]; marker: string | null } | null {
+const clockTag = /\[%clk\s+(\d+(?::[0-5]\d){1,2}(?:\.\d+)?)\s*\]/
+
+function readMainline(movetext: string): { moves: string[]; clocks: (string | null)[]; marker: string | null } | null {
   const moves: string[] = []
+  const clocks: (string | null)[] = []
   let marker: string | null = null
   let depth = 0
   const text = movetext.replace(/(?<![\w-])((?:[a-h][2-7]?[x-]?)?[a-h][18])=?\(([QRBN])\)/g, '$1=$2')
   for (const match of text.matchAll(/\{[^}]*(?:\}|$)|;[^\r\n]*|\$\d*|[()]|[^\s(){};$]+/g)) {
     const [token] = match
-    if (/^[{;$]/.test(token)) continue
+    if (/^[{;$]/.test(token)) {
+      if (moves.length && !depth && !marker) clocks[moves.length - 1] ??= clockTag.exec(token)?.[1] ?? null
+      continue
+    }
     if (token === '(') depth++
     else if (token === ')') {
       if (--depth < 0) return null
@@ -253,9 +259,47 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
       if (!move) continue
       if (!/^[A-Za-z0][\w=-]*$/.test(move)) return null
       moves.push(move === '0-0' ? 'O-O' : move === '0-0-0' ? 'O-O-O' : move)
+      clocks.push(null)
     }
   }
-  return { moves, marker }
+  return { moves, clocks, marker }
+}
+
+const trimClock = (text: string) => text.replace(/^0+:(?=\d+:)/, '').replace(/^0+(?=\d)/, '')
+const toSeconds = (text: string) => text.split(':').reduce((sum, part) => 60 * sum + Number(part), 0)
+const fromSeconds = (seconds: number) =>
+  [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':')
+
+const chesscomSite = /^(?:https?:\/\/)?(?:www\.)?chess\.com\.?(?::\d+)?(?:[/?#]|$)/i
+
+// A clock before the first move comes from the time control, so it shows only if that side's first recorded clock agrees with it.
+function startingClocks(chesscom: boolean, timeControl: string | null, firsts: (string | null | undefined)[]) {
+  const [, base = 0, increment = 0] = timeControl?.match(/^(\d{1,6})(?:\+(\d+))?$/)?.map(Number) ?? []
+  const seconds = firsts.map(clock => clock ? toSeconds(clock) : null)
+  // Some files give minutes, which would read as a far shorter time.
+  if (!base || seconds.some(first => first !== null && first > base + increment)) return [null, null]
+  // Lichess halves a berserk clock without saying so, but its clocks do not run on a first move. Unless the game is known
+  // to be from Chess.com, only a first clock that still equals the base confirms the start.
+  return seconds.map(first => first === base || (first !== null && chesscom) ? trimClock(fromSeconds(base)) : null)
+}
+
+// Index p holds what each side had left after p half-moves. Later copies of the game fill times the first one lacks.
+export function readClocks(source: string, id: string, copies: string[], timeControl: string | null): Clocks[] {
+  const recorded: (string | null)[] = []
+  for (const pgn of copies) {
+    const movetext = readTags(pgn)?.movetext
+    const found = movetext === undefined ? undefined : readMainline(movetext)?.clocks
+    for (const [i, text] of found?.entries() ?? []) recorded[i] ??= text
+  }
+  if (!recorded.some(Boolean)) return []
+  const chesscom = id ? id.startsWith('chesscom:')
+    : source === 'chesscom' || chesscomSite.test(readTags(copies[0] ?? '')?.tags.get('site') ?? '')
+  const [w = null, b = null] = startingClocks(chesscom, timeControl, [recorded[0], recorded[1]])
+  const clocks = [{ w, b }]
+  for (const [i, text] of recorded.entries()) {
+    clocks.push({ ...clocks[i]!, [i % 2 ? 'b' : 'w']: text && trimClock(text) })
+  }
+  return clocks
 }
 
 const canonicalSan = /^(?:O-O(?:-O)?|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8])$/
