@@ -105,7 +105,6 @@ export function showPrompts() {
   // Nothing changes under the pointer or the keyboard focus. The list catches up when the player leaves it.
   if (!work && box.matches(':is(:hover, :focus-within)')) return
   shownPrompts = prompts.join()
-  box.onmouseleave = box.onfocusout = () => setTimeout(showPrompts)
   box.hidden = !prompts.length
   box.innerHTML = '<div class="label">About the practice position</div>' + prompts.map(question =>
     `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')
@@ -135,6 +134,7 @@ function conversation() {
   }
   for (const el of stream.querySelectorAll('[data-retry]')) el.onclick = () => retry(history[el.dataset.retry])
   shownPrompts = null
+  for (const left of ['mouseleave', 'focusout']) $('prompts').addEventListener(left, () => setTimeout(showPrompts))
   showPrompts()
   showMove()
   $('modelEffort').disabled = !!work
@@ -165,8 +165,8 @@ async function ask(question, at = board.standing(), about = aboutHere()) {
     const { answer, ply, lines } = reply
     Object.assign(turn, { answer, ply, lines })
     conversation()
-    // The player may have picked up a piece, moved on or started to type while Claude worked.
-    if (lines.length && board.touches() === before) board.playAnswer({ ply, line: lines[0], asked: at })
+    // A draft is about the position on the board. The player may also have picked up a piece or moved on while Claude worked.
+    if (lines.length && !chat.draft && board.touches() === before) board.playAnswer({ ply, line: lines[0], asked: at })
     return
   }
   turn.reason = reply.reason in problems ? reply.reason : 'failed'
