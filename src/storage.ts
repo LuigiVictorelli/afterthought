@@ -20,8 +20,8 @@ function readScore(text: string): Score {
 function readAnalysis(text: string): Evaluation[] {
   const rows: unknown = JSON.parse(text)
   if (!Array.isArray(rows) || !rows.length) throw Error('Missing analysis')
-  return rows.map(({ uci, score, line }) => ({
-    uci, score: readScore(score), line: replay(sample.fen, line.split(' ')).map(move => move.uci)
+  return rows.map(({ uci, score, line, depth }) => ({
+    uci, score: readScore(score), line: replay(sample.fen, line.split(' ')).map(move => move.uci), ...depth && { depth }
   }))
 }
 
@@ -49,8 +49,8 @@ export function openStore(file: string) {
         .run(sample.fen, first?.uci ?? null, second.uci, confidence, note)
     },
     complete(analysis: Evaluation[]) {
-      const rows = analysis.map(({ uci, score, line }) => ({
-        uci, score: writeScore(score), line: replay(sample.fen, line).map(move => move.san).join(' ')
+      const rows = analysis.map(({ uci, score, line, depth }) => ({
+        uci, score: writeScore(score), line: replay(sample.fen, line).map(move => move.san).join(' '), depth
       }))
       db.prepare('UPDATE attempt SET analysis = ? WHERE root = ?').run(JSON.stringify(rows), sample.fen)
     },

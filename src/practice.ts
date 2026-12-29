@@ -23,7 +23,8 @@ export type Decision = PickPosition | 'decided' | 'forced' | 'sameBand' | 'routi
 
 // Positive scores favor the person moving.
 export type Score = { unit: 'cp' | 'mate'; value: number }
-export type Evaluation = { uci: string; score: Score; line: string[] }
+// Results saved before Stockfish kept improving them have no depth.
+export type Evaluation = { uci: string; score: Score; line: string[]; depth?: number }
 export type Clocks = { w: string | null; b: string | null }
 export type MoveTime = { text: string; ms: number }
 export type GameRecord = {
