@@ -3134,26 +3134,22 @@ playthrough('practice', 'practice supplies unique decisions across shutdown and 
 
   const boards = []
   await withEngine(t, async () => {
-    let interrupted, claims
-    // Once the mistakes run out, a well-played move can stay in the pool. Only a mistake must come back.
-    do {
-      const { page, close } = await launch(t, profile)
-      const begin = performance.now()
-      assert.equal((await start(page)).games, games.length)
-      let reply
-      while ((reply = await send(page, { kind: 'next' })).kind !== 'pick') {
-        assert.equal(reply.state, 'scanning')
-        await pause()
-      }
-      t.diagnostic(`First pick in ${Math.round(performance.now() - begin)} ms including engine startup`)
-      assert.deepEqual(Object.keys(await drill(page, { kind: 'accept' })), ['kind', 'side', 'sample'])
-      interrupted = await drill(page, { kind: 'start', seconds: 5 })
-      assert.equal(interrupted.kind, 'timed')
-      assert.ok((await send(page, { kind: 'status' })).completed < games.length)
-      await close()
-      claims = query(profile, 'SELECT outcome FROM claimed')
-      assert.equal(claims.length, 1, 'a position left on the clock goes back to the pool')
-    } while (claims[0].outcome !== 'mistake')
+    // Without a high draw, the first pick could be a well-played move, which can stay in the pool. A mistake must come back.
+    const first = await launch(t, profile, 'Math.random = () => 0.99')
+    const begin = performance.now()
+    assert.equal((await start(first.page)).games, games.length)
+    let reply
+    while ((reply = await send(first.page, { kind: 'next' })).kind !== 'pick') {
+      assert.equal(reply.state, 'scanning')
+      await pause()
+    }
+    t.diagnostic(`First pick in ${Math.round(performance.now() - begin)} ms including engine startup`)
+    assert.deepEqual(Object.keys(await drill(first.page, { kind: 'accept' })), ['kind', 'side', 'sample'])
+    const interrupted = await drill(first.page, { kind: 'start', seconds: 5 })
+    assert.equal(interrupted.kind, 'timed')
+    assert.ok((await send(first.page, { kind: 'status' })).completed < games.length)
+    await first.close()
+    assert.deepEqual(query(profile, 'SELECT outcome FROM claimed'), [{ outcome: 'mistake' }])
     const saved = snapshot()
     assert.ok(saved.length > 0)
     const { page, close } = await launch(t, profile)

@@ -615,7 +615,10 @@ test('an interrupted well-played move waits for two mistakes, then comes back on
   assert.equal(claim(), good)
   startAndCompare(library.store, { fen: good })
   library.store.attempt({ action: 'complete', fen: good, analysis }, '2026-01-01')
-  assert.equal(claim(), undefined)
+  const practice = createPractice(library.store, 'missing.exe')
+  practice.request(start({}))
+  assert.equal((await settle(practice)).state, 'done')
+  assert.equal(practice.request({ kind: 'next' }).kind, 'status')
 })
 
 test('clearing progress is all or nothing and keeps games, checks and runs', async t => {
