@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 
 // Every sound is synthesized here: a contact burst and the decaying resonances of a struck block of wood.
-// Run `node scripts/sounds.mjs` to write the files again and print their measurements.
+// Run `node scripts/sounds.mjs` to write the files again.
 const rate = 48000
 export const names = ['move', 'capture', 'castle', 'check']
 const file = name => new URL(`../src/sounds/${name}.wav`, import.meta.url)

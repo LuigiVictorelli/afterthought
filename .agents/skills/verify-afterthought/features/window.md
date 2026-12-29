@@ -55,7 +55,7 @@ The test compares window pixels. A right-drag must change nothing on the board u
 
 ## Progress bars
 
-The test holds the import, search and Compare bars on screen with fake replies. It reads each name from Chromium's accessibility tree and checks contrast in a light and a dark forced-colors palette. Inspect the `forced-*` captures. While Compare waits, the controls around its bar must stay locked.
+The test holds the import, search and Compare bars on screen with fake replies. It reads each name from Chromium's accessibility tree and checks contrast in a light and a dark forced-colors palette. Inspect the `forced-*` captures. While Compare waits, every control around its bar except mute must stay locked.
 
 ## Gotchas
 

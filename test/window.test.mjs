@@ -1386,7 +1386,8 @@ async function finishAndClear(app) {
     await scrub(.9)
     await page.mouse.down()
     await page.locator('#compare').press('Enter')
-    assert.ok(await page.locator('header').evaluate(el => el.inert), 'Nothing else opens while Compare waits for the draft')
+    assert.deepEqual(await page.locator('header button').evaluateAll(all => all.filter(el => !el.closest('[inert]')).map(el => el.id)), ['mute'],
+      'Nothing else opens while Compare waits for the draft')
     await scrub(.1)
     assert.equal(await text('percent'), '100%')
   } finally {
@@ -2047,7 +2048,7 @@ async function checkHeader(page, name) {
     return { id: el.id || el.className, left, right: left + (el.matches('.title') ? Math.max(width, el.scrollWidth) : width) }
   }))
   const [header, ...parts] = boxes
-  assert.ok(parts.some(({ id }) => id === 'mute'), `${name} shows the mute button`)
+  for (const part of ['mute', 'completed']) assert.ok(parts.some(({ id }) => id === part), `${name} shows ${part}`)
   for (const [i, { id, left, right }] of parts.entries()) {
     assert.ok(right <= header.right && left >= (parts[i - 1]?.right ?? header.left), `${name}: ${id} fits in the header`)
   }
@@ -2078,13 +2079,21 @@ playthrough('practice', 'the mute button fits, silences everything and is rememb
   await resize(window, page, sizes.laptop)
   await checkHeader(page, 'laptop-timed')
   const { tap } = board({ page }, 'b')
-  await page.getByRole('button', { name: 'Mute sounds', exact: true }).click()
   await tap('f6', 'e4')
+  await page.locator('.pieces [data-piece="bn"][data-square="e4"]').waitFor()
+  await page.getByRole('button', { name: 'Mute sounds', exact: true }).click()
+  assert.ok(await page.locator('#calculate').isHidden(), 'mute works while the timed move lands')
+  assert.equal(await page.locator('#mute').getAttribute('title'), 'Unmute sounds')
   await page.locator('#calculate').waitFor()
-  await expect([], 'a muted timed move')
+  await expect(['capture'])
   await checkHeader(page, 'laptop-calculate')
   await resize(window, page, sizes.small)
   await checkHeader(page, 'small-calculate')
+  const status = page.locator('#offline')
+  const { height } = await status.boundingBox()
+  await status.evaluate(el => { el.textContent = 'Asking Claude' })
+  await checkHeader(page, 'small-asking')
+  assert.equal((await status.boundingBox()).height, height, 'the status stays on one line')
   await tap('c5', 'c4')
   await expect([])
   await page.locator('#change').click()
@@ -2096,6 +2105,18 @@ playthrough('practice', 'the mute button fits, silences everything and is rememb
   await mute.click()
   await sleep(100)
   assert.ok(await page.evaluate(() => window.loudest(20)) < 1e-4, 'muting stops the sound that is playing')
+  await expect(['move'])
+  await page.locator('#change').click()
+  await mute.click()
+  await tap('c5', 'c4')
+  await page.waitForFunction(() => window.loudest(20) > .01)
+  await page.evaluate(() => window.tap.context.suspend())
+  await mute.click()
+  await sleep(100)
+  const paused = await page.evaluate(() => window.tap.context.currentTime)
+  await page.evaluate(() => window.tap.context.resume())
+  await page.waitForFunction(paused => window.tap.context.currentTime > paused + .1, paused)
+  assert.ok(await page.evaluate(() => window.loudest(100)) < 1e-4, 'a sound muted while the audio clock is stopped never resumes')
   await expect(['move'])
   await first.close()
 
@@ -2277,7 +2298,7 @@ for (const [screen, half] of [['import', true], ['import'], ['search', true], ['
     assert.deepEqual(exposed.filter(node => node.role.value === 'progressbar').map(node => node.name.value), [name])
     if (screen === 'compare') {
       const focusable = exposed.filter(node => node.properties?.some(({ name, value }) => name === 'focusable' && value.value))
-      assert.deepEqual(focusable.map(node => node.role.value), ['RootWebArea'], 'Every control stays locked')
+      assert.deepEqual(focusable.map(node => node.role.value + ' ' + node.name.value), ['RootWebArea Afterthought', 'button Mute sounds'], 'Every control but mute stays locked')
     }
 
     for (const colorScheme of ['light', 'dark']) {

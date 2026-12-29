@@ -35,6 +35,8 @@ function endVoice() {
   gain.gain.setValueAtTime(1, now)
   gain.gain.linearRampToValueAtTime(0, now + fade)
   source.stop(now + fade)
+  // The fade never ends if the audio clock stops, so cut the sound off either way.
+  setTimeout(() => gain.disconnect(), spacing)
 }
 function start(name) {
   endVoice()

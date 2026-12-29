@@ -413,7 +413,7 @@ $('start').onclick = async () => {
   hold()
   toggleClock(false)
   body.classList.add('focusMode')
-  const fading = [body, ...surroundings, $('conceal'), document.querySelector('figcaption')]
+  const fading = [body, header, ...surroundings, $('conceal'), document.querySelector('figcaption')]
   await Promise.allSettled(fading.flatMap(el => el.getAnimations().map(motion => motion.finished)))
   await afterPaint()
   send({ kind: 'start', seconds: preferences.seconds })
@@ -519,7 +519,9 @@ $('analyze').onclick = async () => {
   refreshLibrary()
 }
 
-const surroundings = [$('rail'), document.querySelector('header'), $('panel'), grip]
+const header = document.querySelector('header')
+// Mute works at any moment, so it stays out of every lock.
+const surroundings = [$('rail'), ...[...header.children].filter(el => el !== $('mute')), $('panel'), grip]
 
 function openPanel(id) {
   closePromotion()
@@ -702,7 +704,7 @@ function enter(state) {
   moves = new Map((state.moves ?? []).map(move => [move.uci, move]))
   if (attempt && attempt.side !== side) orient(attempt.side)
   body.classList.toggle('focusMode', phase === 'timed')
-  for (const el of surroundings) el.inert = phase === 'timed' && el.tagName !== 'HEADER'
+  for (const el of surroundings) el.inert = phase === 'timed' && !header.contains(el)
   $('writeError').hidden = true
   showUnsaved(state.unsaved)
   views[phase]?.(state)

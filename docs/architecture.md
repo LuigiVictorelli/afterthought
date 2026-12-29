@@ -14,7 +14,7 @@ Pure TypeScript rules in `src/drill.ts` take the legal moves, current state, req
 
 Only one sound plays at a time. A new one fades the previous one out over 5 ms. Starts are at least 70 ms apart. A move that comes sooner waits for its turn, and a newer move replaces it. Holding an arrow key therefore stays clear and ends with the last move's sound.
 
-The audio context starts suspended and suspends again 30 seconds after the last sound, because an open stream can keep Windows awake. If the audio clock is not running, for example without an audio device, a sound is dropped after one second so it cannot play late. The mute setting is stored with the other renderer preferences. Muting also stops the current sound.
+The audio context starts suspended and suspends again 30 seconds after the last sound, because an open stream can keep Windows awake. If the audio clock is not running, for example without an audio device, a sound is dropped after one second so it cannot play late. The mute setting is stored with the other renderer preferences. Muting also stops the current sound. The button works at any moment, even while a landing move or a save locks the other controls.
 
 ## Comparison
 

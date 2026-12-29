@@ -185,6 +185,8 @@ h1 {
 
 #offline {
   display: flex;
+  flex: none;
+  white-space: nowrap;
   align-items: center;
   gap: 7px;
   color: var(--soft);
@@ -1843,8 +1845,16 @@ body.focusMode {
   }
 
   .tagline,
-  header:has(#restart:not([hidden])) #completed {
+  :is(#openImports, #restart) .icon {
     display: none;
+  }
+
+  header {
+    gap: 5px;
+  }
+
+  #offline {
+    margin-right: 0;
   }
 
   .step {
@@ -1887,7 +1897,6 @@ body.focusMode {
 
   header {
     padding: 0 10px;
-    gap: 7px;
   }
 
   h1 {
