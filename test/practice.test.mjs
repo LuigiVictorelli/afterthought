@@ -615,10 +615,15 @@ test('an interrupted well-played move waits for two mistakes, then comes back on
   assert.equal(claim(), good)
   startAndCompare(library.store, { fen: good })
   library.store.attempt({ action: 'complete', fen: good, analysis }, '2026-01-01')
+  for (const fen of await scanGames(library.db, 'MM')) {
+    assert.equal(claim(), fen)
+    startAndCompare(library.store, { fen })
+  }
   const practice = createPractice(library.store, 'missing.exe')
   practice.request(start({}))
-  assert.equal((await settle(practice)).state, 'done')
-  assert.equal(practice.request({ kind: 'next' }).kind, 'status')
+  const status = await settle(practice)
+  assert.equal(status.state, 'done')
+  assert.deepEqual(practice.request({ kind: 'next' }), status)
 })
 
 test('clearing progress is all or nothing and keeps games, checks and runs', async t => {
