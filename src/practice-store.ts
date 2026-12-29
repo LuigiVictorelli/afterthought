@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
-import { Chess } from 'chess.js'
-import { gameSpeed } from './pgn'
+import { Chess, DEFAULT_POSITION } from 'chess.js'
+import { gameSpeed, readClocks } from './pgn'
+import { replay as replayMoves } from './position'
 import { drawGood } from './practice'
 import type { Decision, Evaluation, Facets, Filter, PickPosition, Played, SavedAttempt } from './practice'
 
@@ -182,7 +183,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
   const nextChange = '(SELECT coalesce(max(changed), 0) + 1 FROM attempt)'
   const begin = db.prepare(`INSERT INTO attempt(position, changed) VALUES (?, ${nextChange})`)
   const saved = `
-    SELECT a.*, c.ply, g.moves, g.played_on, g.speed
+    SELECT a.*, c.ply, g.moves, g.pgn, g.time_control, g.played_on, g.speed
     FROM attempt a JOIN claimed c USING(position) JOIN game g ON g.id = c.game_id
   `
   const latestAttempt = db.prepare(saved + "WHERE a.stage != 'timed' ORDER BY a.changed DESC LIMIT 1")
@@ -263,7 +264,11 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
       confidence: row.confidence === null ? null : Number(row.confidence), note: String(row.note),
       finished: row.finished === null ? null : {
         played: { uci: board.move(moves[ply - 1]!).lan, history: history.join(' '),
-          date: text(row.played_on), speed: text(row.speed) as Played['speed'] },
+          date: text(row.played_on), speed: text(row.speed) as Played['speed'],
+          record: {
+            ply: ply - 1, steps: replayMoves(DEFAULT_POSITION, moves),
+            clocks: readClocks(String(row.pgn), text(row.time_control))
+          } },
         analysis: typeof row.analysis === 'string' ? JSON.parse(row.analysis) as Evaluation[] : null
       }
     }

@@ -1,3 +1,5 @@
+import type { Move } from './drill'
+
 const speeds = ['bullet', 'blitz', 'rapid', 'classical'] as const
 export type Speed = typeof speeds[number]
 type SpeedGroup = Speed | 'other'
@@ -22,7 +24,9 @@ export type Decision = PickPosition | 'decided' | 'forced' | 'sameBand' | 'routi
 // Positive scores favor the person moving.
 export type Score = { unit: 'cp' | 'mate'; value: number }
 export type Evaluation = { uci: string; score: Score; line: string[] }
-export type Played = { uci: string; history?: string; date: string | null; speed: Speed | null }
+export type Clocks = { w: string | null; b: string | null }
+export type GameRecord = { ply: number; steps: Move[]; clocks: Clocks[] }
+export type Played = { uci: string; history?: string; date: string | null; speed: Speed | null; record?: GameRecord }
 export type SavedAttempt = {
   fen: string
   last: string | null

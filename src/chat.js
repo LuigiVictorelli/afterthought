@@ -6,6 +6,7 @@ import { $, icon, showOnline, sideName } from './ui.js'
 const answerDelay = 720
 const scoreDelay = 250
 const longestLine = 48
+const claudeLine = 'Claude’s line'
 const drawingHelp = $('drawingHelp').textContent
 
 const spark = '<svg class="spark" viewBox="0 0 24 24" aria-hidden="true">' + Array.from({ length: 12 }, (_, i) =>
@@ -95,6 +96,10 @@ function stop() {
   timer = 0
   chat.untouched = false
 }
+function clocks() {
+  const { path, clocks } = pausedReview
+  return chat.view !== claudeLine && here().every((san, i) => san === path[i]) ? clocks[chat.ply] : undefined
+}
 function setMoves(game) {
   board.setMoves(game.isGameOver() ? [] : game.moves({ verbose: true }).map(({ lan, san, after }) => ({ uci: lan, san, fen: after })))
 }
@@ -103,7 +108,7 @@ function moveTo(ply, animated, dropped) {
   const { game, last } = position()
   board.settle()
   setMoves(game)
-  board.draw(last ? { uci: last.lan, san: last.san, fen: last.after } : null, last && moveNumber(ply - 1), animated, dropped)
+  board.draw(last ? { uci: last.lan, san: last.san, fen: last.after } : null, last && moveNumber(ply - 1), animated, dropped, clocks())
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate' : game.isDraw() ? 'Draw'
     : `${sideName(game.turn())} to move${game.inCheck() ? ' · Check' : ''}`
   if (ply === chat.path.length) stop()
@@ -130,7 +135,7 @@ function setLine(path, view, ownFrom = Infinity) {
 }
 function playAnswer(turn, index, from) {
   stop()
-  setLine(turn.lines[index], 'Claude’s line')
+  setLine(turn.lines[index], claudeLine)
   timer = setTimeout(run, answerDelay)
   moveTo(from, false)
 }
@@ -436,7 +441,7 @@ export function escapeChat() {
 function openChat() {
   if (pausedReview) return
   const attempt = board.attempt()
-  pausedReview = { ...holdPlayer(), restoreAnnotations: keepAnnotations(), scroll: $('panel').scrollTop }
+  pausedReview = { ...holdPlayer(longestLine), restoreAnnotations: keepAnnotations(), scroll: $('panel').scrollTop }
   chat ??= { root: attempt.root, topics: suggestions(attempt), history: [], scores: new Map(), draft: '', scroll: 0, untouched: false }
   setLine(pausedReview.path, 'Review line')
   chat.ply = pausedReview.ply
@@ -446,6 +451,7 @@ function openChat() {
   $('panel').scrollTop = 0
   $('panel').classList.add('chatting')
   setView(choice.connected ? 'connected' : panelView === 'models' ? 'models' : 'out')
+  if (pausedReview.moved) moveTo(0, false)
 }
 export function closeChat(resume = true) {
   if (!pausedReview) return

@@ -434,6 +434,40 @@ figure {
   color: #ababab;
 }
 
+.clock {
+  padding: 4px 8px;
+  border: 1px solid #494949;
+  border-radius: 5px;
+  background: #262626;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+#tempo {
+  margin-left: auto;
+}
+
+#theirClock {
+  margin-block: -5px;
+}
+
+#yourClock {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+}
+
+figure:has(#yourClock:not([hidden])) #drawingHelp {
+  top: calc(100% + 6px);
+  right: 96px;
+  bottom: auto;
+  margin: 0;
+  line-height: 1.3;
+  text-align: left;
+}
+
 figure:has(#conceal:not([hidden])) #drawingHelp {
   display: none;
 }
@@ -1073,9 +1107,13 @@ textarea {
 #line {
   display: flex;
   flex-wrap: wrap;
-  align-content: center;
+  align-content: safe center;
   gap: 2px 1px;
   min-height: 64px;
+  max-height: 120px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #505050 transparent;
   margin: 3px 0;
   padding: 5px;
   border-radius: 6px;
@@ -1843,6 +1881,14 @@ body.focusMode {
     flex: 1;
   }
 
+  #yourClock {
+    top: 100%;
+    padding: 0 4px;
+    border: 0;
+    font-size: 12px;
+    line-height: 13px;
+  }
+
   #grip,
   #drawingHelp,
   #types .icon:last-child {
@@ -2220,7 +2266,7 @@ body:has(#panel.chatting) #offline:not(.busy) { visibility: hidden; }
   .foot { padding: 10px 14px 8px; }
   .prompt { padding: 8px 11px; }
   .center .primary { margin-top: 16px; }
-  #review #line { min-height: 48px; }
+  #review #line { min-height: 48px; max-height: 92px; }
   #review :is(#retry, #next),
   #ask { height: 38px; }
 }

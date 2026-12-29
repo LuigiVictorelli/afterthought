@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { Chess, DEFAULT_POSITION } from 'chess.js'
 import { accountPattern, isPlaceholder, normalName, type Skip } from './import'
-import { speedFor } from './practice'
+import { speedFor, type Clocks } from './practice'
 
 export const userSides = { white: 1, black: 2, both: 3 } as const
 type Sides = typeof userSides[keyof typeof userSides]
@@ -231,14 +231,20 @@ function readTags(pgn: string) {
   return { tags, names, movetext: rest }
 }
 
-function readMainline(movetext: string): { moves: string[]; marker: string | null } | null {
+const clockTag = /\[%clk\s+(\d+(?::[0-5]\d){1,2}(?:\.\d+)?)\s*\]/
+
+function readMainline(movetext: string): { moves: string[]; clocks: (string | null)[]; marker: string | null } | null {
   const moves: string[] = []
+  const clocks: (string | null)[] = []
   let marker: string | null = null
   let depth = 0
   const text = movetext.replace(/(?<![\w-])((?:[a-h][2-7]?[x-]?)?[a-h][18])=?\(([QRBN])\)/g, '$1=$2')
   for (const match of text.matchAll(/\{[^}]*(?:\}|$)|;[^\r\n]*|\$\d*|[()]|[^\s(){};$]+/g)) {
     const [token] = match
-    if (/^[{;$]/.test(token)) continue
+    if (/^[{;$]/.test(token)) {
+      if (moves.length && !depth && !marker) clocks[moves.length - 1] ??= clockTag.exec(token)?.[1] ?? null
+      continue
+    }
     if (token === '(') depth++
     else if (token === ')') {
       if (--depth < 0) return null
@@ -253,9 +259,37 @@ function readMainline(movetext: string): { moves: string[]; marker: string | nul
       if (!move) continue
       if (!/^[A-Za-z0][\w=-]*$/.test(move)) return null
       moves.push(move === '0-0' ? 'O-O' : move === '0-0-0' ? 'O-O-O' : move)
+      clocks.push(null)
     }
   }
-  return { moves, marker }
+  return { moves, clocks, marker }
+}
+
+const trimClock = (text: string) => text.replace(/^0+:(?=\d+:)/, '').replace(/^0+(?=\d)/, '')
+const toSeconds = (text: string) => text.split(':').reduce((sum, part) => 60 * sum + Number(part), 0)
+function startingClock(timeControl: string | null) {
+  const seconds = Number(timeControl?.match(/^(\d{1,6})(?:\+\d+)?$/)?.[1] ?? 0)
+  const pad = (n: number) => String(Math.floor(n)).padStart(2, '0')
+  return seconds ? `${pad(seconds / 3600)}:${pad(seconds / 60 % 60)}:${pad(seconds % 60)}` : null
+}
+
+// Index p holds what each side had left after p half-moves.
+export function readClocks(pgn: string, timeControl: string | null): Clocks[] {
+  const header = readTags(pgn)
+  const recorded = header && readMainline(header.movetext)?.clocks
+  if (!recorded?.some(Boolean)) return []
+  const base = startingClock(timeControl)
+  // Lichess halves a berserk clock without saying so. Its clocks do not run on a first move, so that time shows the real start.
+  const lichess = providerId(header?.tags.get('site'))?.startsWith('lichess:')
+  const [w = null, b = null] = [0, 1].map(first => {
+    const clock = recorded[first]
+    return base && (!lichess || (clock && toSeconds(clock) === toSeconds(base))) ? trimClock(base) : null
+  })
+  const clocks = [{ w, b }]
+  for (const [i, text] of recorded.entries()) {
+    clocks.push({ ...clocks[i]!, [i % 2 ? 'b' : 'w']: text && trimClock(text) })
+  }
+  return clocks
 }
 
 const canonicalSan = /^(?:O-O(?:-O)?|(?:[a-h]x)?[a-h][1-8](?:=[QRBN])?|[KQRBN][a-h]?[1-8]?x?[a-h][1-8])$/

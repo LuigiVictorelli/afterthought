@@ -54,7 +54,7 @@
       </header>
       <main>
         <figure>
-          <figcaption class="flex"><span id="turn"></span><span id="tempo" class="mono"></span></figcaption>
+          <figcaption class="flex"><span id="turn"></span><span id="tempo" class="mono"></span><span id="theirClock" class="clock" role="timer" aria-label="Opponent’s clock" hidden></span></figcaption>
           <div id="surface">
             <div id="board"></div>
             <div id="squaresInk"></div>
@@ -63,6 +63,7 @@
             <div id="conceal"><i data-icon="hidden"></i><span>Position hidden</span></div>
             <svg id="ring" aria-hidden="true"><path/><path id="remaining" pathLength="1"/></svg>
           </div>
+          <span id="yourClock" class="clock" role="timer" aria-label="Your clock" hidden></span>
           <p id="drawingHelp">Right-drag for arrows · Right-click to mark · Left-click to clear</p>
           <button id="grip" aria-label="Resize board" title="Drag to resize, or use the arrow keys">
             <span>Drag to resize</span>

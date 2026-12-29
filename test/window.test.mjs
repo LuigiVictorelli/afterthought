@@ -9,6 +9,7 @@ import { dirname, join, parse } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { after } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { Chess } from 'chess.js'
 import electron from 'electron'
 import { _electron } from 'playwright-core'
 import { openLibrary } from '../build/library.js'
@@ -21,6 +22,7 @@ const packagedPath = process.env.AFTERTHOUGHT_EXE
 const target = packagedPath ? 'packaged' : 'development'
 const screenshot = process.env.AFTERTHOUGHT_SCREENSHOT
 const title = 'Afterthought'
+const plyTime = 1500
 const profiles = await mkdtemp(join(tmpdir(), 'afterthought-'))
 after(() => rm(profiles, { recursive: true, force: true, maxRetries: 8 }))
 
@@ -730,7 +732,7 @@ async function importWhilePlaying({ window, page }, requests) {
   await page.getByRole('button', { name: 'Start import' }).click()
   await page.getByRole('heading', { name: 'Importing…' }).waitFor()
   await page.locator('#libraryCount', { hasText: '1,505 games' }).waitFor()
-  assert.equal(requests.at(-1), '/lichess.org/api/games/user/ada?pgnInJson=true&ongoing=false&finished=true')
+  assert.equal(requests.at(-1), '/lichess.org/api/games/user/ada?pgnInJson=true&ongoing=false&finished=true&clocks=true')
   await shot(page, 'import-running')
   await resize(window, page, [940, 560])
   await shot(page, 'import-small')
@@ -1577,13 +1579,17 @@ playthrough('review', 'a finished comparison waits for a line and follows the pl
     assert.equal(await text('guideCount'), count)
     await page.locator('.pieces ' + piece).waitFor()
   }
-  await page.locator('#rows button').nth(2).click()
+  await page.locator('#rows button').first().click()
   const began = performance.now()
-  assert.deepEqual(await guide(), ['Game line', '1 / 2', 'Pause'])
+  assert.deepEqual(await guide(), ['Intuitive line', '1 / 2', 'Pause'])
   await page.locator('#guideCount', { hasText: '2 / 2' }).waitFor()
   assert.ok(performance.now() - began > 1000, 'each move stays long enough to follow')
-  assert.deepEqual(await guide(), ['Game line', '2 / 2', 'Replay'])
+  assert.deepEqual(await guide(), ['Intuitive line', '2 / 2', 'Replay'])
   await shot(page, 'replay-line')
+  await page.locator('#rows button').nth(2).click()
+  assert.deepEqual([await text('guideTitle'), await text('guideCount')], ['Game line', '8 / 9'])
+  assert.ok(await page.locator('#play').isHidden())
+  await page.keyboard.press('End')
 
   const { ink, clear } = board(app, 'w')
   await ink('e4')
@@ -1593,9 +1599,279 @@ playthrough('review', 'a finished comparison waits for a line and follows the pl
   await page.getByRole('button', { name: 'Calculated', exact: true }).click()
   assert.deepEqual([await text('snapshotMove'), await text('snapshotDetail')], ['hxg8=N', 'Your calculated move · 75% confidence.'])
   await page.getByRole('button', { name: 'Back to review' }).click()
-  assert.deepEqual(await guide(), ['Game line', '2 / 2', 'Replay'])
+  assert.deepEqual([await text('guideTitle'), await text('guideCount')], ['Game line', '9 / 9'])
   await close()
 })
+
+// A made-up game that always plays the same moves for a seed. It avoids promotions, so two taps make any move.
+function madeUpGame(plies, seed) {
+  const chess = new Chess()
+  while (chess.history().length < plies) {
+    const quiet = chess.moves({ verbose: true }).filter(move => !move.promotion && !new Chess(move.after).isGameOver())
+    seed = (1664525 * seed + 1013904223) >>> 0
+    chess.move(quiet[seed % quiet.length])
+  }
+  return chess.history()
+}
+const clockComment = (seconds, tenths) => {
+  const [h, m, s] = [seconds / 3600, seconds / 60 % 60, seconds % 60].map(Math.floor)
+  return ` {[%clk ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}${tenths ? '.' + seconds % 10 : ''}]}`
+}
+const recordedGames = [
+  { name: 'white', side: 'w', plies: 30, ply: 11, control: '600', start: '10:00', clock: i => clockComment(599 - 9 * i, true) },
+  { name: 'black', side: 'b', plies: 70, ply: 12, control: '5400', start: '1:30:00', clock: i => clockComment(5390 - 53 * i, true) },
+  { name: 'increment', side: 'w', plies: 24, ply: 9, control: '180+5', start: '3:00', gap: 13, clock: i => clockComment(184 - 3 * i + i % 5) },
+  { name: 'untimed', side: 'b', plies: 20, ply: 8, control: '600', start: null, clock: () => '' }
+]
+
+// Reads the PGN with chess.js alone, so a mistake in the app's own reader cannot hide.
+function readRecorded(pgn, start) {
+  const chess = new Chess()
+  chess.loadPgn(pgn)
+  const comments = new Map(chess.getComments().map(({ fen, comment }) => [fen, comment]))
+  const moves = chess.history({ verbose: true })
+  const clocks = { w: start, b: start }
+  return [{ fen: moves[0].before, clocks: { ...clocks } }, ...moves.map(({ after, color, san, from, to }) => {
+    const [, h, m, s] = /%clk (\d+):(\d+):([\d.]+)/.exec(comments.get(after) ?? '') ?? []
+    clocks[color] = !h ? null : Number(h) ? `${h}:${m}:${s}` : `${Number(m)}:${s}`
+    return { fen: after, san, from, to, clocks: { ...clocks } }
+  })]
+}
+const piecesIn = fen => new Chess(fen).board().flat().filter(Boolean).map(({ square, color, type }) => square + color + type).sort()
+
+function seedRecordedGame(profile, { side, plies, ply, control, start, gap, clock }) {
+  const sans = madeUpGame(plies, ply)
+  const text = sans.map((san, i) => (i % 2 ? '' : i / 2 + 1 + '. ') + san + (i === gap ? '' : clock(i))
+    + (i === ply ? ` (${i % 2 ? i / 2 + .5 + '...' : i / 2 + 1 + '.'} ${san} {[%clk 0:00:01]})` : '')).join(' ')
+  const pgn = drawnGame(side, 'https://www.chess.com/game/live/7', '2026.06.10', control, text)
+  const positions = readRecorded(pgn, start)
+  const library = openLibrary(join(profile, 'games.sqlite'))
+  try {
+    library.add('pgn', readGame(pgn, { player: 'Ada', speedLabel: null }))
+    const { practice } = library
+    const game = practice.pending({})
+    const { fen } = positions[ply - 1]
+    const lines = new Chess(fen).moves({ verbose: true }).filter(move => !move.promotion).map(({ lan, after }) =>
+      ({ uci: lan, line: [lan, ...new Chess(after).moves({ verbose: true }).slice(0, 1).map(move => move.lan)] }))
+    const played = positions[ply].from + positions[ply].to
+    const [best, other] = lines.filter(({ uci }) => uci !== played)
+    const option = uci => ({ uci, san: '', chance: 0 })
+    practice.checkpoint(game, ply, fen, {
+      gameId: game.id, ply, side, fen, verdict: 'mistake', loss: 40,
+      played: option(played), best: option(best.uci), second: option(other.uci)
+    })
+    practice.finish(game)
+    practice.claim({})
+    const act = command => practice.attempt({ fen, ...command }, '2026-01-01')
+    act({ action: 'start' })
+    act({ action: 'compare', first: other.uci, second: other.uci, confidence: 75, note: '' })
+    act({ action: 'complete', analysis: [best, other, lines.find(({ uci }) => uci === played)]
+      .map((line, i) => ({ ...line, score: { unit: 'cp', value: 300 - 200 * i } })) })
+  } finally { library.close() }
+  return positions
+}
+
+async function openRecordedGame(t, game) {
+  const profile = await mkdtemp(join(profiles, `afterthought-game-${game.name}-`))
+  const positions = seedRecordedGame(profile, game)
+  const app = await launch(t, profile)
+  const { window, page } = app
+  await resize(window, page, [1366, 768])
+  const shown = () => page.evaluate(() => {
+    const time = id => document.getElementById(id).checkVisibility() ? document.getElementById(id).textContent : null
+    const { x, y, width, height } = document.getElementById('surface').getBoundingClientRect()
+    return {
+      pieces: [...document.querySelectorAll('.pieces [data-square]')].map(el => el.dataset.square + el.dataset.piece).sort(),
+      clocks: [time('theirClock'), time('yourClock')], box: [x, y, width, height]
+    }
+  })
+  await page.getByRole('button', { name: 'Back to drill' }).click()
+  await page.locator('#instruction', { hasText: 'Select a line to play it.' }).waitFor()
+  const { box } = await shown()
+  const times = ({ w, b }) => game.side === 'w' ? [b, w] : [w, b]
+  return {
+    ...app, positions, shown,
+    count: () => page.locator('#guideCount').innerText(),
+    game: () => page.locator('#rows button').nth(2).click(),
+    async check(ply, clocks = times(positions[ply].clocks)) {
+      assert.deepEqual(await shown(), { pieces: piecesIn(positions[ply].fen), clocks, box }, `${game.name} after ${ply} half-moves`)
+    }
+  }
+}
+const noClocks = [null, null]
+
+for (const recorded of recordedGames) {
+  const { name, plies, ply } = recorded
+  playthrough('review', `Game steps through the whole ${name} game with its recorded clocks`, { timeout: 60000 }, async t => {
+    const app = await openRecordedGame(t, recorded)
+    const { page, positions, check, count, close } = app
+    const home = ply - 1
+    await check(home, noClocks)
+    await app.game()
+    await check(home)
+    assert.equal(await count(), `${home} / ${plies}`)
+    await shot(page, 'game-practice-' + name)
+    if (name === 'white') {
+      await sleep(plyTime + 300)
+      assert.equal(await count(), `${home} / ${plies}`, 'Game never plays by itself')
+    }
+    await page.locator('#forward').click()
+    await check(ply)
+    assert.match(await page.locator('#tempo').innerText(), new RegExp(`^${Math.ceil(ply / 2)}\\.+ `))
+    assert.ok((await page.locator('#tempo').innerText()).endsWith(' ' + positions[ply].san), 'the first step is the real move')
+    await shot(page, 'game-played-' + name)
+    if (name === 'white') {
+      await sleep(plyTime + 300)
+      assert.equal(await count(), `${ply} / ${plies}`)
+    }
+
+    await page.locator('#reset').click()
+    assert.equal(await page.locator('#board .mark').count(), 0)
+    assert.equal(await page.locator('#tempo').innerText(), 'Starting position')
+    assert.ok(await page.locator('#prev').isDisabled())
+    for (let at = 0; at <= plies; at++) {
+      if (at) await page.keyboard.press('ArrowRight')
+      await check(at)
+      assert.ok(await page.locator('#line').evaluate(list => {
+        const box = list.getBoundingClientRect()
+        const move = (list.querySelector('[aria-current=true]') ?? list.firstElementChild).getBoundingClientRect()
+        return move.top >= box.top && move.bottom <= box.bottom
+      }), 'the current move stays in view')
+    }
+    assert.ok(await page.locator('#forward').isDisabled())
+    const numbers = positions.slice(1).map(({ san }, i) => (i % 2 ? '' : i / 2 + 1 + '.') + san)
+    assert.deepEqual(await page.locator('#line button').allTextContents(), numbers)
+    for (let at = plies - 1; at >= 0; at--) {
+      await page.locator('#prev').click()
+      await check(at)
+    }
+    await app.game()
+    await check(home)
+    await page.keyboard.press('End')
+    await check(plies)
+
+    await page.getByRole('button', { name: 'Calculated', exact: true }).click()
+    assert.deepEqual((await app.shown()).clocks, noClocks)
+    await page.getByRole('button', { name: 'Back to review' }).click()
+    await check(plies)
+    for (const row of [0, 1, 3]) {
+      await page.locator('#rows button').nth(row).click()
+      assert.equal(await page.locator('#guideCount').innerText(), '1 / 2')
+      assert.deepEqual((await app.shown()).clocks, noClocks)
+    }
+    await app.game()
+    await check(home)
+    await page.locator('#library').click()
+    await page.locator('#sample').click()
+    await page.locator('#start').waitFor()
+    assert.deepEqual((await app.shown()).clocks, noClocks)
+    await close()
+  })
+}
+
+playthrough('review', 'chat follows the real game from the practice position and gives the exact place back', { timeout: 60000 }, async t => {
+  const recorded = recordedGames.find(({ name }) => name === 'black')
+  const app = await openRecordedGame(t, recorded)
+  const { window, page, positions, check, count, close } = app
+  const home = recorded.ply - 1
+  const click = id => page.locator('#' + id).click()
+  const lineCount = () => page.locator('#lineCount').innerText()
+  const { ink, tap } = board({ page }, recorded.side)
+  const marks = page.locator('#squaresInk .ink')
+  const answer = positions.slice(home + 1, home + 4).map(({ san }) => san)
+  await holdReplies(app.app, 'coach', {
+    connect: { kind: 'connected' }, score: { kind: 'score', score: '0.00' }, ask: { kind: 'answer', answer: 'Synthetic.', lines: [answer] }
+  })
+  async function goTo(ply) {
+    await page.locator('#line button').nth(ply - 1).click()
+    await ink('e4')
+    await check(ply)
+  }
+  async function closeAt(ply) {
+    await click('closeChat')
+    await check(ply)
+    assert.equal(await count(), `${ply} / ${recorded.plies}`)
+    assert.equal(await marks.count(), 1, 'closing chat brings back the marks')
+  }
+
+  await app.game()
+  await goTo(home - 3)
+  await click('ask')
+  await check(home)
+  await closeAt(home - 3)
+  await click('ask')
+  await click('connect')
+  await click('applySettings')
+  await page.locator('#message').waitFor()
+  await check(home)
+  assert.equal(await lineCount(), 'Review line · 0 / 48')
+  await page.keyboard.press('End')
+  await check(home + 48)
+  await closeAt(home - 3)
+
+  await goTo(home + 49)
+  await click('ask')
+  await check(home)
+  await closeAt(home + 49)
+
+  await goTo(home + 2)
+  await click('ask')
+  await check(home + 2)
+  assert.equal(await marks.count(), 1)
+  assert.equal(await lineCount(), 'Review line · 2 / 48')
+  await page.keyboard.press('ArrowRight')
+  await check(home + 3)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  await check(home + 1)
+  const real = positions[home + 2]
+  await tap(real.from, real.to)
+  await check(home + 2)
+  assert.equal(await lineCount(), 'Your line · 2 / 2')
+  const next = positions[home + 3]
+  const other = new Chess(real.fen).moves({ verbose: true }).find(move => !move.promotion && move.san !== next.san)
+  await tap(other.from, other.to)
+  assert.deepEqual((await app.shown()).clocks, noClocks)
+  await click('returnHere')
+  await check(home + 2)
+  await page.locator('#message').fill('Why?')
+  await click('send')
+  await page.locator('#lineCount', { hasText: 'Claude’s line' }).waitFor()
+  assert.deepEqual((await app.shown()).clocks, noClocks)
+  await click('returnHere')
+  await check(home + 2)
+
+  await resize(window, page, [940, 560])
+  await checkClockRoom(page)
+  await shot(page, 'game-chat-small')
+  await resize(window, page, [1366, 768])
+  await closeAt(home + 2)
+  await resize(window, page, [940, 560])
+  await checkClockRoom(page)
+  await shot(page, 'game-small')
+  await page.locator('#rows button').nth(3).click()
+  await click('ask')
+  assert.deepEqual((await app.shown()).clocks, noClocks)
+  await close()
+})
+
+async function checkClockRoom(page) {
+  const boxes = {}
+  for (const id of ['turn', 'tempo', 'theirClock', 'surface', 'yourClock', 'drawingHelp', 'panel']) boxes[id] = await page.locator('#' + id).boundingBox()
+  const { theirClock, surface, yourClock } = boxes
+  assert.ok(theirClock.y + theirClock.height <= surface.y, 'the opponent is above the board')
+  assert.ok(yourClock.y >= surface.y + surface.height, 'the player is below it')
+  const bottom = await page.evaluate(() => innerHeight)
+  for (const { y, height } of [yourClock, boxes.drawingHelp]) assert.ok(y + height <= bottom, 'nothing is cut off below the board')
+  const names = Object.keys(boxes)
+  for (const id of ['theirClock', 'yourClock', 'drawingHelp']) for (const other of names) {
+    const [a, b] = [boxes[id], boxes[other]]
+    assert.ok(id === other || a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
+      `${id} overlaps ${other}`)
+  }
+  await page.getByRole('timer', { name: 'Opponent’s clock' }).waitFor()
+  await page.getByRole('timer', { name: 'Your clock' }).waitFor()
+}
 
 playthrough('review', 'a drawn arrow waits for release and its head covers the body', { timeout: 60000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-arrows-'))

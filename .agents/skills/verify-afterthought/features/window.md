@@ -41,6 +41,10 @@ Only the extracted app runs the scan test, through the sandboxed practice API. S
 
 With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and elapsed intervals between observed progress updates after reopening. Without an engine, the extracted check ends after verifying the filters and missing-engine state.
 
+## The real game
+
+The tests step through four made-up games in both directions. They cover both colors, an increment with a missing time, and a game without clocks. They compare every square and both clocks with a separate reading of the PGN. Check that **Game** never plays by itself, that the board stays in place when clocks appear, and that other lines hide the clocks. A chat test opens chat before, inside and beyond its 48 half-moves and checks that closing it restores the exact move and marks. Inspect the `game-*` captures.
+
 ## Board arrows
 
 The test compares window pixels. A right-drag must change nothing on the board until release, and the arrow's body must stay inside its head in every direction.

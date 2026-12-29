@@ -276,7 +276,7 @@ export function createImporter(library: Library, network: Network) {
       const unit: Unit = { label: 'Game export', state: 'pending' }
       run.units.push(unit)
       await scan(unit, async () => {
-        const url = `https://lichess.org/api/games/user/${username}?pgnInJson=true&ongoing=false&finished=true`
+        const url = `https://lichess.org/api/games/user/${username}?pgnInJson=true&ongoing=false&finished=true&clocks=true`
         let broken = false, cut = false
         for await (const line of readLines(download('lichess', url, 'application/x-ndjson'))) {
           if (line === '') continue
