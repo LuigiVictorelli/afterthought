@@ -291,7 +291,8 @@ export function readClocks(source: string, id: string, copies: string[], timeCon
     for (const [i, text] of found?.entries() ?? []) recorded[i] ??= text
   }
   if (!recorded.some(Boolean)) return []
-  const site = siteOf(source, id, readTags(copies[0] ?? '')?.tags)
+  const tags = readTags(copies[0] ?? '')?.tags
+  const site = siteOf(source, id, tags?.get('site'), tags?.get('link'))
   const [w = null, b = null] = startingClocks(site, timeControl, [recorded[0], recorded[1]])
   const clocks = [{ w, b }]
   for (const [i, text] of recorded.entries()) {
@@ -394,17 +395,19 @@ export function providerId(url: string | undefined) {
 
 const known = (value: string | undefined) => value && !/^[?.\-\s]*$/.test(value) ? value : null
 
-function siteOf(source: string, id: string, tags: Map<string, string> | undefined) {
-  const site = id.split(':')[0] || (source !== 'pgn' ? source : tags?.get('site')?.toLowerCase())
-  const host = site?.replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
-  return host === 'chesscom' || host === 'chess.com' ? 'chesscom'
-    : host === 'lichess' || host === 'lichess.org' ? 'lichess' : null
+function siteOf(source: string, id: string, ...addresses: (string | undefined)[]) {
+  for (const address of [id.split(':')[0], source, ...addresses]) {
+    const host = address?.toLowerCase().replace(/^(?:https?:\/\/)?(?:www\.)?/, '').split('/')[0]
+    if (host === 'chesscom' || host === 'chess.com') return 'chesscom'
+    if (host === 'lichess' || host === 'lichess.org') return 'lichess'
+  }
+  return null
 }
 
 export function gameSpeed(source: string, id: string, pgn: string, clock: string | null, apiLabel: string | null) {
   if (id.startsWith('chesscom:daily:')) return null
   const tags = readTags(pgn)?.tags
-  const provider = siteOf(source, id, tags)
+  const provider = siteOf(source, id, tags?.get('site'))
   const event = provider === 'lichess' ? tags?.get('event')?.match(/^(?:rated|casual) (ultrabullet|bullet|blitz|rapid|classical|correspondence)\b/i)?.[1] : null
   return speedFor(provider, clock, apiLabel ?? tags?.get('timeclass') ?? tags?.get('speed') ?? event?.toLowerCase() ?? null)
 }

@@ -388,7 +388,9 @@ test('recorded clocks follow the mainline and are never guessed', () => {
     [[null, null], ['1:30:20', null], ['1:30:20', '1:29:59']], 'a time control in minutes is not a start in seconds')
 
   const site = { Site: 'https://lichess.org/AAAAAAAA' }
-  for (const [tags, id] of [[site, ''], [{ Site: 'lichess.org' }, ''], [{ Site: '?' }, 'lichess:AAAAAAAA']]) {
+  const link = { Site: '?', Link: 'https://Lichess.org/AAAAAAAA' }
+  assert.deepEqual(read(clk('0:05:00', '0:04:59'), '300+3', link)[0], ['5:00', null], 'Lichess starts at exactly the base')
+  for (const [tags, id] of [[site, ''], [link, ''], [{ Site: 'lichess.org' }, ''], [{ Site: '?' }, 'lichess:AAAAAAAA']]) {
     assert.deepEqual(read(clk('0:05:00', '0:02:30', '0:05:01', '0:02:20'), '300+3', tags, id),
       [['5:00', null], ['5:00', null], ['5:00', '2:30'], ['5:01', '2:30'], ['5:01', '2:20']], 'Black went berserk')
   }
