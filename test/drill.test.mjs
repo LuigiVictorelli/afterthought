@@ -373,6 +373,8 @@ test('a score follows the real game with its history and calls a draw only where
   assert.equal(commands.length, before)
   assert.deepEqual(await coach.send({ root: '7k/5K2/8/6Q1/8/8/8/8 w - - 0 1', rows: [null, { ...row('e2e4', '+9.00'), uci: 'g5g6' }] },
     { kind: 'score', path: ['Qg6'] }), { kind: 'score', score: 'Draw' }, 'stalemate outranks a saved score')
+  assert.deepEqual(await coach.send({ root: '4k3/8/8/8/8/8/4R3/4K3 w - - 100 90', rows: [null, null, null, row('e2e4', '+3.48')] },
+    { kind: 'score', path: [] }), { kind: 'score', score: 'Draw' }, 'fifty quiet moves outrank a saved score, as chat says')
   for (const ply of [-1, 11, .5, '1', null]) assert.equal((await at(10, { ply })).reason, 'invalid')
   assert.equal((await coach.send(review, { kind: 'score', ply: 0 })).reason, 'invalid', 'the sample has no real game')
 })

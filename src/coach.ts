@@ -62,7 +62,7 @@ function displayed({ root, rows, record }: Review, request: object) {
   const steps = [...record?.steps.slice(0, record.ply) ?? [], ...path]
   const [first, ...rest] = path
   const saved = !first ? rows[3]?.score : rest.length ? null : afterMove(rows.find(row => row?.uci === first.uci))
-  return { game, played: record ? { history: moveList(steps) } : {}, over: !!first && (game.isGameOver() || repeated(steps)), saved }
+  return { game, played: record ? { history: moveList(steps) } : {}, over: game.isGameOver() || !!first && repeated(steps), saved }
 }
 // A saved score counts from the practice position. One move later, the player is one move closer to giving mate.
 function afterMove(row: Review['rows'][number] | undefined) {
