@@ -10,7 +10,7 @@ Pure TypeScript rules in `src/drill.ts` take the legal moves, current state, req
 
 ## Sound
 
-`src/sound.js` in the renderer owns all sound. The code that draws an accepted or stepped move calls `playMove(san)` in the same tick, and the notation picks one of four sounds. A step back plays the sound of the move it undoes. Jumps, resets and restored boards never call it. esbuild embeds the WAV files in the renderer bundle, so they need no request, content policy change or extra ZIP entry. `scripts/sounds.mjs` generates the files.
+`src/sound.js` in the renderer owns all sound. The code that draws an accepted or stepped move calls `playMove(san)` in the same tick, and the notation picks one of four sounds. A step back plays the sound of the move it undoes. Jumps, resets and restored boards never call it. esbuild embeds the WAV files in the renderer bundle, so they need no request, content policy change or extra ZIP entry.
 
 Only one sound plays at a time. A new one fades the previous one out over 5 ms. Starts are at least 70 ms apart. A move that comes sooner waits for its turn, and a newer move replaces it. Holding an arrow key therefore stays clear and ends with the last move's sound.
 
