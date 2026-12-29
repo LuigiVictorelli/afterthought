@@ -102,21 +102,19 @@ export function showPrompts() {
   const asked = new Set(chat.history.map(({ question }) => question))
   const prompts = work ? [] : suggestions(board.attempt()).filter(question => !asked.has(question)).slice(0, 3)
   if (prompts.join() === shownPrompts) return
+  // Nothing changes under the pointer or the keyboard focus. The list catches up when the player leaves it.
+  if (prompts.length && box.matches(':is(:hover, :focus-within)')) return
   shownPrompts = prompts.join()
-  const focused = [...box.querySelectorAll('.prompt')].indexOf(document.activeElement)
-  const kept = document.activeElement.textContent
+  box.onmouseleave = box.onfocusout = () => setTimeout(showPrompts)
   box.hidden = !prompts.length
   box.innerHTML = '<div class="label">About the practice position</div>' + prompts.map(question =>
     `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')
-  const next = [...box.querySelectorAll('.prompt')]
-  for (const [i, el] of next.entries()) {
+  for (const [i, el] of [...box.querySelectorAll('.prompt')].entries()) {
     el.onclick = () => {
       board.goHome()
       ask(prompts[i])
     }
   }
-  // The question may have moved or changed, so focus goes to the same words or else to the same place.
-  if (focused >= 0) (next.find(el => el.textContent === kept) ?? next[focused] ?? next.at(-1))?.focus({ preventScroll: true })
 }
 export function showMove() {
   if (!$('offbook')) return

@@ -20,6 +20,7 @@ let author = ''
 let cursor = 0
 let timer = 0
 let touches = 0
+let scrolling = 0
 let until = 0
 let spots = []
 let tab = 'moves'
@@ -144,6 +145,13 @@ function showCurrent() {
     el.setAttribute('aria-current', el === current)
   }
   if (focused) current.focus({ preventScroll: true })
+  // Measuring the list is slow, so a burst of steps does it once, before the next paint.
+  cancelAnimationFrame(scrolling)
+  scrolling = requestAnimationFrame(() => keepInView(current))
+}
+function keepInView(current) {
+  if (!screen || !current.isConnected) return
+  const list = $('moves')
   const box = list.getBoundingClientRect(), at = current.getBoundingClientRect()
   const top = box.top + list.querySelector('thead').offsetHeight
   if (at.top < top || at.bottom > box.bottom) list.scrollTop += (at.top + at.bottom - top - box.bottom) / 2
