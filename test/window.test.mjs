@@ -2030,13 +2030,18 @@ playthrough('review', 'the evaluation bar stays away until Compare finishes and 
     const [box, board8, rail] = [await bar.boundingBox(), await surface(), await page.locator('#rail').boundingBox()]
     assert.ok(box.x >= rail.x + rail.width && box.x + box.width < board8.x, 'the bar fits between the sidebar and the board')
     assert.deepEqual([box.y, box.height], [board8.y, board8.height])
-    const hint = await page.locator('#drawingHelp').evaluate(el => {
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      return [...range.getClientRects()].map(({ bottom }) => innerHeight - bottom)
-    })
-    assert.ok(hint.length === 1 && hint[0] >= 0, 'the drawing hint fits below the board')
     await shot(page, 'bar-' + size[0])
+    // Windows allows a content height of 521, which leaves the smallest board at any width.
+    await window.evaluate(window => window.setMinimumSize(300, 300))
+    for (const shape of [[924, 521], [1101, 521], [1500, 521], size]) {
+      await resize(window, page, shape)
+      const hint = await page.locator('#drawingHelp').evaluate(el => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        return [...range.getClientRects()].map(({ bottom }) => innerHeight - bottom)
+      })
+      assert.ok(hint.length === 1 && hint[0] >= 0, `the drawing hint fits below the board at ${shape.join('x')}`)
+    }
     await page.locator('#retry').click()
     await page.locator('#start').waitFor()
     assert.ok(await bar.isHidden())

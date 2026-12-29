@@ -443,7 +443,8 @@ figure {
 #drawingHelp {
   flex: 1;
   min-width: 0;
-  margin-top: 7px;
+  /* One line needs more room than a small board has. */
+  margin: 7px -15px 0;
   text-align: center;
   font-size: 12px;
   color: #ababab;
@@ -1902,11 +1903,6 @@ body.focusMode {
 
   main {
     padding-left: var(--bar);
-  }
-
-  /* One line needs more room than the smallest board has. */
-  #drawingHelp {
-    margin-inline: -15px;
   }
 }
 
