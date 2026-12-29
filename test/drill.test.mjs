@@ -8,7 +8,7 @@ import test from 'node:test'
 import claude from '../build/claude.js'
 import { createCoach } from '../build/coach.js'
 import { advance, decide, present, restore } from '../build/drill.js'
-import { positionAt, sample } from '../build/position.js'
+import { positionAt, replay, sample } from '../build/position.js'
 import { reviewRows, whiteScore } from '../build/review.js'
 import { createSession } from '../build/session.js'
 
@@ -294,7 +294,7 @@ function coachFixture(t) {
   return { review, coach, score, commands, hashes, launches, holdNext, reads, result }
 }
 
-test('coach reuses only a completed search and stops the engine at review boundaries', async t => {
+test('scores reuse only a completed search, outlive the chat and stop the engine with the review', async t => {
   const { review, coach, score, commands, hashes, launches, holdNext } = coachFixture(t)
   const expected = { kind: 'score', score: '-0.20' }
   assert.deepEqual(await score(), expected)
@@ -310,8 +310,8 @@ test('coach reuses only a completed search and stops the engine at review bounda
   await coach.send(review, { kind: 'close' })
   assert.deepEqual(await score(), expected)
   coach.reset()
-  assert.equal(hashes.mock.callCount(), 3)
-  assert.equal(launches.mock.callCount(), 3)
+  assert.equal(hashes.mock.callCount(), 2)
+  assert.equal(launches.mock.callCount(), 2)
   for (const { result } of launches.mock.calls) assert.equal(result.kill.mock.callCount(), 1)
 })
 
@@ -346,6 +346,39 @@ test('PLAY reuses the display engine and keeps it when a concurrent score finish
   assert.equal(busy.kill.mock.callCount(), 1)
 })
 
+test('a score follows the real game with its history and calls a draw only where the game ended', async t => {
+  const { review, coach, commands, launches } = coachFixture(t)
+  const shuffle = 'g1f3 g8f6 f3g1 f6g8'
+  const line = [...`${shuffle} ${shuffle} e2e4 e7e5`.split(' ')]
+  const steps = replay(undefined, line)
+  const at = (length, request, drawn = true) => coach.send({ ...review, root: steps[3].fen, record: { ply: 4, steps: steps.slice(0, length), clocks: [], drawn } },
+    { kind: 'score', ...request })
+  assert.deepEqual(await at(8, { ply: 8 }), { kind: 'score', score: 'Draw' }, 'the game ended on the third repetition')
+  assert.deepEqual(await at(8, { path: ['Nf3', 'Nf6', 'Ng1', 'Ng8'] }), { kind: 'score', score: 'Draw' }, 'repeats before the practice position count')
+  assert.equal(launches.mock.callCount(), 0)
+  assert.deepEqual(await at(8, { ply: 8 }, false), { kind: 'score', score: '+0.20' }, 'a player who lost on time did not draw')
+  assert.deepEqual(await at(10, { ply: 8 }), { kind: 'score', score: '+0.20' }, 'the players went on')
+  assert.equal(commands.at(-2), 'position startpos moves ' + line.slice(0, 8).join(' '))
+  assert.deepEqual(await at(10, { ply: 9 }), { kind: 'score', score: '-0.20' })
+  await at(10, { path: ['e4'] })
+  assert.equal(commands.at(-2), `position startpos moves ${shuffle} e2e4`)
+  await at(10, { ply: 0 })
+  assert.equal(commands.at(-2), 'position fen rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')
+  const row = (uci, score) => ({ uci, score, steps: replay(steps[3].fen, [uci]) })
+  review.rows = [row('b1c3', '#-4'), row('e2e4', '#3'), row('g1f3', '+1.00'), row('e2e4', '+2.00')]
+  const before = commands.length
+  for (const [request, score] of [
+    [{ path: [] }, '+2.00'], [{ ply: 4 }, '+2.00'], [{ path: ['Nc3'] }, '#-4'], [{ path: ['e4'] }, '#2'], [{ path: ['Nf3'] }, '+1.00'], [{ ply: 5 }, '+1.00']
+  ]) assert.deepEqual(await at(10, request), { kind: 'score', score }, 'a saved score needs no engine')
+  assert.equal(commands.length, before)
+  assert.deepEqual(await coach.send({ root: '7k/5K2/8/6Q1/8/8/8/8 w - - 0 1', rows: [null, { ...row('e2e4', '+9.00'), uci: 'g5g6' }] },
+    { kind: 'score', path: ['Qg6'] }), { kind: 'score', score: 'Draw' }, 'stalemate outranks a saved score')
+  assert.deepEqual(await coach.send({ root: '4k3/8/8/8/8/8/4R3/4K3 w - - 100 90', rows: [null, null, null, row('e2e4', '+3.48')] },
+    { kind: 'score', path: [] }), { kind: 'score', score: 'Draw' }, 'fifty quiet moves outrank a saved score, as chat says')
+  for (const ply of [-1, 11, .5, '1', null]) assert.equal((await at(10, { ply })).reason, 'invalid')
+  assert.equal((await coach.send(review, { kind: 'score', ply: 0 })).reason, 'invalid', 'the sample has no real game')
+})
+
 test('Ask accepts check notation for mate and legal moves after a draw', async () => {
   const coach = createCoach('')
   const score = (root, path) => coach.send({ root, rows: [] }, { kind: 'score', path })
@@ -360,4 +393,19 @@ test('a different immediate checkmate earns Good', () => {
   const analysis = ['g1g7', 'g1h2'].map(uci => ({ uci, line: [uci], score: { unit: 'mate', value: 1 } }))
   const { rows } = reviewRows(root, 'w', { first: null, second: analysis[0] }, 'g1h2', analysis)
   assert.deepEqual([rows[2].san, rows[2].grade], ['Qh2#', 'good'])
+})
+
+test('leaving the review stops an engine that is still starting', async t => {
+  const { review, coach, score, launches, reads } = coachFixture(t)
+  const hash = Promise.withResolvers()
+  reads.mock.mockImplementationOnce(() => [hash.promise])
+  const starting = score()
+  await coach.send(review, { kind: 'leave' })
+  hash.resolve()
+  assert.equal((await starting).kind, 'error')
+  assert.equal(launches.mock.callCount(), 0)
+  assert.equal((await score()).kind, 'score')
+  await coach.send(review, { kind: 'leave' })
+  assert.equal(launches.mock.calls[0].result.kill.mock.callCount(), 1)
+  assert.equal((await score()).kind, 'score', 'coming back scores again')
 })

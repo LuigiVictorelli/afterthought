@@ -1,11 +1,12 @@
-import { Chess } from 'chess.js'
+import { Chess, DEFAULT_POSITION } from 'chess.js'
 import { claude } from './claude'
 import { verifiedDepth, withEngine, type ScoreEngine } from './engine'
 import { replay } from './position'
 import { whiteScore } from './review'
+import type { GameRecord } from './practice'
 import type { reviewRows } from './review'
 
-type Review = { root: string; rows: ReturnType<typeof reviewRows>['rows'] }
+type Review = { root: string; rows: ReturnType<typeof reviewRows>['rows']; record?: GameRecord }
 type Turn = { path: string[]; question: string; answer: string; lines: string[][] }
 const models = new Map([['Opus', 'claude-opus-5-6'], ['Sonnet', 'claude-sonnet-5-6'], ['Haiku', 'claude-haiku-5-5']])
 const efforts = ['Low', 'Medium', 'High', 'XHigh', 'Max']
@@ -44,6 +45,49 @@ async function evaluate(engine: string, games: (Chess | null | 'tooLong')[], sig
   return results
 }
 
+// The real game can go on after a repetition that nobody claimed, or end in a win on time. Only its own result makes it a draw.
+function displayed({ root, rows, record }: Review, request: object) {
+  if ('ply' in request) {
+    const { ply } = request
+    if (!record || typeof ply !== 'number' || !Number.isInteger(ply) || ply < 0 || ply > record.steps.length) throw Error('invalid')
+    const steps = record.steps.slice(0, ply)
+    const game = new Chess(steps.at(-1)?.fen)
+    const drawn = ply === record.steps.length && record.drawn && (game.isDraw() || repeated(steps))
+    const saved = ply === record.ply ? rows[3]?.score : ply === record.ply + 1 ? afterMove(rows[2]) : null
+    return { game, played: { history: moveList(steps) }, over: game.isCheckmate() || drawn, saved }
+  }
+  if (!('path' in request)) throw Error('invalid')
+  const game = board(root, request.path)
+  const path = game.history({ verbose: true }).map(({ lan, after }) => ({ uci: lan, fen: after }))
+  const steps = [...record?.steps.slice(0, record.ply) ?? [], ...path]
+  const [first, ...rest] = path
+  const saved = !first ? rows[3]?.score : rest.length ? null : afterMove(rows.find(row => row?.uci === first.uci))
+  return { game, played: record ? { history: moveList(steps) } : {}, over: game.isGameOver() || !!first && repeated(steps), saved }
+}
+// A saved score counts from the practice position. One move later, the player is one move closer to giving mate.
+function afterMove(row: Review['rows'][number] | undefined) {
+  if (!row?.score) return null
+  const [, sign, moves] = /^#(-?)(\d+)$/.exec(row.score) ?? []
+  const moverMates = (sign === '-') === (row.steps[0]!.fen.split(' ')[1] === 'w')
+  return moves && moverMates ? `#${sign}${Number(moves) - 1}` : row.score
+}
+type Step = { uci: string; fen: string }
+const squares = (fen: string) => fen.split(' ', 4).join(' ')
+const moveList = (steps: Step[]) => steps.map(({ uci }) => uci).join(' ')
+function repeated(steps: Step[]) {
+  const seen = [DEFAULT_POSITION, ...steps.map(({ fen }) => fen)].map(squares)
+  return seen.filter(fen => fen === seen.at(-1)).length >= 3
+}
+
+async function scoreOf(engine: string, { game, played, over, saved }: ReturnType<typeof displayed>, signal: AbortSignal, scores: ScoreEngine) {
+  if (over) return game.isCheckmate() ? 'Checkmate' : 'Draw'
+  if (saved) return saved
+  const [best] = await withEngine(engine, signal,
+    search => search({ fen: game.fen(), ...played, depth: verifiedDepth, count: 1 }), scores).catch(() => { throw Error('engine') })
+  if (!best) throw Error('engine')
+  return whiteScore(best, game.turn())
+}
+
 function answer(root: string, text: string) {
   const [, prose, show] = /^ANSWER:?\s+([\s\S]+?)\s*\nSHOW:?\s+([^\n]+)$/.exec(text) ?? []
   const lines = show?.split('|')
@@ -60,13 +104,17 @@ export function createCoach(engine: string) {
   let scoring: AbortController | undefined
   function close() {
     pending?.abort()
+    pending = undefined
+  }
+  function stopScores() {
     scoring?.abort()
+    scoring = undefined
     scores.idle?.stop()
-    pending = scoring = undefined
   }
   async function send(review: Review, request: unknown) {
     if (!request || typeof request !== 'object' || !('kind' in request)) throw Error('invalid')
     if (request.kind === 'close') return close()
+    if (request.kind === 'leave') return stopScores()
     const score = request.kind === 'score'
     if (!score && pending) throw Error('busy')
     const job = new AbortController()
@@ -82,14 +130,13 @@ export function createCoach(engine: string) {
         await claude(signal)
         return { kind: 'connected' }
       }
+      if (score) {
+        const result = await scoreOf(engine, displayed(review, request), signal, scores)
+        signal.throwIfAborted()
+        return { kind: 'score', score: result }
+      }
       if (!('path' in request)) throw Error('invalid')
       const game = board(root, request.path)
-      if (score) {
-        const [result] = await evaluate(engine, [game], signal, scores)
-        signal.throwIfAborted()
-        if (!result || !('score' in result)) throw Error('engine')
-        return { kind: 'score', score: result.score }
-      }
       if (request.kind !== 'ask' || !('model' in request) || !('effort' in request) || !('question' in request)) throw Error('invalid')
       const { question, effort } = request
       const model = typeof request.model === 'string' && models.get(request.model)
@@ -126,6 +173,7 @@ export function createCoach(engine: string) {
   }
   return { send, reset() {
     close()
+    stopScores()
     history.length = 0
   } }
 }

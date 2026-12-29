@@ -33,8 +33,9 @@ function showPly(next, animate = true) {
   const { steps, home, clocks, start } = line ?? noLine
   if (next < 0 || next > steps.length) return
   const step = steps[next - 1] ?? start
+  const at = start ? { ply: next } : { path: steps.slice(0, next).map(({ san }) => san) }
   const slides = animate && Math.abs(next - ply) === 1
-  review.draw(step, step && moveNumber(next - 1 - home), slides, undefined, clocks[next])
+  review.draw(step, step && moveNumber(next - 1 - home), slides, undefined, clocks[next], at)
   if (slides) playMove(steps[Math.max(next, ply) - 1].san)
   ply = next
   for (const [i, el] of [...$('line').children].entries()) el.setAttribute('aria-current', i + 1 === ply)

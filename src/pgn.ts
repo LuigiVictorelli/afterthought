@@ -265,7 +265,9 @@ function readMainline(movetext: string): { moves: string[]; clocks: (string | nu
   return { moves, clocks, marker }
 }
 
-const trimClock = (text: string) => text.replace(/^0+:(?=\d+:)/, '').replace(/^0+(?=\d)/, '')
+// Tenths show only below ten seconds. The time is cut, never rounded up.
+const trimClock = (text: string) => text.replace(toSeconds(text.replace(/\..*/, '')) < 10 ? /(?<=\.\d)\d+/ : /\..*/, '')
+  .replace(/^0+:(?=\d+:)/, '').replace(/^0+(?=\d)/, '')
 const toSeconds = (text: string) => text.split(':').reduce((sum, part) => 60 * sum + Number(part), 0)
 const fromSeconds = (seconds: number) =>
   [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':')

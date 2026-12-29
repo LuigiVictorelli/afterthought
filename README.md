@@ -51,7 +51,9 @@ Review opens on the starting position and waits. Select **Intuitive**, **Calcula
 
 **Game** steps through the game you really played. It opens on the practice position and never plays by itself. Step forward to see your real move, then go on to the last move. **Home** goes to the start of the game. Select **Game** again to return to the practice position.
 
-While **Game** is open, both clocks show the time each player had left, with your opponent above the board and you below. The times come from the imported game. If it has no time for a position, no clock appears. Lichess games imported by username before clocks were added have none, and importing them again does not add them.
+While **Game** is open, both clocks show the time each player had left, with your opponent above the board and you below. The times come from the imported game and show tenths only below ten seconds. If it has no time for a position, no clock appears. Lichess games imported by username before clocks were added have none, and importing them again does not add them.
+
+The bar on the left of the board shows Stockfish's score for the position on the board, with your color at the bottom. `M3` means mate in 3. It appears once **Compare** finishes and follows every step, including moves you try in **Ask a question**. It shows `…` while Stockfish works on a new position. Without Stockfish it still shows the saved scores for the practice position and the first move of each line, and a dash elsewhere.
 
 **Best** is Stockfish's top choice. The scores favor White when positive and Black when negative. **Good** means the move lost less than five percentage points of winning chances compared with the best move. If you can checkmate in one move, any move that leaves the game going counts as a **Mistake**, even if you still have a winning position.
 

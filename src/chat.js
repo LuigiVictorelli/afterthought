@@ -1,11 +1,11 @@
 import { Chess } from 'chess.js'
 import { keepAnnotations } from './annotations.js'
+import { currentScore, onEvaluation, showEvaluation } from './evaluation.js'
 import { holdPlayer, moveNumber, plyTime, showLine } from './player.js'
 import { playMove } from './sound.js'
 import { $, icon, showOnline, sideName } from './ui.js'
 
 const answerDelay = 720
-const scoreDelay = 250
 const longestLine = 48
 const claudeLine = 'Claude’s line'
 const drawingHelp = $('drawingHelp').textContent
@@ -60,7 +60,6 @@ let pausedReview = null
 let panelView = 'out'
 let problem = null
 let work = null
-let scoring = null
 let timer = 0
 let shownPath = null
 
@@ -88,7 +87,6 @@ function setWork(next) {
 function cancelWork() {
   if (work?.question) work.reason = 'stopped'
   setWork(null)
-  scoring = null
   request({ kind: 'close' })
 }
 
@@ -110,7 +108,7 @@ function moveTo(ply, animated, dropped) {
   const { game, last } = position()
   board.settle()
   setMoves(game)
-  board.draw(last ? { uci: last.lan, san: last.san, fen: last.after } : null, last && moveNumber(ply - 1), animated, dropped, clocks())
+  board.draw(last ? { uci: last.lan, san: last.san, fen: last.after } : null, last && moveNumber(ply - 1), animated, dropped, clocks(), { path: here() })
   if (animated) playMove(chat.path[later - 1])
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate' : game.isDraw() ? 'Draw'
     : `${sideName(game.turn())} to move${game.inCheck() ? ' · Check' : ''}`
@@ -154,25 +152,10 @@ export function tryMove({ san }, dropped) {
 }
 
 function showScore(game) {
-  const path = here()
-  const id = path.join(' ')
   const over = game.isCheckmate() ? 'Mate' : game.isDraw() ? 'Draw' : null
-  const saved = chat.scores.get(id)
-  if (over || saved) scoring = null
-  else if (scoring?.id !== id) requestScore(id, path)
-  $('score').textContent = over ?? saved ?? (scoring.failed ? 'Unscored' : '…')
-  $('scoreDepth').hidden = !!over || !saved
-}
-function requestScore(id, path) {
-  const job = scoring = { id, failed: false }
-  setTimeout(async () => {
-    if (scoring !== job) return
-    const reply = await request({ kind: 'score', path })
-    if (scoring !== job) return
-    if (reply.kind === 'score') chat.scores.set(id, reply.score)
-    else job.failed = true
-    refreshLine()
-  }, scoreDelay)
+  const { score, failed } = currentScore()
+  $('score').textContent = over ?? score ?? (failed ? 'Unscored' : '…')
+  $('scoreDepth').hidden = !!over || !score || score === 'Draw'
 }
 
 function refreshLine(game) {
@@ -445,10 +428,12 @@ function openChat() {
   if (pausedReview) return
   const attempt = board.attempt()
   pausedReview = { ...holdPlayer(longestLine), restoreAnnotations: keepAnnotations(), scroll: $('panel').scrollTop }
-  chat ??= { root: attempt.root, topics: suggestions(attempt), history: [], scores: new Map(), draft: '', scroll: 0, untouched: false }
+  chat ??= { root: attempt.root, topics: suggestions(attempt), history: [], draft: '', scroll: 0, untouched: false }
   setLine(pausedReview.path, 'Review line')
   chat.ply = pausedReview.ply
-  setMoves(position().game)
+  const { game } = position()
+  setMoves(game)
+  showEvaluation(game.fen(), { path: here() })
   $('review').inert = true
   $('chat').inert = false
   $('panel').scrollTop = 0
@@ -481,4 +466,5 @@ export function resetChat() {
 export function connectChat(hooks) {
   board = hooks
   $('ask').onclick = openChat
+  onEvaluation(() => { if (chatOpen()) refreshLine() })
 }

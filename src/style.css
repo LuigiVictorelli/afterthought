@@ -12,6 +12,7 @@
   --gold: #efc359;
   --rail: clamp(186px,15.6vw,235px);
   --head: 62px;
+  --bar: 30px;
   --gutter: clamp(22px,3.45vw,68px);
   --details: clamp(360px,30.8vw,455px);
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
@@ -403,7 +404,9 @@ main {
 }
 
 figure {
-  width: round(down, min(var(--preferred,576px), 100% - var(--details) - var(--gutter), 100dvh - var(--head) - 110px), 1px);
+  --room: min(100% - var(--details) - var(--gutter), 100dvh - var(--head) - 110px);
+  --step: calc(8 * var(--dot, 1px));
+  width: min(round(var(--preferred,576px), var(--step)), round(down, var(--room), var(--step)));
   min-width: 0;
   position: relative;
   flex: none;
@@ -440,7 +443,8 @@ figure {
 #drawingHelp {
   flex: 1;
   min-width: 0;
-  margin-top: 7px;
+  /* One line needs more room than a small board has. */
+  margin: 7px -15px 0;
   text-align: center;
   font-size: 12px;
   color: #ababab;
@@ -541,6 +545,72 @@ figcaption {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+#evaluation {
+  --player: var(--white);
+  position: absolute;
+  inset: 0 calc(100% + 7px) 0 auto;
+  width: 22px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #242424;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
+}
+
+#surface[data-side=b] #evaluation {
+  --player: calc(100% - var(--white));
+}
+
+#evaluation[data-state=scored] {
+  background: var(--top);
+  --top: #45423f;
+  --bottom: #f1f0ed;
+}
+
+#surface[data-side=b] #evaluation[data-state=scored] {
+  --top: #f1f0ed;
+  --bottom: #45423f;
+}
+
+#evaluation::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--player);
+  background: var(--bottom);
+  transition: height .2s ease-out;
+}
+
+#evaluation[data-state=empty]::before {
+  transition: none;
+}
+
+#evaluationScore {
+  position: absolute;
+  inset: auto 0 5px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+  color: #c4c4c4;
+}
+
+#surface[data-side=w] [data-leader=b] #evaluationScore,
+#surface[data-side=b] [data-leader=w] #evaluationScore {
+  inset: 5px 0 auto;
+}
+
+[data-leader=w] #evaluationScore,
+#surface[data-side=w] [data-state=scored][data-leader=""] #evaluationScore {
+  color: #141414;
+}
+
+[data-leader=b] #evaluationScore,
+#surface[data-side=b] [data-state=scored][data-leader=""] #evaluationScore {
+  color: #f1f0ed;
 }
 
 #board,
@@ -1830,6 +1900,10 @@ body.focusMode {
     --gutter: 21px;
     --details: 350px;
   }
+
+  main {
+    padding-left: var(--bar);
+  }
 }
 
 @media (max-width: 1000px) {
@@ -1969,7 +2043,8 @@ body.focusMode {
   }
 
   figure {
-    width: min(100%, 510px, calc(100dvh - 320px));
+    --room: min(100% - 2 * var(--bar), 100dvh - 320px);
+    --preferred: 510px;
   }
 
   figcaption {
@@ -2091,7 +2166,8 @@ body.focusMode {
   }
 
   figure {
-    width: min(calc(100dvh - 108px), 48%);
+    --room: min(100dvh - 108px, 48% - var(--bar));
+    --preferred: 100vw;
   }
 
   #panel {
@@ -2150,7 +2226,8 @@ body.focusMode {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  #evaluation::before {
     transition: none !important;
   }
 
