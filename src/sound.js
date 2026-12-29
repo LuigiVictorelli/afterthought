@@ -1,0 +1,81 @@
+import capture from './sounds/capture.wav'
+import castle from './sounds/castle.wav'
+import check from './sounds/check.wav'
+import move from './sounds/move.wav'
+import { $, icon, preferences, remember } from './ui.js'
+
+const fade = .005
+const spacing = 70
+const staleAfter = 1000
+const idleAfter = 30_000
+
+// The files are 48 kHz, so decoding keeps their exact samples.
+const context = new AudioContext({ sampleRate: 48000 })
+const buffers = {}
+let voice = null
+let started = -Infinity
+let waiting = 0
+let stale = 0
+let idle = 0
+
+// Without an audio device, resume() may never settle and the audio clock stands still.
+const suspend = () => context.suspend().catch(() => {})
+const resume = () => context.resume().catch(() => {})
+suspend()
+for (const [name, bytes] of Object.entries({ move, capture, castle, check })) {
+  context.decodeAudioData(bytes.buffer).then(buffer => { buffers[name] = buffer })
+}
+
+function endVoice() {
+  if (!voice) return
+  const { source, gain, at } = voice
+  const now = context.currentTime
+  voice = null
+  if (now <= at) return gain.disconnect()
+  gain.gain.setValueAtTime(1, now)
+  gain.gain.linearRampToValueAtTime(0, now + fade)
+  source.stop(now + fade)
+}
+function start(name) {
+  endVoice()
+  resume()
+  const source = new AudioBufferSourceNode(context, { buffer: buffers[name] })
+  const gain = new GainNode(context)
+  source.connect(gain).connect(context.destination)
+  source.start()
+  voice = { source, gain, at: context.currentTime }
+  started = performance.now()
+  clearTimeout(stale)
+  clearTimeout(idle)
+  // A sound that a stopped audio clock still holds would play whenever a device appears.
+  stale = setTimeout(() => {
+    voice?.gain.disconnect()
+    voice = null
+  }, staleAfter)
+  idle = setTimeout(suspend, idleAfter)
+}
+
+const soundOf = san => /[+#]$/.test(san) ? 'check' : san.startsWith('O-O') ? 'castle' : san.includes('x') ? 'capture' : 'move'
+
+export function playMove(san) {
+  const name = soundOf(san)
+  if (preferences.muted || !buffers[name]) return
+  clearTimeout(waiting)
+  const wait = started + spacing - performance.now()
+  if (wait > 0) waiting = setTimeout(start, wait, name)
+  else start(name)
+}
+
+function showMute() {
+  const label = preferences.muted ? 'Unmute sounds' : 'Mute sounds'
+  $('mute').innerHTML = icon(preferences.muted ? 'muted' : 'sound')
+  $('mute').title = label
+  $('mute').setAttribute('aria-label', label)
+}
+$('mute').onclick = () => {
+  remember({ muted: !preferences.muted })
+  clearTimeout(waiting)
+  endVoice()
+  showMute()
+}
+showMute()

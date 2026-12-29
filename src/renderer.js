@@ -6,6 +6,7 @@ import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './choo
 import './import-view.js'
 import { go, onPage, page } from './pages.js'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly } from './player.js'
+import { playMove } from './sound.js'
 import { $, button, icon, pause, preferences, remember, select, sideName } from './ui.js'
 
 const body = document.body
@@ -397,6 +398,7 @@ async function lock(move, dropped) {
   const state = await reply
   if (move && !state.timedOut) {
     show(move, dropped)
+    playMove(move.san)
     await Promise.allSettled($('pieces').getAnimations({ subtree: true }).map(motion => motion.finished))
     await pause(500)
     place(null)
@@ -463,6 +465,7 @@ function reconsider(move, dropped) {
 }
 function choose(move, dropped) {
   reconsider(move, dropped)
+  if (move) playMove(move.san)
   saveDraft()
 }
 $('change').onclick = () => choose(null)

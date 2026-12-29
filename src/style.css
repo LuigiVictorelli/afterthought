@@ -1842,7 +1842,8 @@ body.focusMode {
     padding-inline: 15px;
   }
 
-  .tagline {
+  .tagline,
+  header:has(#restart:not([hidden])) #completed {
     display: none;
   }
 

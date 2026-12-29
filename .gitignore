@@ -62,6 +62,7 @@
 !/test/drill.test.mjs
 !/test/import.test.mjs
 !/test/practice.test.mjs
+!/test/sounds.test.mjs
 !/test/window.test.mjs
 !/scripts/
 !/scripts/build.mjs

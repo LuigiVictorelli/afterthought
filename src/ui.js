@@ -23,7 +23,9 @@ const icons = {
   import: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
   back: '<path d="M20 12H4m6-6-6 6 6 6"/>',
   chat: '<path d="M6 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 4zM7 9h10M7 13h6"/>',
-  close: '<path d="m6 6 12 12M6 18 18 6"/>'
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  sound: '<path d="M3 9.5v5h4l5 4.5V5L7 9.5zM15.5 9a4.2 4.2 0 0 1 0 6M18.3 6.3a8 8 0 0 1 0 11.4"/>',
+  muted: '<path d="M3 9.5v5h4l5 4.5V5L7 9.5zM16 9.5l5 5m0-5-5 5"/>'
 }
 export const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`
 for (const slot of document.querySelectorAll('[data-icon]')) slot.outerHTML = icon(slot.dataset.icon)
@@ -50,7 +52,7 @@ export function showOnline(feature, label) {
 }
 
 const key = 'afterthought.preferences'
-export const preferences = { seconds: 8, theme: 'Sage' }
+export const preferences = { seconds: 8, theme: 'Sage', muted: false }
 try {
   Object.assign(preferences, JSON.parse(localStorage.getItem(key)))
 } catch {}
