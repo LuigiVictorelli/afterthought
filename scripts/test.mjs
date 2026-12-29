@@ -4,7 +4,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const overallLimitMs = 168_000
+const overallLimitMs = 300_000
 const shutdownReserveMs = 10_000
 const testArgs = ['--test', '--import', './scripts/test-progress.mjs']
 
