@@ -758,7 +758,7 @@ async function importFiles({ app, window, page }, profile, requests) {
 }
 
 function query(profile, sql) {
-  const db = new DatabaseSync(join(profile, 'games.sqlite'), { readOnly: true, timeout: 2000 })
+  const db = new DatabaseSync(join(profile, 'games.sqlite'), { readOnly: true })
   try { return db.prepare(sql).all().map(row => ({ ...row })) }
   finally { db.close() }
 }
@@ -3134,27 +3134,26 @@ playthrough('practice', 'practice supplies unique decisions across shutdown and 
 
   const boards = []
   await withEngine(t, async () => {
-    const first = await launch(t, profile)
-    const begin = performance.now()
-    assert.equal((await start(first.page)).games, games.length)
     let interrupted, claims
     // Once the mistakes run out, a well-played move can stay in the pool. Only a mistake must come back.
     do {
-      if (interrupted) await drill(first.page, { kind: 'leave' })
+      const { page, close } = await launch(t, profile)
+      const begin = performance.now()
+      assert.equal((await start(page)).games, games.length)
       let reply
-      while ((reply = await send(first.page, { kind: 'next' })).kind !== 'pick') {
+      while ((reply = await send(page, { kind: 'next' })).kind !== 'pick') {
         assert.equal(reply.state, 'scanning')
         await pause()
       }
-      if (!interrupted) t.diagnostic(`First pick in ${Math.round(performance.now() - begin)} ms including engine startup`)
-      assert.deepEqual(Object.keys(await drill(first.page, { kind: 'accept' })), ['kind', 'side', 'sample'])
-      interrupted = await drill(first.page, { kind: 'start', seconds: 5 })
+      t.diagnostic(`First pick in ${Math.round(performance.now() - begin)} ms including engine startup`)
+      assert.deepEqual(Object.keys(await drill(page, { kind: 'accept' })), ['kind', 'side', 'sample'])
+      interrupted = await drill(page, { kind: 'start', seconds: 5 })
       assert.equal(interrupted.kind, 'timed')
+      assert.ok((await send(page, { kind: 'status' })).completed < games.length)
+      await close()
       claims = query(profile, 'SELECT outcome FROM claimed')
       assert.equal(claims.length, 1, 'a position left on the clock goes back to the pool')
     } while (claims[0].outcome !== 'mistake')
-    assert.ok((await send(first.page, { kind: 'status' })).completed < games.length)
-    await first.close()
     const saved = snapshot()
     assert.ok(saved.length > 0)
     const { page, close } = await launch(t, profile)

@@ -614,6 +614,7 @@ test('an interrupted well-played move waits for two mistakes, then comes back on
   startAndCompare(library.store, { fen: another })
   assert.equal(claim(), good)
   startAndCompare(library.store, { fen: good })
+  library.store.attempt({ action: 'complete', fen: good, analysis }, '2026-01-01')
   assert.equal(claim(), undefined)
 })
 
