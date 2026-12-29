@@ -1,7 +1,7 @@
 import { Chess, DEFAULT_POSITION } from 'chess.js'
 import { keepAnnotations } from './annotations.js'
 import { cancelWork, connectChat, escapeChat, focusChat, openChat, resetChat, showMove } from './chat.js'
-import { addressOf } from './evaluation.js'
+import { addressOf, keyOf } from './evaluation.js'
 import { openedLine, pausePlayer, plyTime, redrawPly, showLine } from './player.js'
 import { playMove } from './sound.js'
 import { $, icon, moveNumber, select } from './ui.js'
@@ -20,6 +20,7 @@ let author = ''
 let cursor = 0
 let timer = 0
 let touches = 0
+let played = ''
 let scrolling = 0
 let until = 0
 let spots = []
@@ -116,6 +117,8 @@ export function tryMove({ san }, dropped) {
     setLine(ply, [...path, san], 'Your line')
   }
   moveTo(cursor + 1, true, dropped)
+  played = keyOf(standing())
+  showMove()
 }
 
 function showTried() {
@@ -260,6 +263,7 @@ export function resetAnalysis() {
   closeAnalysis(false)
   game = null
   tab = 'moves'
+  played = ''
   resetChat()
 }
 export function analysisKey({ key, target }) {
@@ -286,11 +290,8 @@ export function connectAnalysis(hooks) {
   })) $(id).onclick = onclick
   connectChat({
     attempt: hooks.attempt, settle: hooks.settle, standing, nameHere, playAnswer, stop, touches: () => touches,
-    own: () => inLine() && author === 'Your line',
-    home: () => ({ ply: game.home, path: [] }),
-    goHome() {
-      if (base < game.home) setLine(game.home, [])
-      visit(game.home, false)
-    }
+    // A move played on the board can also be the next one of the game or of Claude's line.
+    own: () => inLine() && author === 'Your line' || keyOf(standing()) === played,
+    home: () => ({ ply: game.home, path: [] })
   })
 }

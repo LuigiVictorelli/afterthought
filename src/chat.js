@@ -109,10 +109,8 @@ export function showPrompts() {
   box.innerHTML = '<div class="label">About the practice position</div>' + prompts.map(question =>
     `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')
   for (const [i, el] of [...box.querySelectorAll('.prompt')].entries()) {
-    el.onclick = () => {
-      board.goHome()
-      ask(prompts[i])
-    }
+    // The board stays, because a draft may be about it.
+    el.onclick = () => ask(prompts[i], board.home(), '')
   }
 }
 export function showMove() {
