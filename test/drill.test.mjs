@@ -577,12 +577,14 @@ test('a brief lock while the player moves on does not cost the deepest result', 
   const { session, comparing, both, writes, lock } = await improving(t)
   await both(14)
   await comparing
-  lock(true)
-  await both(30)
-  const left = session.replacePosition(async () => {})
-  setTimeout(lock, 250, false)
-  await left
-  assert.deepEqual(writes.map(([{ depth }]) => depth), [14, 30])
+  for (const [depth, locked] of [[29, 250], [30, 985]]) {
+    lock(true)
+    await both(depth)
+    const left = session.replacePosition(async () => {})
+    setTimeout(lock, locked, false)
+    await left
+    assert.equal(writes.at(-1)[0].depth, depth, `a lock of ${locked} ms`)
+  }
 })
 
 test('a comparison read back from storage keeps its scores while its lines go deeper', async t => {

@@ -312,7 +312,8 @@ function moveTimes(chesscom: boolean, timeControl: string | null, starts: (strin
     const unclear = !confirmed && !(chesscom && !recorded[i % 2])
     if (!control || !clock || control.increment && unclear) return null
     const before = i > 1 ? recorded[i - 2] : chesscom && confirmed ? String(control.base) : null
-    if (!before) return null
+    // More digits than nanoseconds could round either way.
+    if (!before || /\.\d{10}/.test(`${before} ${clock}`)) return null
     const ns = toNs(before) + control.increment * second - toNs(clock)
     return ns < 0 ? null : { text: timeText(ns, tenths), ms: ns / 1e6 }
   })

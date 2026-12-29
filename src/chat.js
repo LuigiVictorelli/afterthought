@@ -103,17 +103,20 @@ export function showPrompts() {
   const prompts = work ? [] : suggestions(board.attempt()).filter(question => !asked.has(question)).slice(0, 3)
   if (prompts.join() === shownPrompts) return
   shownPrompts = prompts.join()
-  const focused = box.contains(document.activeElement) && document.activeElement.textContent
+  const focused = [...box.querySelectorAll('.prompt')].indexOf(document.activeElement)
+  const kept = document.activeElement.textContent
   box.hidden = !prompts.length
   box.innerHTML = '<div class="label">About the practice position</div>' + prompts.map(question =>
     `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')
-  for (const [i, el] of [...box.querySelectorAll('.prompt')].entries()) {
+  const next = [...box.querySelectorAll('.prompt')]
+  for (const [i, el] of next.entries()) {
     el.onclick = () => {
       board.goHome()
       ask(prompts[i])
     }
-    if (el.textContent === focused) el.focus({ preventScroll: true })
   }
+  // The question may have moved or changed, so focus goes to the same words or else to the same place.
+  if (focused >= 0) (next.find(el => el.textContent === kept) ?? next[focused] ?? next.at(-1))?.focus({ preventScroll: true })
 }
 export function showMove() {
   if (!$('offbook')) return
@@ -284,7 +287,7 @@ function mount() {
   box.value = chat.draft
   box.oninput = () => {
     chat.draft = box.value
-    if (box.value) board.stop()
+    board.stop()
     box.style.height = 'auto'
     box.style.height = Math.min(94, box.scrollHeight) + 'px'
     $('send').disabled = !!work || !box.value.trim()
