@@ -286,8 +286,9 @@ function mount() {
   const box = $('message')
   box.value = chat.draft
   box.oninput = () => {
+    // Also runs without an edit, when Claude starts or ends.
+    if (box.value !== chat.draft) board.stop()
     chat.draft = box.value
-    board.stop()
     box.style.height = 'auto'
     box.style.height = Math.min(94, box.scrollHeight) + 'px'
     $('send').disabled = !!work || !box.value.trim()
