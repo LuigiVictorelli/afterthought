@@ -86,7 +86,8 @@ input:focus-visible,
 
 /* Chromium can leave animated descendants inert after their ancestor unlocks. */
 [inert] *,
-.locked :not(#comparing) {
+.locked :not(#comparing),
+.opening #app :not(header, #mute, #mute *) {
   interactivity: inert;
 }
 
@@ -1897,6 +1898,11 @@ body.focusMode {
 
   header {
     padding: 0 10px;
+  }
+
+  #offline {
+    flex: initial;
+    white-space: normal;
   }
 
   h1 {

@@ -2064,8 +2064,25 @@ playthrough('practice', 'the mute button fits, silences everything and is rememb
     await resize(window, page, size)
     await checkHeader(page, name + '-choose')
   }
+  await first.app.evaluate(({ ipcMain }) => {
+    const open = ipcMain._invokeHandlers.get('drill')
+    ipcMain.removeHandler('drill')
+    ipcMain.handle('drill', async (event, command) => {
+      if (command.kind === 'sample') await new Promise(resolve => { globalThis.finishOpening = resolve })
+      return open(event, command)
+    })
+  })
   await page.locator('#sample').click()
+  const reachable = () => page.locator('button').evaluateAll(all => all.filter(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+  }).map(el => el.id))
+  assert.deepEqual(await reachable(), ['mute'], 'only mute works while a position opens')
+  await page.locator('#mute').click()
+  await page.locator('#mute').click()
+  await first.app.evaluate(() => globalThis.finishOpening())
   await page.locator('#start').waitFor()
+  assert.ok((await reachable()).includes('start'))
   const surface = page.locator('#surface')
   await checkHeader(page, 'small-ready')
   const small = await surface.boundingBox()

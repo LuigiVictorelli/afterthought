@@ -273,12 +273,12 @@ async function reopen() {
 
 async function openPosition(kind, autostart) {
   cancelSeek()
-  $('app').inert = true
+  document.body.classList.add('opening')
   let state
   try {
     state = await window.drill.send({ kind })
   } finally {
-    $('app').inert = false
+    document.body.classList.remove('opening')
   }
   drill.open(state, autostart)
 }
