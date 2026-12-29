@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { access, constants, copyFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
@@ -17,7 +17,6 @@ import { openLibrary } from '../build/library.js'
 import { readGame } from '../build/pgn.js'
 import { openStore } from '../build/storage.js'
 import { replay } from '../build/position.js'
-import { names as soundNames, readWav } from '../scripts/sounds.mjs'
 import { killTree } from '../scripts/test.mjs'
 
 const packagedPath = process.env.AFTERTHOUGHT_EXE
@@ -242,7 +241,10 @@ async function listen(page) {
       window.tap.getFloatTimeDomainData(samples)
       return Math.max(...samples.slice(-window.tap.context.sampleRate * ms / 1000).map(Math.abs))
     }
-  }, soundNames.map(name => [name, [...readWav(name)]]))
+  }, ['move', 'capture', 'castle', 'check'].map(name => {
+    const { buffer } = new Uint8Array(readFileSync(new URL(`../src/sounds/${name}.wav`, import.meta.url)))
+    return [name, Array.from(new Int16Array(buffer, 44), sample => sample / 32768)]
+  }))
   let checked = 0
   return {
     // Waits out the spacing between sounds, so a late or second sound shows up too.

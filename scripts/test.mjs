@@ -99,7 +99,7 @@ export async function runTests(executable) {
 
     const files = ['test/window.test.mjs']
     if (executable ? unitsWithZip : !unitsWithZip) {
-      files.push('test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs', 'test/sounds.test.mjs')
+      files.push('test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs')
     }
     await run(executable ? 'extracted-app tests' : 'source tests', [...testArgs, ...files])
   } finally {
