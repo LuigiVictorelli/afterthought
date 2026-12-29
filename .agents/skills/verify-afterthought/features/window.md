@@ -41,6 +41,10 @@ Only the extracted app runs the scan test, through the sandboxed practice API. S
 
 With Stockfish, the test also closes the window mid-scan and mid-clock, then resumes with the same profile. The order varies between runs. The output includes winning chances, sample rejections, first-pick latency and elapsed intervals between observed progress updates after reopening. Without an engine, the extracted check ends after verifying the filters and missing-engine state.
 
+## Board arrows
+
+The test compares window pixels. A right-drag must change nothing on the board until release, and the arrow's body must stay inside its head in every direction.
+
 ## Progress bars
 
 The test holds the import, search and Compare bars on screen with fake replies. It reads each name from Chromium's accessibility tree and checks contrast in a light and a dark forced-colors palette. Inspect the `forced-*` captures. While Compare waits, the controls around its bar must stay locked.

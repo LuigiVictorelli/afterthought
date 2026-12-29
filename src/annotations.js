@@ -1,6 +1,6 @@
 import { $ } from './ui.js'
 
-const tip = '<defs><marker id="tipArrow" markerUnits="userSpaceOnUse" markerWidth="51" markerHeight="52" refX="43" refY="26" orient="auto"><path fill="#ff981f" d="M0 0 49 26 0 52 8 26Z"/></marker></defs>'
+const tip = '<defs><marker id="tipArrow" markerUnits="userSpaceOnUse" markerWidth="51" markerHeight="52" refX="20" refY="26" orient="auto"><path fill="#ff981f" d="M0 0 49 26 0 52 8 26Z"/></marker></defs>'
 const marks = new Set()
 const arrows = new Set()
 let drawing = null
@@ -34,8 +34,8 @@ function arrowPath([x1, y1], [x2, y2]) {
   const cornerX = knight && Math.abs(x2 - x1) === 200 ? x2 : x1
   const cornerY = knight && Math.abs(y2 - y1) === 200 ? y2 : y1
   const length = Math.hypot(x2 - cornerX, y2 - cornerY)
-  const endX = x2 - 10 * (x2 - cornerX) / length
-  const endY = y2 - 10 * (y2 - cornerY) / length
+  const endX = x2 - 33 * (x2 - cornerX) / length
+  const endY = y2 - 33 * (y2 - cornerY) / length
   const corner = knight ? ` L${cornerX} ${cornerY}` : ''
   return `<path d="M${x1} ${y1}${corner} L${endX} ${endY}" marker-end="url(#tipArrow)"/>`
 }
@@ -44,10 +44,8 @@ export function annotate(men, { mark, squareAt, xy, enabled }) {
   function draw() {
     $('squaresInk').replaceChildren()
     for (const square of marks) mark(square, 'ink', $('squaresInk'))
-    const shown = new Set(arrows)
-    if (drawing?.to && drawing.to !== drawing.from) shown.add(drawing.from + drawing.to)
     const center = square => xy(square).map(n => 100 * n + 50)
-    $('arrows').innerHTML = tip + [...shown].map(path => arrowPath(center(path.slice(0, 2)), center(path.slice(2)))).join('')
+    $('arrows').innerHTML = tip + [...arrows].map(path => arrowPath(center(path.slice(0, 2)), center(path.slice(2)))).join('')
   }
 
   men.addEventListener('pointerdown', e => {
@@ -55,15 +53,8 @@ export function annotate(men, { mark, squareAt, xy, enabled }) {
     if (e.button !== 2 || !enabled()) return
     const from = squareAt(e)
     if (!from) return
-    drawing = { id: e.pointerId, from, to: from }
+    drawing = { id: e.pointerId, from }
     men.setPointerCapture(e.pointerId)
-  })
-  men.addEventListener('pointermove', e => {
-    if (drawing?.id !== e.pointerId) return
-    const to = squareAt(e)
-    if (to === drawing.to) return
-    drawing.to = to
-    draw()
   })
   men.addEventListener('pointerup', e => {
     if (drawing?.id !== e.pointerId || e.button !== 2) return
@@ -74,9 +65,5 @@ export function annotate(men, { mark, squareAt, xy, enabled }) {
     else if (to) toggle(arrows, from + to)
     draw()
   })
-  men.addEventListener('lostpointercapture', () => {
-    if (!drawing) return
-    drawing = null
-    draw()
-  })
+  men.addEventListener('lostpointercapture', () => { drawing = null })
 }
