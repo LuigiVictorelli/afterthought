@@ -601,25 +601,31 @@ test('an interrupted well-played move waits for two mistakes, then comes back on
   let draw = 0
   t.mock.method(Math, 'random', () => draw)
   const [good, mistake] = await scanGames(library.db, 'GM')
-  assert.equal(library.store.claim({})?.fen, good)
+  let practice
+  async function open() {
+    practice = createPractice(library.store, 'missing.exe')
+    practice.request(start({}))
+    assert.equal((await settle(practice)).state, 'done')
+  }
+  const next = () => practice.request({ kind: 'next' }).pick
+  await open()
+  const offered = next()
+  assert.equal(offered.fen, good)
   library.store.attempt({ action: 'start', fen: good }, '2026-01-01')
   library.reopen()
   draw = 0.99
-  const practice = createPractice(library.store, 'missing.exe')
-  practice.request(start({}))
-  assert.equal((await settle(practice)).state, 'done')
-  const claim = () => practice.request({ kind: 'next' }).pick?.fen
-  assert.equal(claim(), mistake)
+  await open()
+  assert.equal(next().fen, mistake)
   startAndCompare(library.store, { fen: mistake })
-  assert.equal(claim(), undefined)
+  assert.equal(next(), undefined)
   const [another] = await scanGames(library.db, 'M')
-  assert.equal(claim(), another)
+  assert.equal(next().fen, another)
   startAndCompare(library.store, { fen: another })
-  assert.equal(claim(), good)
-  startAndCompare(library.store, { fen: good })
+  assert.deepEqual(next(), offered)
+  assert.equal(startAndCompare(library.store, { fen: good }).finished.played.uci, 'g1f3')
   library.store.attempt({ action: 'complete', fen: good, analysis }, '2026-01-01')
   for (const fen of await scanGames(library.db, 'MM')) {
-    assert.equal(claim(), fen)
+    assert.equal(next().fen, fen)
     startAndCompare(library.store, { fen })
   }
   const status = await settle(practice)
