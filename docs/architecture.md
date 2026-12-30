@@ -1,6 +1,6 @@
 # Architecture
 
-This page gives the reasons and limits that the code cannot show. The types in `src/bridge.ts` define every request, and the tests define the exact rules.
+The types in `src/bridge.ts` define every request, and the tests define the exact rules.
 
 ## Processes
 
@@ -18,7 +18,7 @@ Before **Start**, the page knows only the side to play and whether it is the sam
 
 ## Left out on purpose
 
-These are decisions. Do not add what they leave out.
+Do not add what these leave out.
 
 - The page never shows winning chances as a number.
 - **Best** has no grade. **Compare** never mixes search depths.
@@ -27,7 +27,7 @@ These are decisions. Do not add what they leave out.
 - Review opens on the starting position with no line selected. Playback controls stay hidden until one is selected. A selected line plays once, then stops. New analysis never replaces a line while it plays. The game never plays by itself.
 - Jumps, resets and restored boards make no sound. Sounds never overlap, and a delayed one is dropped. Muting works even while other controls are locked.
 - The calculation view omits the timed choice. The player can return to it through **Intuitive**.
-- The app never guesses a clock or move time. If the game has no reliable time, it shows none. Times are cut, never rounded up, and show tenths only below ten seconds.
+- The app never guesses a clock or move time. Times are cut, never rounded up, and show tenths only below ten seconds.
 - A comparison from an earlier run keeps its scores and labels.
 - Practice uses only the player's own moves. It leaves out undated games when a date range is set. It also leaves out positions with one legal move or at most 10% winning chances, good moves on the first turn or between nearly equal choices, boards already used, and positions within two half-moves of a used one. Routine recaptures come last.
 - A lone interrupted position waits until the player chooses **Play again**.
@@ -47,7 +47,7 @@ These are decisions. Do not add what they leave out.
 
 ## Choosing positions
 
-Practice aims for one well-played move to every two mistakes. The order stays random, so that the player cannot predict which comes next. Even after a streak, either kind can come.
+Practice aims for one well-played move to every two mistakes. The order stays random, so that the player cannot predict which comes next.
 
 Games come in a saved random order. A new selection shuffles its games again, so that games the last selection left out get an equal chance. During a scan, claims stop at the first unchecked game in that order. Otherwise a queue built under a narrower selection would fill the first draws.
 
@@ -60,6 +60,6 @@ Two rules come from outside:
 
 Claude Code runs only when the player chooses **Connect Claude** or asks a question. It gets no tools, MCP servers, saved session or inherited environment beyond a short list. It receives positions, lines, scores and the chat. Main never adds names, notes, dates or the saved PGN.
 
-An answer must not cost money. Before each question, main requires a subscription and proof that usage credits cannot pay. If credits are enabled but empty, an automatic reload or a monthly reset can make them spendable during the answer. In that case a fresh process, which receives no chess data, checks again before each set of board results goes out. If the usage reply is missing or unclear, stop.
+Before each question, main requires a subscription and proof that usage credits cannot pay. If credits are enabled but empty, an automatic reload or a monthly reset can make them spendable during the answer. In that case a fresh process, which receives no chess data, checks again before each set of board results goes out. If the usage reply is missing or unclear, stop.
 
 Claude's moves are untrusted. Main replays each line with chess.js before the page shows it.

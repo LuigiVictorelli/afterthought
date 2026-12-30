@@ -24,7 +24,7 @@ npm.cmd run setup
 if ($LASTEXITCODE) { throw 'Setup failed' }
 ```
 
-For live analysis, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of the Stockfish file that the [README](../../../README.md) names. Keep it outside the copy. The drivers place and remove their own copies.
+For live analysis, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of the Stockfish file that the [README](../../../README.md) names. Keep it outside the copy.
 
 ## Drive
 
