@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, readdirSync, rmdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { ownTemp } from './temp.mjs'
 
 const root = join(import.meta.dirname, '..')
@@ -18,9 +18,8 @@ function remove(path) {
 
 // The index saved beside a verification copy records the source it started with.
 function isEdited(proof, copy) {
-  if (existsSync(join(copy, '.git'))) return true
   return execFileSync('git', [
-    'ls-files', '--modified', '--others', ...outputs.map(name => `--exclude=/${name}`)
+    'ls-files', '--modified', '--others', ...outputs.map(name => `--exclude=/${name}/`)
   ], {
     cwd: copy, encoding: 'utf8',
     env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: copy, GIT_INDEX_FILE: join(proof, 'index') }
@@ -28,10 +27,13 @@ function isEdited(proof, copy) {
 }
 
 function cleanTemp(path) {
+  if (!isFolder(path)) return
   const copy = join(path, 'Afterthought [1] ~')
-  if (!isFolder(copy) || !isEdited(path, copy)) return remove(path)
-  for (const name of outputs) remove(join(copy, name))
-  console.log('Kept edited copy', copy)
+  const isCopy = basename(path).startsWith('test-proof-') && isFolder(copy)
+  const hasRepository = readdirSync(path).some(name => existsSync(join(path, name, '.git')))
+  if (!hasRepository && !(isCopy && isEdited(path, copy))) return remove(path)
+  if (isCopy) for (const name of outputs) remove(join(copy, name))
+  console.log('Kept work in', path)
 }
 
 function attempt(action, path) {
