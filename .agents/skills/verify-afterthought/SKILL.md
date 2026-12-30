@@ -24,7 +24,7 @@ npm.cmd run setup
 if ($LASTEXITCODE) { throw 'Setup failed' }
 ```
 
-For live analysis, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of the Stockfish file that the [README](../../../README.md) names. Keep it outside the copy.
+For live analysis, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of `stockfish-windows-x86-64-universal.exe` from [Stockfish 19](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19). Keep it outside the copy.
 
 ## Drive
 

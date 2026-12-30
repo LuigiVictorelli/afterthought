@@ -1,0 +1,6 @@
+The chess pieces are the unmodified cm-chessboard standard sprite by Cburnett,
+Rfc1394 and shaack under CC BY-SA 3.0.
+
+License: https://creativecommons.org/licenses/by-sa/3.0/
+Source: https://github.com/shaack/cm-chessboard
+Original pieces: https://commons.wikimedia.org/wiki/Category:SVG_chess_pieces/Standard

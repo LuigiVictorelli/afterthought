@@ -21,9 +21,7 @@
 !/.npmrc
 !/AGENTS.md
 !/LICENSE
-!/README.md
-!/docs/
-!/docs/architecture.md
+!/LICENSE-chess-pieces.txt
 !/package.json
 !/t3.json
 !/package-lock.json
