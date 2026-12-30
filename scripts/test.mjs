@@ -73,12 +73,15 @@ export async function runTests(executable) {
       stopTree(child)
     }, stallLimitMs)
     // Each test adds a file to this folder and removes it, which changes the folder's time.
+    // scripts/clean.mjs can delete the folder during a run. That is no progress, and it must not end this process first.
     let changed = 0
     const progress = setInterval(() => {
-      const { mtimeMs } = statSync(running)
-      if (mtimeMs === changed) return
-      changed = mtimeMs
-      timer.refresh()
+      try {
+        const { mtimeMs } = statSync(running)
+        if (mtimeMs === changed) return
+        changed = mtimeMs
+        timer.refresh()
+      } catch {}
     }, 1000)
     try {
       const [code] = await once(child, 'exit')
