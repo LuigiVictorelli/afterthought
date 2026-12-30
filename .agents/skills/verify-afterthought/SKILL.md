@@ -55,7 +55,7 @@ After each command, the driver prints an accessibility snapshot and the path of 
 | `reopen` | Restart with the same profile |
 | `quit` | Close the window and end the session |
 
-Use **Connect Claude** only if the task asks for a live check.
+Use **Connect Claude** or send a question only if the task asks for a live check.
 
 Compare what you see with the README. Finish with `quit`, even after a failure, and check for exit 0. Report only what you tried. Separate driver failures from app behavior.
 
@@ -69,7 +69,7 @@ npm.cmd run verify
 if ($LASTEXITCODE) { throw 'Verification failed' }
 ```
 
-The full window tests run on the extracted app. The development app gets them only with the engine or through `npm.cmd test`.
+The full window tests run on the extracted app. The development app gets them only with the engine or through `npm.cmd test`, and it always skips the practice scan.
 
 Open every `window-*.png` in the proof folder. Look for text that is cut off or overlaps, a board or evaluation bar that does not fit, and a promotion picker that covers the board.
 

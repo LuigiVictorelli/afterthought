@@ -36,7 +36,7 @@ You can practice while an import runs. The summary says why each game was skippe
 2. Choose a time limit and press **Start**. Your first legal move locks in. If time runs out, you go on without one.
 3. Play a move again with no clock. It can be the same one. Set your confidence, and add a note under **Reasoning** if you like.
 4. Choose **Compare**. Select **Intuitive**, **Calculated** or **Best** to play that line.
-5. Choose **Next position**. The clock starts again.
+5. Choose **Next position**. If one is ready, the clock starts at once.
 
 **Good** means the move cost less than five percentage points of winning chances. If you had mate in one, any move that lets the game go on is a **Mistake**. The scores can still change while Stockfish searches deeper, up to depth 30.
 
@@ -61,11 +61,11 @@ Claude can be wrong. Check its line against Stockfish. Leaving **Analysis** stop
 Your games and results stay on this PC. There is no telemetry. The app goes online only for two things you start:
 
 - An import sends Chess.com or Lichess the username and the app's name and version.
-- A question sends Anthropic your question, the recent chat, the position, moves and engine analysis. It leaves out names, notes and files. Anthropic's data policies apply.
+- A question sends Anthropic your question, the recent chat, the position, moves and engine analysis. It leaves out saved names, dates, notes and files, so keep personal details out of your questions. Connecting and asking also check your subscription online. Anthropic's data policies apply.
 
 ## Develop
 
-Install the tools with the first two commands above. `npm.cmd start` builds and opens the app. For analysis there, put the Stockfish file in `node_modules/electron/dist`. `npm.cmd test` runs the checks and tests, also on a Mac as `npm test`. `npm.cmd run verify` also builds and tests the ZIP. Read [AGENTS.md](AGENTS.md) before you change anything.
+Install the tools with the first two commands above. `npm.cmd start` builds and opens the app. For analysis there, put the Stockfish file in `node_modules/electron/dist`, and remove it before you run tests. Tests need a Git clone, not the downloaded ZIP. `npm.cmd test` runs the checks and tests, also on a Mac as `npm test`. `npm.cmd run verify` also builds and tests the ZIP. Read [AGENTS.md](AGENTS.md) before you change anything.
 
 ## Credits
 

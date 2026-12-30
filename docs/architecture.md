@@ -33,11 +33,11 @@ Games come in a saved random order. A new selection shuffles its games again, so
 Two rules come from outside:
 
 - Winning chances use the [Lichess curve](https://lichess.org/page/accuracy).
-- Speeds use the limits of [Chess.com](https://support.chess.com/en/articles/8705367-why-are-there-different-ratings-in-live-chess) and [Lichess](https://lichess.org/faq#time-controls). Clocks from an unknown site use the Lichess limits.
+- Speeds use the limits of [Chess.com](https://support.chess.com/en/articles/8705367-why-are-there-different-ratings-in-live-chess) and [Lichess](https://lichess.org/faq#time-controls).
 
 ## Ask Claude
 
-Claude Code runs only when the player chooses **Connect Claude** or asks a question. It gets no tools, MCP servers, saved session or inherited environment beyond a short list. It receives positions, lines, scores and the chat. It never receives names, notes, dates or the saved PGN.
+Claude Code runs only when the player chooses **Connect Claude** or asks a question. It gets no tools, MCP servers, saved session or inherited environment beyond a short list. It receives positions, lines, scores and the chat. Main never adds names, notes, dates or the saved PGN.
 
 An answer must not cost money. Before each question, main requires a subscription and proof that usage credits cannot pay. If credits are enabled but empty, an automatic reload or a monthly reset can make them spendable during the answer. In that case a fresh process, which receives no chess data, checks again before each set of board results goes out. If the usage reply is missing or unclear, stop.
 
