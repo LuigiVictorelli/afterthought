@@ -12,6 +12,6 @@
 
 | Mistake | What catches it |
 | --- | --- |
-| A property, element kind or reply that does not exist | `npm run typecheck` |
-| A reply that nothing waits for, or an unused name | `npm run lint` |
+| A property or reply that does not exist | `npm run typecheck` |
+| A promise that nothing waits for, or an unused or undefined name | `npm run lint` |
 | A name, username, email address or home folder in a file, commit or pull request description | `npm run personal` |

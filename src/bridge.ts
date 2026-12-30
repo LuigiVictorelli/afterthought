@@ -13,12 +13,13 @@ export type DrillRequest =
   | { kind: 'start'; seconds: number }
   | { kind: 'lock'; root: string; uci: string | null }
   | { kind: 'draft' } & Choice
-  | { kind: 'compare' } & Choice
+  | { kind: 'compare'; uci: string; confidence: number } & Choice
 export type State = ReturnType<ReturnType<typeof createSession>['view']> & { storageError?: true }
 export type Attempt = Exclude<State, { kind: 'none' }>
 export type Reviewed = Extract<State, { kind: 'review' | 'failed' }>
 type DrillReply<Kind> = Kind extends 'recall' ? { kind: 'recalled'; first: Move | null }
   : Kind extends 'draft' | 'save' ? { unsaved?: boolean | undefined }
+    : Kind extends 'leave' ? Extract<State, { kind: 'none' }>
     : Kind extends 'start' | 'compare' | 'retry' ? State | { kind: 'writeFailed' }
       : State
 

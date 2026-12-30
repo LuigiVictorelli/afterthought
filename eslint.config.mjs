@@ -11,8 +11,6 @@ export default defineConfig(
     languageOptions: { parser: ts.parser, parserOptions: { project: ['tsconfig.json', 'tsconfig.lint.json'] } },
     plugins: { '@typescript-eslint': ts.plugin },
     rules: {
-      // Tests pass functions to the page, where other globals exist. TypeScript checks the names in src.
-      'no-undef': 'off',
       'no-empty': ['error', { allowEmptyCatch: true }],
       '@typescript-eslint/no-floating-promises': ['error', {
         allowForKnownSafeCalls: [{ from: 'package', package: 'node:test', name: ['test', 'default'] }]
@@ -22,9 +20,20 @@ export default defineConfig(
     }
   },
   {
+    // Tests also pass functions to the page, so its names are allowed here.
+    files: ['**/*.mjs'],
+    languageOptions: {
+      globals: Object.fromEntries(`process console Buffer require fetch performance setTimeout clearTimeout setInterval
+        clearInterval setImmediate document window location frames innerWidth innerHeight devicePixelRatio getComputedStyle
+        requestAnimationFrame`.split(/\s+/).map(name => [name, 'readonly']))
+    }
+  },
+  {
     files: ['src/**/*.ts'],
     extends: [ts.configs.recommendedTypeChecked],
     rules: {
+      // TypeScript checks these names.
+      'no-undef': 'off',
       // Functions made by closures do not use `this`, and async functions here often only fit an interface.
       '@typescript-eslint/unbound-method': 'off',
       '@typescript-eslint/require-await': 'off',

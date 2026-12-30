@@ -644,7 +644,8 @@ function showReview(state: Reviewed) {
   const failed = kind === 'failed'
   openPanel('review')
   if (!reduce.matches) $('review').animate([{ opacity: .3 }, { opacity: 1 }], { duration: 175 })
-  $('played').textContent = [sample ? 'Sample' : speed && groups[speed][0], date && longDate(date), sideName(side)].filter(Boolean).join(' · ')
+  // The saved speed is not checked when it is read, so it can lack a group.
+  $('played').textContent = [sample ? 'Sample' : speed && groups[speed]?.[0], date && longDate(date), sideName(side)].filter(Boolean).join(' · ')
   $('judgment').textContent = !first ? 'Time expired' : first.uci === second.uci ? 'Same move' : 'You changed your move'
   $('perspective').hidden = failed
   $('failure').hidden = !failed

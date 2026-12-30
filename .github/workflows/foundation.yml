@@ -3,6 +3,8 @@ name: Foundation
 on:
   pull_request:
     branches: [main]
+    # A description can gain a personal detail in a later edit.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
