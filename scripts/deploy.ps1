@@ -19,9 +19,9 @@ if (-not $Zip) { $Zip = [IO.Path]::ChangeExtension($PSCommandPath, 'zip') }
 $engine = 'stockfish-windows-x86-64-universal.exe'
 
 # A virus scanner can hold a new file for a moment.
-function Retry([scriptblock]$Action) {
+function Retry([scriptblock]$Action, [int]$Tries = 10) {
   for ($try = 1; ; $try++) {
-    try { return & $Action } catch { if ($try -eq 10) { throw } }
+    try { return & $Action } catch { if ($try -eq $Tries) { throw } }
     # Ctrl+C ends Start-Sleep with an error, and the undo below must still finish.
     [Threading.Thread]::Sleep(500)
   }
@@ -64,7 +64,9 @@ function Assert-Opens {
 # Only this script makes folders with these names, so a player's own "Afterthought.old" stays.
 # The "done" folder exists only once the new version has opened. Until then, a failed or interrupted install is undone.
 $done = "$app.deploy-done-$($Hash.Substring(0, 12))"
+# Returns true if it undid an install.
 function Settle {
+  $undone = $false
   $finished = [IO.Directory]::GetDirectories((Split-Path $app), "$(Split-Path $app -Leaf).deploy-done-*")
   if ($finished) {
     Remove "$data.deploy-old"
@@ -72,18 +74,25 @@ function Settle {
   } else {
     foreach ($path in $app, $data) {
       if (Test-Path -LiteralPath "$path.deploy-old") {
-        Retry {
+        $undone = $true
+        $undo = {
           # Only the new version can run by now, and only because this script opened it.
           Get-Running | Where-Object Path -eq $exe | ForEach-Object { $_.Kill(); [void]$_.WaitForExit(5000) }
           # Windows can delete the folder of a program that is just starting, but never renames it.
           if (Test-Path -LiteralPath $path) { Remove "$path.deploy-new"; [IO.Directory]::Move($path, "$path.deploy-new") }
           [IO.Directory]::Move("$path.deploy-old", $path)
         }
+        try { Retry $undo 20 } catch {
+          $kept = "$app.deploy-old", "$data.deploy-old" | Where-Object { Test-Path -LiteralPath $_ }
+          throw (@("Another program is using $path, so the old version is not fully back yet. Nothing of it is lost. These folders keep the rest:") +
+            $kept + 'Do not play yet. Close Afterthought and run the same command again later. It brings back the old version and its games, and installs nothing.') -join "`n"
+        }
       }
     }
   }
   Remove "$data.deploy-new"
   Remove "$app.deploy-new"
+  $undone
 }
 
 function Remove-Each($Paths) {
@@ -92,12 +101,18 @@ function Remove-Each($Paths) {
 # The new version is in use by now, so nothing here may fail the install or start it again.
 function Complete([string]$Message) {
   $Message
-  # Also delete builds that were sent here and never installed. This script goes last, so it can run again.
-  $sent = @((Get-ChildItem -LiteralPath (Split-Path $Zip) | Where-Object Name -match '^Afterthought-[0-9a-f]{12}\.(zip|ps1)$').FullName)
-  $left = @(Remove-Each (@("$data.deploy-old") + @((Get-ChildItem -LiteralPath $done -Force).FullName) + @($sent -ne $PSCommandPath) -ne $null))
-  if (-not $left) { $left = @(Remove-Each $done) }
+  $list = "$done\deploy-sent.txt"
+  # Without the list, only this build's own files are sure to be older than the install.
+  $names = if (Test-Path -LiteralPath $list) { Get-Content -LiteralPath $list } else { 'zip', 'ps1' | ForEach-Object { [IO.Path]::GetFileName([IO.Path]::ChangeExtension($Zip, $_)) } }
+  $sent = @($names | ForEach-Object { Join-Path (Split-Path $Zip) $_ })
+  $old = @((Get-ChildItem -LiteralPath $done -Force).FullName) -ne $list
+  $left = @(Remove-Each (@("$data.deploy-old") + $old + @($sent -ne $PSCommandPath) -ne $null))
+  # The same command needs this script and the "done" folder, so they go last, in this order.
   if (-not $left) { $left = @(Remove-Each ($sent -eq $PSCommandPath)) }
-  if ($left) {
+  if (-not $left) {
+    # Nothing is left to run again if this fails. The next install deletes the folder.
+    Remove-Each $done | ForEach-Object { "Another program is using $_. The next install deletes it." }
+  } else {
     'Another program is using these, so they could not be deleted yet:'
     $left
     'Run the same command again later. It only finishes the cleanup.'
@@ -109,8 +124,10 @@ if (Test-Path -LiteralPath $done) {
   return
 }
 Assert-Closed
-Settle
+if (Settle) { throw 'An earlier install did not finish, so it was undone. The old version is back with its data. Run the same command again to install.' }
 try {
+  # Every build that is here by now is deleted at the end. One that arrives later is newer, and stays.
+  $sent = (Get-ChildItem -LiteralPath (Split-Path $Zip) | Where-Object Name -match '^Afterthought-[0-9a-f]{12}\.(zip|ps1)$').Name
   if ((Get-FileHash -LiteralPath $Zip).Hash -ne $Hash) { throw 'The ZIP changed on its way here' }
   if ((& $Newest) -ne $Commit) { throw 'This is no longer the newest main. Build it again.' }
   New-Item -ItemType Directory "$app.deploy-new" | Out-Null
@@ -130,9 +147,16 @@ try {
   Rename "$app.deploy-old" $done
 } finally {
   if (-not (Test-Path -LiteralPath $done)) {
-    Settle
     # After Ctrl+C, only the console itself still takes text.
-    [Console]::Error.WriteLine('Nothing was installed. The old version still opens with its data.')
+    try {
+      [void](Settle)
+      [Console]::Error.WriteLine('Nothing was installed. The old version still opens with its data.')
+    } catch {
+      [Console]::Error.WriteLine($_.Exception.Message)
+      # Ctrl+C alone would report success.
+      $Host.SetShouldExit(1)
+    }
   }
 }
+try { Set-Content -LiteralPath "$done\deploy-sent.txt" $sent } catch {}
 Complete "Installed and opened $Commit"

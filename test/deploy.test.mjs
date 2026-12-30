@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { makeTemp } from '../scripts/temp.mjs'
 
+const script = readFileSync('scripts/deploy.ps1')
 const wrong = '0'.repeat(64)
 const engine = 'stockfish-windows-x86-64-universal.exe'
 const powershell = ['-NoProfile', '-ExecutionPolicy', 'Bypass']
@@ -31,7 +32,11 @@ const mine = { 'Afterthought.old/notes': 'mine', 'Afterthought.new/notes': 'mine
 
 function setUp(t, start = opens) {
   const dir = makeTemp('deploy')
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8 }))
+  let holder
+  t.after(() => {
+    holder?.kill()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 8 })
+  })
   const pc = join(dir, "pc [1] ~ o'k")
   const app = join(pc, 'Afterthought')
   const data = join(pc, 'data')
@@ -42,7 +47,7 @@ function setUp(t, start = opens) {
   write(pc, mine)
   write(join(dir, 'build'), { 'resources/app/package.json': '{}', 'resources/app/start.js': start })
   copyFileSync(process.execPath, join(dir, 'build/Afterthought.exe'))
-  write(join(dir, 'sent'), { 'Afterthought-0123456789ab.ps1': '', 'Afterthought-ba9876543210.zip': 'older', 'notes.zip': 'mine' })
+  write(join(dir, 'sent'), { 'Afterthought-0123456789ab.ps1': script, 'Afterthought-ba9876543210.zip': 'older', 'notes.zip': 'mine' })
   execFileSync(join(process.env.SystemRoot, 'System32/tar.exe'),
     ['--format=zip', '-cf', zip, 'Afterthought.exe', 'resources'], { cwd: join(dir, 'build') })
   execFileSync('powershell', [...powershell, '-Command',
@@ -55,10 +60,20 @@ function setUp(t, start = opens) {
     .map(file => [file.replaceAll('\\', '/'), readFileSync(join(pc, file)).toString('latin1').slice(0, 20)]))
   const pack = readFileSync(zip)
   const command = (hash = createHash('sha256').update(readFileSync(zip)).digest('hex'), newest = 'built') =>
-    `./scripts/deploy.ps1 -Shortcut ${quote(shortcut)} -Zip ${quote(zip)} -Hash ${hash} -Commit built -Newest { '${newest}' } ` +
+    `& ${quote(zip.replace(/zip$/, 'ps1'))} -Shortcut ${quote(shortcut)} -Zip ${quote(zip)} -Hash ${hash} -Commit built -Newest { '${newest}' } ` +
     '-Open { Start-Process $exe resources/app/start.js -WorkingDirectory ([WildcardPattern]::Escape($app)) -WindowStyle Hidden }'
   const install = (...args) => spawnSync('powershell', [...powershell, '-Command', command(...args)], { encoding: 'utf8' })
-  return { app, data, shortcut, zip, pack, files, command, install }
+  // Another program that reads a file, so nothing can delete it. Returns a function that lets go of it.
+  const hold = async file => {
+    holder = spawn('powershell', [...powershell, '-Command',
+      `$file = [IO.File]::Open(${quote(file)}, 'Open', 'Read', 'Read'); 'held'; [void][Console]::In.ReadLine(); $file.Close()`])
+    await once(holder.stdout, 'data')
+    return async () => {
+      holder.stdin.end('\n')
+      await once(holder, 'exit')
+    }
+  }
+  return { app, data, shortcut, zip, pack, files, command, install, hold }
 }
 
 const options = { skip: process.platform !== 'win32' && 'Windows only' }
@@ -68,6 +83,7 @@ test('an install replaces the app, keeps Stockfish, opens like a first install a
   const before = files()
   for (let run = 0; run < 2; run++) {
     writeFileSync(zip, pack)
+    writeFileSync(zip.replace(/zip$/, 'ps1'), script)
     const { status, stderr } = install()
     assert.equal(status, 0, stderr)
     const { 'data/drill.sqlite': pid, 'Afterthought/Afterthought.exe': exe, ...rest } = files()
@@ -138,7 +154,12 @@ test('a failed install leaves the old app and its data', options, t => {
 test('the next run undoes or finishes an interrupted install', options, t => {
   const { app, data, files, install } = setUp(t)
   const before = files()
-  const settle = () => assert.match(install(wrong).stderr, /The ZIP changed on its way here/)
+  // Even a build that could be installed only undoes the earlier one, so the games are never lost right after they come back.
+  const settle = () => {
+    const { status, stderr } = install()
+    assert.equal(status, 1)
+    assert.match(stderr, /did not finish, so it was undone/)
+  }
 
   renameSync(data, data + '.deploy-old')
   write(app + '.deploy-new', { 'Afterthought.exe': 'new' })
@@ -156,7 +177,8 @@ test('the next run undoes or finishes an interrupted install', options, t => {
   // Windows holds a program's file like this before the program shows up as running. The old data must stay out of its reach.
   const halfway = files()
   const held = openSync(join(app, 'Afterthought.exe'))
-  try { assert.match(install(wrong).stderr, /Exception calling "Move"/) } finally { closeSync(held) }
+  // PowerShell breaks long lines anywhere.
+  try { assert.match(install().stderr.replaceAll(/\r?\n/g, ''), /not fully back yet.*Afterthought\.deploy-old.*data\.deploy-old/) } finally { closeSync(held) }
   assert.deepEqual(files(), halfway)
   settle()
   assert.deepEqual(files(), before)
@@ -164,24 +186,24 @@ test('the next run undoes or finishes an interrupted install', options, t => {
   renameSync(data, data + '.deploy-old')
   renameSync(app, app + '.deploy-done-ba9876543210')
   write(app, { 'Afterthought.exe': 'new' })
-  settle()
+  assert.match(install(wrong).stderr, /The ZIP changed on its way here/)
   assert.deepEqual(files(), { 'Afterthought/Afterthought.exe': 'new', ...mine })
 })
 
 test('the printed command finds the ZIP beside the script', options, t => {
   const { shortcut, zip, files } = setUp(t)
   const before = files()
-  const script = zip.replace(/zip$/, 'ps1')
-  copyFileSync('scripts/deploy.ps1', script)
-  const { stderr } = spawnSync('powershell', [...powershell, '-File', script,
+  const { stderr } = spawnSync('powershell', [...powershell, '-File', zip.replace(/zip$/, 'ps1'),
     '-Shortcut', shortcut, '-Hash', wrong, '-Commit', 'built'], { encoding: 'utf8' })
   assert.match(stderr, /The ZIP changed on its way here/)
   assert.deepEqual(files(), before)
 })
 
-test('Ctrl+C while the new version opens brings back the old version', options, t => {
-  const { data, files, command } = setUp(t)
-  const before = files()
+// Presses Ctrl+C while the new version opens, and returns the install's exit code.
+function interrupt({ data, zip, command }) {
+  // Like the printed command, this runs a file. Windows PowerShell reports other exit codes for a command.
+  const file = join(zip, '../../install.ps1')
+  writeFileSync(file, command())
   // The install gets a console of its own, and a second PowerShell joins it to press Ctrl+C there.
   const encode = script => Buffer.from(script, 'utf16le').toString('base64')
   const press = `
@@ -194,10 +216,12 @@ test('Ctrl+C while the new version opens brings back the old version', options, 
     if (-not [Win.Console]::GenerateConsoleCtrlEvent(0, 0)) { exit 4 }
     Start-Sleep -Milliseconds 300`
   // Whoever started the tests may have turned Ctrl+C off, and the install would inherit that.
-  const { status, stderr } = spawnSync('powershell', [...powershell, '-Command', `
+  const { status, stdout, stderr } = spawnSync('powershell', [...powershell, '-Command', `
     Add-Type -Namespace Win -Name Keys -MemberDefinition '[DllImport("kernel32")] public static extern bool SetConsoleCtrlHandler(System.IntPtr handler, bool ignore);'
     [void][Win.Keys]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)
-    $install = Start-Process powershell '${powershell.join(' ')} -EncodedCommand ${encode(command())}' -PassThru -WindowStyle Hidden
+    $install = Start-Process powershell '${powershell.join(' ')} -File "${file}"' -PassThru -WindowStyle Hidden
+    # Windows PowerShell only knows the exit code later if the handle was opened now.
+    [void]$install.Handle
     $limit = (Get-Date).AddSeconds(60)
     while (-not (Test-Path -LiteralPath ${quote(join(data, 'drill.sqlite'))})) {
       if ((Get-Date) -gt $limit) { exit 2 }
@@ -206,25 +230,43 @@ test('Ctrl+C while the new version opens brings back the old version', options, 
     $press = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${encode(press)}')).Replace('ID', $install.Id)
     powershell ${powershell.join(' ')} -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($press)))
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
-    if (-not $install.WaitForExit(60000)) { $install.Kill(); exit 5 }`], { encoding: 'utf8' })
+    if (-not $install.WaitForExit(60000)) { $install.Kill(); exit 5 }
+    $install.ExitCode`], { encoding: 'utf8' })
   assert.equal(status, 0, stderr)
-  assert.deepEqual(files(), before)
+  return Number(stdout)
+}
+
+// The stand-in also starts a program that works in the folder, so Windows cannot move or delete it.
+// It leaves both process IDs in the new profile.
+const opensAndHolds = folder => opens.replace('String(process.pid)', `process.pid + ' ' + require('node:child_process')
+  .spawn(require('node:path').resolve('../holder.exe'), ['-e', 'setInterval(() => {}, 1000)'],
+    { cwd: '${folder}', detached: true, stdio: 'ignore' }).pid`)
+
+test('Ctrl+C while the new version opens brings back the old version', options, t => {
+  const pc = setUp(t)
+  const before = pc.files()
+  interrupt(pc)
+  assert.deepEqual(pc.files(), before)
+})
+
+test('Ctrl+C reports a failure if the old games cannot go back yet, and the same command brings them back', options, t => {
+  const pc = setUp(t, opensAndHolds('../data'))
+  copyFileSync(process.execPath, join(pc.data, '../holder.exe'))
+  const before = pc.files()
+  const code = interrupt(pc)
+  process.kill(Number(readFileSync(join(pc.data, 'drill.sqlite'), 'utf8').split(' ')[1]))
+  assert.equal(code, 1)
+  assert.equal(pc.files()['data.deploy-old/games.sqlite'], 'games')
+  assert.match(pc.install().stderr, /did not finish, so it was undone/)
+  assert.deepEqual(pc.files(), before)
 })
 
 test('files still in use never fail a finished install, and the same command deletes them later', options, async t => {
-  let app, holder
-  t.after(() => {
-    holder?.kill()
-    if (app) process.kill(app)
-  })
-  // The stand-in keeps a folder of the old profile in use. It leaves both process IDs in the new profile.
-  const { data, zip, files, install } = setUp(t, opens.replace('String(process.pid)', `process.pid + ' ' + require('node:child_process')
-    .spawn(require('node:path').resolve('../holder.exe'), ['-e', 'setInterval(() => {}, 1000)'],
-      { cwd: '../data.deploy-old/Local Storage', detached: true, stdio: 'ignore' }).pid`))
+  let app
+  t.after(() => app && process.kill(app))
+  const { data, zip, files, install, hold } = setUp(t, opensAndHolds('../data.deploy-old/Local Storage'))
   copyFileSync(process.execPath, join(data, '../holder.exe'))
-  holder = spawn('powershell', [...powershell, '-Command',
-    `$file = [IO.File]::Open(${quote(zip)}, 'Open', 'Read', 'Read'); 'held'; [void][Console]::In.ReadLine(); $file.Close()`])
-  await once(holder.stdout, 'data')
+  const release = await hold(zip)
 
   const first = install()
   const ids = readFileSync(join(data, 'drill.sqlite'), 'utf8').split(' ').map(Number)
@@ -234,17 +276,35 @@ test('files still in use never fail a finished install, and the same command del
   for (const name of ['data.deploy-old', 'Afterthought-0123456789ab.zip']) assert.ok(first.stdout.includes(name), first.stdout)
 
   process.kill(ids[1])
-  holder.stdin.end('\n')
-  await once(holder, 'exit')
+  await release()
   write(data, { 'games.sqlite': 'played since' })
-  const hash = createHash('sha256').update(readFileSync(zip)).digest('hex')
-  const second = install(hash)
+  // A newer build can arrive before the cleanup.
+  const newer = ['Afterthought-cdef01234567.ps1', 'Afterthought-cdef01234567.zip']
+  write(join(zip, '..'), Object.fromEntries(newer.map(name => [name, 'newer'])))
+  const second = install()
   assert.equal(second.status, 0, second.stderr)
   assert.match(second.stdout, /already installed/)
-  assert.deepEqual(readdirSync(join(zip, '..')), ['notes.zip'])
+  assert.deepEqual(readdirSync(join(zip, '..')), [...newer, 'notes.zip'])
   const left = files()
   assert.equal(left['data/games.sqlite'], 'played since')
   assert.deepEqual(Object.keys(left).filter(file => file.includes('deploy-')), [])
+})
+
+test('the same command still finishes the cleanup if only its own script was in use', options, async t => {
+  const { data, zip, files, install, hold } = setUp(t)
+  const hash = createHash('sha256').update(readFileSync(zip)).digest('hex')
+  const release = await hold(zip.replace(/zip$/, 'ps1'))
+  const first = install(hash)
+  process.kill(Number(readFileSync(join(data, 'drill.sqlite'), 'utf8')))
+  assert.equal(first.status, 0, first.stderr)
+  assert.match(first.stdout, /Afterthought-0123456789ab\.ps1/)
+  await release()
+  write(data, { 'games.sqlite': 'played since' })
+  const second = install(hash)
+  assert.equal(second.status, 0, second.stderr)
+  assert.deepEqual(readdirSync(join(zip, '..')), ['notes.zip'])
+  assert.equal(files()['data/games.sqlite'], 'played since')
+  assert.deepEqual(Object.keys(files()).filter(file => file.includes('deploy-')), [])
 })
 
 test('the laptop prints the install command even if it cannot delete its files yet', options, t => {
