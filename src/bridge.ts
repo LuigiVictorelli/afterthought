@@ -34,9 +34,13 @@ export type CoachRequest =
   | { kind: 'connect' | 'close' }
   | { kind: 'ask'; question: string; model: string; effort: string } & Position
 
+// The reply depends on the kind. The rest of the request must be exactly what that kind takes.
+export type Asking<Request extends { kind: string }, Kind> = { kind: Kind }
+  & (Request extends unknown ? Kind extends Request['kind'] ? Omit<Request, 'kind'> & { kind: Kind } : never : never)
+
 export type Bridge = {
-  drill: { send<R extends DrillRequest>(request: R): Promise<DrillReply<R['kind']>> }
-  practice: { send<R extends PracticeRequest>(request: R): Promise<LibraryReply<R['kind']>> }
+  drill: { send<Kind extends DrillRequest['kind']>(request: Asking<DrillRequest, Kind>): Promise<DrillReply<Kind>> }
+  practice: { send<Kind extends PracticeRequest['kind']>(request: Asking<PracticeRequest, Kind>): Promise<LibraryReply<Kind>> }
   imports: { send(request: ImportRequest): Promise<Status | Unavailable> }
   analysis: { send(request: AnalysisRequest): Promise<AnalysisReply | undefined> }
   coach: { send(request: CoachRequest): Promise<CoachReply | undefined> }

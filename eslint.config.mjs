@@ -2,6 +2,8 @@ import js from '@eslint/js'
 import { defineConfig } from 'eslint/config'
 import ts from 'typescript-eslint'
 
+const names = list => Object.fromEntries(list.split(' ').map(name => [name, 'readonly']))
+
 export default defineConfig(
   { ignores: ['build/', 'dist/'] },
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
@@ -20,12 +22,14 @@ export default defineConfig(
     }
   },
   {
-    // Tests also pass functions to the page, so its names are allowed here.
     files: ['**/*.mjs'],
+    languageOptions: { globals: names('process console Buffer fetch performance setTimeout clearTimeout setInterval clearInterval setImmediate') }
+  },
+  {
+    // This test also passes functions to the page and to the app, so their names are allowed here.
+    files: ['test/window.test.mjs'],
     languageOptions: {
-      globals: Object.fromEntries(`process console Buffer require fetch performance setTimeout clearTimeout setInterval
-        clearInterval setImmediate document window location frames innerWidth innerHeight devicePixelRatio getComputedStyle
-        requestAnimationFrame`.split(/\s+/).map(name => [name, 'readonly']))
+      globals: names('require document window location frames innerWidth innerHeight devicePixelRatio getComputedStyle requestAnimationFrame')
     }
   },
   {

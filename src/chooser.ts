@@ -1,4 +1,4 @@
-import type { Library, LibraryReply, State } from './bridge'
+import type { Asking, Library, LibraryReply, State } from './bridge'
 import { localDate, type Facets, type Filter, type PracticeRequest, type PracticeStatus, type SpeedGroup } from './practice'
 import { go, onPage, page } from './pages'
 import { $, button, buttonsIn, count, icon, pause, preferences, remember, setLabel, under, type Icon } from './ui'
@@ -33,7 +33,7 @@ let seeking = false
 let exhausted: string | null = null
 let sending: Promise<unknown> = Promise.resolve()
 
-function send<R extends PracticeRequest>(command: R): Promise<LibraryReply<R['kind']>> {
+function send<Kind extends PracticeRequest['kind']>(command: Asking<PracticeRequest, Kind>): Promise<LibraryReply<Kind>> {
   const reply = sending.catch(() => {}).then(() => window.practice.send(command))
   sending = reply
   return reply
