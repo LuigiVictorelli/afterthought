@@ -34,7 +34,7 @@ jobs:
         shell: powershell
         run: Invoke-Expression (Get-Content t3.json -Raw | ConvertFrom-Json).scripts[0].command
       - if: matrix.suite == 'source'
-        name: Check types, lint and personal details, then test
+        name: Check types, lint, personal details and docs length, then test
         run: npm.cmd test -- --startup-only
         env:
           # Keep the SQLite test databases on the runner's work drive to reduce disk latency.

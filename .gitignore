@@ -5,9 +5,6 @@
 !/.agents/skills/verify-afterthought/SKILL.md
 !/.agents/skills/verify-afterthought/clean-copy.mjs
 !/.agents/skills/verify-afterthought/explore.mjs
-!/.agents/skills/verify-afterthought/features/
-!/.agents/skills/verify-afterthought/features/README.md
-!/.agents/skills/verify-afterthought/features/window.md
 !/.github/
 !/.github/workflows/
 !/.github/workflows/foundation.yml
@@ -76,6 +73,7 @@
 !/scripts/
 !/scripts/build.mjs
 !/scripts/clean.mjs
+!/scripts/docs.mjs
 !/scripts/package.mjs
 !/scripts/personal.mjs
 !/scripts/test.mjs

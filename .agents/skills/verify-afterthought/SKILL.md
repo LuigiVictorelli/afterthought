@@ -5,41 +5,28 @@ description: Explore the packaged Afterthought chess drill interactively with Pl
 
 # Verify Afterthought
 
-Choose **Explore** for a playtest or **Scripted checks** for regression evidence. Both start with Doctor and Launch. For a blind run, use the [play map](features/README.md) only as needed. Leave fixtures, test routes and previous captures closed.
+On a Mac, run `npm test`. It covers the development app. Packaging needs Windows, so rely on GitHub's checks for the extracted app and say that you did.
 
-## Doctor
+On Windows, prepare a copy. Then choose **Explore** for a playtest or **Scripted checks** for regression evidence.
 
-Run from the playable repository root in PowerShell. Check Windows tar. Review the exact nonignored paths locally. Stop on unexpected files. For scripted verification, review their contents too. Keep all evidence outside the tree.
+## Prepare a copy
 
-```powershell
-tar.exe --version
-git ls-files --cached --others --exclude-standard
-git ls-files --others --ignored --exclude-standard -- src scripts test docs .github .agents
-```
-
-The last command must print nothing. Use synthetic data only.
-
-## Launch
-
-Create a fresh proof directory. T3 deletes it when the thread settles. The helper compares the literal file list in `.gitignore` with both Git and the filesystem. It excludes only root Git metadata, dependencies and build outputs. It uses a disposable index and object directory to check out current source, including reviewed working changes. It never commits.
+Run this in PowerShell from the repository root. The helper stops if the source differs from the list in `.gitignore`. It copies the current source, including uncommitted changes, into a new proof folder. Record the printed path and use one folder per run.
 
 ```powershell
 $proof = node .agents/skills/verify-afterthought/clean-copy.mjs
 if ($LASTEXITCODE) { throw 'Source check failed' }
 $proof
 Push-Location -LiteralPath (Join-Path $proof 'Afterthought [1] ~')
-$PWD.Path
 npm.cmd ci
 if ($LASTEXITCODE) { throw 'Install failed' }
 npm.cmd run setup
 if ($LASTEXITCODE) { throw 'Setup failed' }
 ```
 
-Stop on any failure. Use one proof directory per run and record its printed path. Finish every run with [Cleanup](#cleanup).
+For live analysis, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of the Stockfish file that the [README](../../../README.md) names. Keep it outside the copy. The drivers place and remove their own copies.
 
 ## Explore
-
-In the prepared copy, build a local ZIP. For optional live analysis, first set `AFTERTHOUGHT_VERIFY_ENGINE` to the full external path verified against the [README](../../../README.md). The session starts without an engine.
 
 ```powershell
 npm.cmd run package
@@ -47,35 +34,34 @@ if ($LASTEXITCODE) { throw 'Package failed' }
 node .agents/skills/verify-afterthought/explore.mjs
 ```
 
-Keep the driver terminal alive. With Codex, use `exec_command` with `tty: true` and a short yield. In a new PowerShell session, start from a plain directory and run `Set-Location -LiteralPath '<printed copy path>'` before launching the driver. Passing the bracketed path as `workdir` alone can leave PowerShell in its installation directory. Check `node -p "process.cwd()"` and set any engine variable in that same session. Send one line ending in `\r` through `write_stdin` on the returned session. If output is incomplete, poll with empty input.
+The driver opens the extracted app with a new profile and no engine. Keep its terminal open and send one command per line. With Codex, use `exec_command` with `tty: true`, then `write_stdin` with a line that ends in `\r`. Codex can ignore a `workdir` with brackets, so run `Set-Location -LiteralPath` in the session first.
 
-The [driver](explore.mjs) extracts the ZIP and launches its sandboxed window with a fresh profile. Inspect the numbered PNG and accessibility snapshot before choosing each action. Use the image for pieces and highlights. The real clock keeps running between observations. Never queue moves, read hidden state, inject actions through IPC or edit storage.
+After each command, the driver prints an accessibility snapshot and the path of a screenshot. Look at both before the next command. Use the screenshot for pieces and highlights. The real clock keeps running, so never queue moves. Never read hidden state, call IPC or edit storage.
 
 | Input | Effect |
 | --- | --- |
-| `look` | Capture again without input, including after a transition or timeout. |
-| `click <name>` | Copy the full button name from the snapshot without quotes. Use the numbered text file if the terminal wraps it. |
-| `click-at <number> <name>` | For duplicate button names, count matches from 1 in snapshot order. For example, `click-at 2 Choose games` uses the return button on Import Games when you opened it from Choose games and the sidebar is visible. |
-| `mark <square>` or `arrow <from> <to>` | After **Start**, right-click or right-drag on the board. Repeat the same command to remove that mark or arrow. Any `tap` clears them all. |
-| `tap <square>` or `drag <from> <to>` | Use lowercase coordinates. The driver follows the board orientation. White plays from the bottom for White positions. |
-| `scrub <from%> <to%>` | After choosing a calculated move, drag between confidence marks, for example `scrub 100% 0%`. Use 0%, 25%, 50%, 75% or 100%. |
-| `key <key>` | Send a Playwright key such as Tab, ArrowRight or Escape. |
-| `reasoning` or `note <text>` | Toggle the disclosure or fill the open text box. |
-| `source <name>` | On Import Games, choose Chess.com, Lichess or PGN files. |
-| `username <text>` | Fill the username. **Start import** then contacts the live site, so use it only when the task asks for a live check. |
-| `player <name>` | Fill **Your name in the files** for a PGN import. |
-| `pgn <full path>` | After `source PGN files` and `player`, answer the native file picker with one synthetic file and start the import. |
-| `engine on` or `engine off` | Copy or remove only the temporary engine beside the extracted executable. |
-| `reopen` | Close and relaunch with this profile and engine configuration. |
-| `quit` | Close the window and end the session. |
+| `look` | Capture again without input |
+| `click <name>` | Click the button with this full name |
+| `click-at <number> <name>` | Click one of several buttons with the same name, counted from 1 |
+| `tap <square>`, `drag <from> <to>` | Play a move |
+| `mark <square>`, `arrow <from> <to>` | Right-click or right-drag on the board |
+| `scrub <from%> <to%>` | Drag along the confidence scale in steps of 25% |
+| `key <key>` | Press a Playwright key, such as ArrowRight |
+| `reasoning`, `note <text>` | Open or close the note, or fill it |
+| `source <name>` | Choose Chess.com, Lichess or PGN files |
+| `username <text>` | Fill the username. **Start import** then contacts the live site, so do this only if the task asks for it. |
+| `player <name>`, `pgn <full path>` | Fill the name, then import one synthetic file |
+| `engine on`, `engine off` | Add or remove Stockfish beside the app |
+| `reopen` | Restart with the same profile |
+| `quit` | Close the window and end the session |
 
-For pointer resizing, a piece held past expiry or simulated save failures, use the [scripted window checks](features/window.md#play-and-recover).
+Use **Connect Claude** only if the task asks for a live check.
 
-Finish with `quit` even after a failed action. Check for exit 0 and removal of the profile and runtime. Never kill processes by name. Keep the numbered action records, images and `session.txt` private in the printed temporary directory. Record surprises with the preceding action and frame. Distinguish driver failures from app behavior. Report only what you tried. Clear `AFTERTHOUGHT_VERIFY_ENGINE` in the shell where you set it. Then run [Cleanup](#cleanup) in the original shell.
+Compare what you see with the README. Finish with `quit`, even after a failure, and check for exit 0. Report only what you tried. Separate driver failures from app behavior.
 
 ## Scripted checks
 
-For the first run, clear any inherited engine setting with `Remove-Item Env:AFTERTHOUGHT_VERIFY_ENGINE -ErrorAction SilentlyContinue`. For the second run, repeat Doctor and Launch in a fresh copy and set `AFTERTHOUGHT_VERIFY_ENGINE` to the full external executable path verified against the [README](../../../README.md). Leave both executable directories free of manual engine copies. The driver places and removes its own copies and strips engine variables from the app environment.
+Run once without `AFTERTHOUGHT_VERIFY_ENGINE`. Then run again with it in a fresh copy.
 
 ```powershell
 $env:AFTERTHOUGHT_SCREENSHOT = Join-Path $proof 'window.png'
@@ -83,42 +69,18 @@ npm.cmd run verify
 if ($LASTEXITCODE) { throw 'Verification failed' }
 ```
 
-The [window test](features/window.md) launches the development app and then the extracted executable. Both run from directories named `Afterthought [1] ~`. Each scenario uses a temporary profile and loopback debugging ports. The recovery and import tests reopen the same profile. Import checks use synthetic PGN files and loopback servers. They block TLS in the import worker, so a routing mistake fails instead of reaching a live site.
+The full window tests run on the extracted app. The development app gets them only with the engine or through `npm.cmd test`.
 
-If a run times out, keep the log and captures. Look for earlier failures and for `Timed out during`, which names each test that was active when time ran out. A run stops when nothing starts or finishes for longer than any one test may take.
+Open every `window-*.png` in the proof folder. Look for text that is cut off or overlaps, a board or evaluation bar that does not fit, and a promotion picker that covers the board.
 
-### Evidence
+## Clean up
 
-Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Open every `window-*.png` in the proof directory. The rest of the name says what it shows. Names with `development` come from the development app and names with `packaged` from the extracted app. Look for text that is cut off or overlaps, a board or evaluation bar that does not fit, and a promotion picker that covers the board. Check the extracted app's [practice results](features/window.md#practice-positions) in the log. Keep them with `source.txt` and a redacted UTF-8 command log in the proof directory.
-
-Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles including the import worker, preload, HTML with the embedded piece sprite, and CSS.
-
-```powershell
-tar.exe -tf dist/Afterthought-win32-x64.zip
-Get-FileHash -LiteralPath (Join-Path $PWD.Path 'dist/Afterthought-win32-x64.zip')
-```
-
-## Cleanup
-
-The drivers close their own windows and remove their temporary profiles, staging and extraction directories. Never terminate processes by name.
-
-If a command failed or you found a problem, the run failed. Record the failed step, run `Pop-Location` and keep the whole proof directory until that failure is fixed. Rerun with a fresh directory.
-
-After a pass, finish inspecting the evidence and close any other shell in the copy. In a new shell, set `$proof` to the path you recorded for this run. If the job must deliver the ZIP, set `$delivery` to an existing folder outside the temp folder and move the ZIP there first:
-
-```powershell
-Move-Item -LiteralPath (Join-Path $proof 'Afterthought [1] ~/dist/Afterthought-win32-x64.zip') -Destination $delivery -ErrorAction Stop
-```
-
-Then remove the copy. Never use a wildcard or touch another run's directory.
+Never end processes by name. After a failure, keep the whole proof folder until the problem is fixed. After a pass, move out anything you must deliver, such as `dist/Afterthought-win32-x64.zip`. Close other shells in the copy, then remove only your own:
 
 ```powershell
 Remove-Item Env:AFTERTHOUGHT_SCREENSHOT, Env:AFTERTHOUGHT_VERIFY_ENGINE -ErrorAction SilentlyContinue
 Pop-Location
 'Afterthought [1] ~', 'index', 'objects' | ForEach-Object { Remove-Item -LiteralPath (Join-Path $proof $_) -Recurse -Force -ErrorAction Stop }
-Get-ChildItem -LiteralPath $proof
 ```
 
-Only the logs, `source.txt` and screenshots remain until the thread settles. Explore keeps its evidence in its own printed directory.
-
-If this pass proves the fix for your earlier failed run, now set `$proof` to the path you recorded for that run. Run only the `ForEach-Object` line to remove its copy.
+The screenshots stay until the T3 thread settles.
