@@ -22,7 +22,11 @@ function isEdited(proof, copy) {
     'ls-files', '--modified', '--others', ...outputs.map(name => `--exclude=/${name}/`)
   ], {
     cwd: copy, encoding: 'utf8',
-    env: { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: copy, GIT_INDEX_FILE: join(proof, 'index') }
+    env: {
+      ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: copy, GIT_INDEX_FILE: join(proof, 'index'),
+      // Git reads the saved copy of a link to compare it.
+      GIT_OBJECT_DIRECTORY: join(proof, 'objects')
+    }
   }) !== ''
 }
 

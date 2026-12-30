@@ -15,7 +15,6 @@ const expected = lines(readFileSync('.gitignore', 'utf8'))
 function inventory(dir = '.') {
   return readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     if (dir === '.' && ['.git', 'node_modules', 'build', 'dist'].includes(entry.name)) return []
-    if (entry.isSymbolicLink()) throw new Error('Review unexpected link before copying')
     const path = dir === '.' ? entry.name : dir + '/' + entry.name
     return entry.isDirectory() ? inventory(path) : [path]
   }).sort()

@@ -17,13 +17,7 @@
 !/.agents/skills/verify-afterthought/features/ask.md
 !/.agents/skills/verify-afterthought/features/window.md
 !/.claude/
-!/.claude/skills/
-!/.claude/skills/design-principles/
-!/.claude/skills/design-principles/SKILL.md
-!/.claude/skills/project-goals/
-!/.claude/skills/project-goals/SKILL.md
-!/.claude/skills/verify-afterthought/
-!/.claude/skills/verify-afterthought/SKILL.md
+!/.claude/skills
 !/.codex/
 !/.codex/config.toml
 !/.github/

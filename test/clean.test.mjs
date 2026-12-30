@@ -18,7 +18,7 @@ test('settling deletes one checkout’s test files and keeps its work and other 
 
   function checkout(name) {
     const root = join(dir, 'worktrees', name)
-    for (const file of source) cpSync(file, join(root, file))
+    for (const file of source) cpSync(file, join(root, file), { recursive: true, verbatimSymlinks: true })
     execFileSync('git', ['init', '--quiet'], { cwd: root })
     return root
   }
