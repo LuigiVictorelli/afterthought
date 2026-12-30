@@ -16,6 +16,25 @@ The build embeds the piece sprite in the HTML so that a redraw paints every piec
 
 Before **Start**, the page knows only the side to play and whether it is the sample. Until **Compare** saves the choices, it must not receive the game move, the analysis, the rest of the game, or whether the position is a mistake or a good move. A change in search progress can give that away too, so progress stays frozen after a pick.
 
+## Left out on purpose
+
+These are decisions. Do not add what they leave out.
+
+- The page never shows winning chances as a number.
+- **Best** has no grade.
+- Review opens on the starting position with no line selected. A selected line plays once, then stops. The game never plays by itself.
+- Jumps, resets and restored boards make no sound. Muting works even while other controls are locked.
+- The calculation view omits the timed choice. The player can return to it through **Intuitive**.
+- The app never guesses a clock or move time. If the game has no reliable time, it shows none. Times are cut, never rounded up.
+- A comparison from an earlier run keeps its scores and labels.
+- Practice uses only the player's own moves. It leaves out positions with one legal move or at most 10% winning chances, routine choices between nearly equal moves, boards already used, and positions within two half-moves of a used one. Routine recaptures come last.
+- A lone interrupted position waits until the player chooses **Play again**.
+- An import has no limit on the number of games. It never resumes by itself, sends credentials, follows redirects or uploads games. A PGN name is never sent to a site.
+- The window denies navigation, popups and permissions.
+- Ask saves only the model, effort and connection choice, never the chat. **Disconnect** leaves Claude Code signed in, and the app never changes account settings.
+- The header hides **Offline** in Analysis.
+- The ZIP does not include Stockfish.
+
 ## Saved work
 
 - Save the player's choices before analysis starts. A missing engine, a locked database or a crash must leave them ready to retry.

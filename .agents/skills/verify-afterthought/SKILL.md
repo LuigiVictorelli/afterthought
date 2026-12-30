@@ -7,9 +7,9 @@ description: Explore the packaged Afterthought chess drill interactively with Pl
 
 On a Mac, run `npm test`. It covers the development app. Packaging needs Windows, so rely on GitHub's checks for the extracted app and say that you did.
 
-On Windows, prepare a copy. Then choose **Explore** for a playtest or **Scripted checks** for regression evidence.
+On Windows, launch from a copy. Then choose **Drive** for a playtest or **Scripted checks** for regression evidence.
 
-## Prepare a copy
+## Launch
 
 Run this in PowerShell from the repository root. The helper stops if the source differs from the list in `.gitignore`. It copies the current source, including uncommitted changes, into a new proof folder. Record the printed path and use one folder per run.
 
@@ -26,7 +26,7 @@ if ($LASTEXITCODE) { throw 'Setup failed' }
 
 For live analysis, set `AFTERTHOUGHT_VERIFY_ENGINE` to the full path of the Stockfish file that the [README](../../../README.md) names. Keep it outside the copy. The drivers place and remove their own copies.
 
-## Explore
+## Drive
 
 ```powershell
 npm.cmd run package
@@ -57,7 +57,7 @@ After each command, the driver prints an accessibility snapshot and the path of 
 
 Use **Connect Claude** or send a question only if the task asks for a live check.
 
-Compare what you see with the README. Finish with `quit`, even after a failure, and check for exit 0. Report only what you tried. Separate driver failures from app behavior.
+If something looks wrong, use `look`, then `reopen`. Check each feature in the [feature map](features/README.md). Finish with `quit`, even after a failure, and check for exit 0. Report only what you tried. Separate driver failures from app behavior.
 
 ## Scripted checks
 
