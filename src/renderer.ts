@@ -2,48 +2,56 @@ import { Chess } from 'chess.js'
 import { Chessboard, COLOR, FEN } from 'cm-chessboard/src/Chessboard.js'
 import {
   analysisKey, analysisOpen, analysisPlayable, closeAnalysis, connectAnalysis, escapeAnalysis, openGame, pauseAnalysis, resetAnalysis, tryMove
-} from './analysis.js'
-import { annotate, clearAnnotations } from './annotations.js'
-import { showPrompts } from './chat.js'
-import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser.js'
-import { leaveEvaluation, onImproved, resetEvaluation, resumeEvaluation, showEvaluation } from './evaluation.js'
-import './import-view.js'
-import { go, onPage, page } from './pages.js'
-import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly, refreshRows } from './player.js'
-import { playMove } from './sound.js'
-import { $, button, icon, pause, preferences, remember, select, sideName } from './ui.js'
+} from './analysis'
+import { annotate, clearAnnotations } from './annotations'
+import type { Attempt, DrillRequest, Reviewed, State } from './bridge'
+import { showPrompts } from './chat'
+import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './chooser'
+import type { Move } from './drill'
+import { leaveEvaluation, onImproved, resetEvaluation, resumeEvaluation, showEvaluation } from './evaluation'
+import './import-view'
+import { go, onPage, page } from './pages'
+import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly, refreshRows, type Drop, type Look, type Step } from './player'
+import type { Clocks } from './practice'
+import { playMove } from './sound'
+import { $, button, buttonsIn, find, icon, one, pause, preferences, remember, select, sideName, under, type Timer } from './ui'
 
 const body = document.body
 
 const compact = matchMedia('(max-width:870px)')
 const reduce = matchMedia('(prefers-reduced-motion:reduce)')
 function afterPaint() {
-  return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  return new Promise<unknown>(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
 }
 
-const stages = ['ready', 'calculate', 'review']
+const stages = ['ready', 'calculate', 'review'] as const
+type Stage = 0 | 1 | 2
+type Gesture = {
+  id: number; from: string; own: boolean; down: string | null
+  x: number; y: number; drag: boolean; prior: string | null
+}
 
-let phase = 'waiting'
-let attempt = null
-let live = 0
-let snapshot = null
+let phase: State['kind'] | 'waiting' = 'waiting'
+let attempt: Attempt | null = null
+let live: Stage = 0
+let snapshot: Stage | null = null
 let root = FEN.empty
-let side = COLOR.black
-let moves = new Map()
-let calculated = null
-let confidence = null
-let shown = null
-let selected = null
-let gesture = null
+let side: 'w' | 'b' = COLOR.black
+let moves = new Map<string, Move>()
+let calculated: Move | null = null
+let confidence: number | null = null
+let shown: Step | null = null
+let selected: string | null = null
+let gesture: Gesture | null = null
 let deadline = 0
 let tick = 0
-let alarm = 0
+let alarm: Timer
 let savingDraft = Promise.resolve()
-let saveRetry = 0
+let saveRetry: Timer
 
 function syncRails() {
-  $('leftToggle').setAttribute('aria-expanded', compact.matches ? body.classList.contains('showRail') : !body.classList.contains('foldLeft'))
-  $('rightToggle').setAttribute('aria-expanded', !body.classList.contains('foldRight'))
+  $('leftToggle').setAttribute('aria-expanded', String(compact.matches ? body.classList.contains('showRail') : !body.classList.contains('foldLeft')))
+  $('rightToggle').setAttribute('aria-expanded', String(!body.classList.contains('foldRight')))
 }
 function closeRail() {
   body.classList.remove('showRail')
@@ -58,8 +66,8 @@ $('rightToggle').onclick = () => {
   syncRails()
 }
 document.addEventListener('click', e => {
-  if (!body.classList.contains('showRail') || e.target.closest('#leftToggle')) return
-  if (!e.target.closest('#rail') || e.target.closest('.brand')) closeRail()
+  if (!body.classList.contains('showRail') || under(e, '#leftToggle')) return
+  if (!under(e, '#rail') || under(e, '.brand')) closeRail()
 }, true)
 compact.addEventListener('change', closeRail)
 syncRails()
@@ -71,7 +79,7 @@ function showTimeLimit() {
 for (const [name, light, dark] of [
   ['Sage', '#dfd9ca', '#888f80'], ['Walnut', '#f0d9b5', '#b58863'],
   ['Slate', '#dee4e6', '#8194a2'], ['Ash', '#d4d2d0', '#848282']
-]) {
+] as const) {
   const swatch = button('swatches', '', () => {
     document.documentElement.style.setProperty('--light', light)
     document.documentElement.style.setProperty('--dark', dark)
@@ -86,14 +94,14 @@ for (const [name, light, dark] of [
   if (name === preferences.theme) swatch.click()
 }
 
-function toggleClock(open) {
+function toggleClock(open: boolean) {
   $('clockMenu').hidden = !open
-  $('clockButton').setAttribute('aria-expanded', open)
+  $('clockButton').setAttribute('aria-expanded', String(open))
   $('clockHint').textContent = phase === 'timed' ? 'Changes apply to the next position.' : 'Remembered on this PC.'
 }
-$('clockButton').onclick = () => toggleClock($('clockMenu').hidden)
+$('clockButton').onclick = () => toggleClock(!!$('clockMenu').hidden)
 document.addEventListener('pointerdown', e => {
-  if (!e.target.closest('#clockArea')) toggleClock(false)
+  if (!under(e, '#clockArea')) toggleClock(false)
 })
 function showClock() {
   $('secondsLabel').textContent = preferences.seconds + 's'
@@ -109,12 +117,13 @@ for (const n of [5, 8, 12, 20]) {
     $('clockButton').focus()
   })
   option.className = 'option'
-  option.setAttribute('aria-pressed', n === preferences.seconds)
+  option.setAttribute('aria-pressed', String(n === preferences.seconds))
 }
 showClock()
 
 const surface = $('surface')
 const grip = $('grip')
+const gripLabel = one('#grip > span', HTMLElement)
 const boardWidth = () => surface.getBoundingClientRect().width
 // Display scaling can make a CSS pixel cover part of a screen pixel. The stylesheet uses whole screen pixels for every square.
 function measureScreen() {
@@ -123,8 +132,8 @@ function measureScreen() {
 }
 measureScreen()
 const sizeKey = 'afterthought.boardSize'
-const setSize = n => body.style.setProperty('--preferred', n + 'px')
-let sizing = null
+const setSize = (n: number) => body.style.setProperty('--preferred', n + 'px')
+let sizing: { id: number; x: number; y: number; width: number; prior: string } | null = null
 
 try {
   const saved = Number(localStorage.getItem(sizeKey))
@@ -136,13 +145,13 @@ function saveSize() {
   setSize(width)
   try { localStorage.setItem(sizeKey, String(width)) } catch {}
 }
-function finishSize(commit) {
+function finishSize(commit: boolean) {
   if (!sizing) return
   if (commit && boardWidth() !== sizing.width) saveSize()
   else body.style.setProperty('--preferred', sizing.prior)
   sizing = null
   grip.classList.remove('dragging')
-  grip.firstElementChild.textContent = 'Drag to resize'
+  gripLabel.textContent = 'Drag to resize'
 }
 grip.onpointerdown = e => {
   if (phase !== 'ready' || !e.isPrimary || e.button !== 0) return
@@ -158,12 +167,13 @@ grip.onpointermove = e => {
   const cornerTravel = Math.abs(dx) > Math.abs(dy) ? dx : dy
   const centeredWidth = sizing.width + Math.round(2 * cornerTravel)
   setSize(Math.max(280, centeredWidth))
-  grip.firstElementChild.textContent = surface.offsetWidth + ' px'
+  gripLabel.textContent = surface.offsetWidth + ' px'
 }
 grip.onpointerup = () => finishSize(true)
 grip.onpointercancel = grip.onlostpointercapture = () => finishSize(false)
 grip.onkeydown = e => {
-  const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
+  const directions: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }
+  const direction = directions[e.key]
   if (!direction || phase !== 'ready') return
   e.preventDefault()
   const step = direction * 8 * Math.round(devicePixelRatio) / devicePixelRatio
@@ -172,14 +182,14 @@ grip.onkeydown = e => {
 }
 
 const squares = [...'abcdefgh'].flatMap(file => [...'12345678'].map(rank => file + rank))
-const flip = n => side === COLOR.white ? n : 7 - n
-const xy = square => [flip(square.charCodeAt(0) - 97), flip(8 - square[1])]
-const squareFrom = (x, y) => 'abcdefgh'[flip(x)] + (8 - flip(y))
-const onSquare = (x, y) => `translate(${x * 100}%,${y * 100}%)`
-const onBoard = (x, y) => `translate(${x * 12.5}%,${y * 12.5}%)`
+const flip = (n: number) => side === COLOR.white ? n : 7 - n
+const xy = (square: string): Drop => [flip(square.charCodeAt(0) - 97), flip(8 - Number(square[1]))]
+const squareFrom = (x: number, y: number) => 'abcdefgh'.charAt(flip(x)) + (8 - flip(y))
+const onSquare = (x: number, y: number) => `translate(${x * 100}%,${y * 100}%)`
+const onBoard = (x: number, y: number) => `translate(${x * 12.5}%,${y * 12.5}%)`
 
 const board = new Chessboard($('pieces'), { style: { showCoordinates: false } })
-function orient(next) {
+function orient(next: typeof side) {
   side = next
   surface.dataset.side = side
   board.state.orientation = side
@@ -190,24 +200,25 @@ function orient(next) {
     const label = document.createElement('i')
     label.style.transform = onSquare(x, y)
     if ((x + y) % 2) label.className = 'dark'
-    label.innerHTML = (x ? '' : square[1]) + (y === 7 ? `<span>${square[0]}</span>` : '')
+    label.innerHTML = (x ? '' : square.slice(1)) + (y === 7 ? `<span>${square[0]}</span>` : '')
     $('board').append(label)
   }
 }
 
 // setPosition() waits for animation frames. The reveal and the clean root need the next paint.
-function draw(fen) {
+function draw(fen: string) {
   board.state.position.setFen(fen)
   board.view.redrawPieces()
 }
-function slide(square, [x, y]) {
+function slide(square: string, [x, y]: Drop) {
   if (reduce.matches) return
   const piece = board.view.getPieceElement(square)
-  piece.parentNode.append(piece)
+  if (!piece) return
+  piece.parentNode?.append(piece)
   piece.animate([{ transform: onBoard(x, y) }, { transform: onBoard(...xy(square)) }],
     { duration: phase === 'review' ? 430 : 235, easing: 'cubic-bezier(.22,.72,.2,1)' })
 }
-function mark(square, type = '', parent = $('board')) {
+function mark(square: string, type = '', parent = $('board')) {
   const el = document.createElement('div')
   el.className = 'mark ' + type
   el.style.transform = onSquare(...xy(square))
@@ -215,7 +226,8 @@ function mark(square, type = '', parent = $('board')) {
 }
 function highlight() {
   for (const el of $('board').querySelectorAll('.mark')) el.remove()
-  const path = shown ? shown.uci : phase === 'waiting' ? null : attempt?.last
+  const last = attempt && 'last' in attempt ? attempt.last : null
+  const path = shown ? shown.uci : phase === 'waiting' ? null : last
   if (path) {
     mark(path.slice(0, 2), shown ? '' : 'last')
     mark(path.slice(2, 4), shown ? '' : 'last')
@@ -227,40 +239,41 @@ function highlight() {
     }
   }
 }
-function showClocks(clocks) {
-  for (const [id, time] of [['theirClock', clocks?.[side === COLOR.white ? COLOR.black : COLOR.white]], ['yourClock', clocks?.[side]]]) {
+function showClocks(clocks?: Clocks) {
+  for (const [id, time] of [['theirClock', clocks?.[side === COLOR.white ? COLOR.black : COLOR.white]], ['yourClock', clocks?.[side]]] as const) {
     $(id).hidden = !time
     $(id).textContent = time ?? ''
   }
 }
 // Every new position passes through here, so clocks and the evaluation stay only while a draw supplies them.
-function place(move, { clocks, at } = {}) {
+function place(move: Step | null, { clocks, at }: Partial<Look> = {}) {
   clearAnnotations()
   showClocks(clocks)
-  showEvaluation(phase === 'review' && at ? move?.fen ?? root : null, at)
+  showEvaluation(phase === 'review' && at ? { ...at, fen: move?.fen ?? root } : null)
   draw(move?.fen ?? root)
   shown = move
   selected = null
   highlight()
 }
-function show(move, { dropped, ...position } = {}) {
+function show(move: Step | null, { dropped, ...position }: Partial<Look> = {}) {
   const before = board.state.position.clone()
   place(move, position)
   const changed = squares.filter(square => before.getPiece(square) !== board.getPiece(square))
   for (const square of changed) {
     const piece = board.getPiece(square)
     const origin = piece && changed.find(from => before.getPiece(from) === piece)
-    if (origin) slide(square, dropped && move.uci.startsWith(origin) ? dropped : xy(origin))
+    if (origin) slide(square, dropped && move?.uci?.startsWith(origin) ? dropped : xy(origin))
   }
 }
 
-function locationAt(e) {
+function locationAt(e: PointerEvent): { square: string | null; at: Drop } {
   const box = surface.getBoundingClientRect()
   const x = (e.clientX - box.left) * 8 / box.width
   const y = (e.clientY - box.top) * 8 / box.width
   const inside = x >= 0 && x < 8 && y >= 0 && y < 8
   return { square: inside ? squareFrom(Math.floor(x), Math.floor(y)) : null, at: [x - .5, y - .5] }
 }
+const sideToMove = (fen: string) => fen.split(' ')[1] ?? ''
 const displayed = () => shown?.fen ?? root
 function active() {
   expire()
@@ -281,8 +294,8 @@ function cancelInput() {
   finishSize(false)
   release()
 }
-const closePromotion = () => $('promotion')?.remove()
-function promote(path, dropped) {
+const closePromotion = () => find('promotion')?.remove()
+function promote(path: string, dropped?: Drop) {
   const menu = document.createElement('div')
   menu.id = 'promotion'
   menu.setAttribute('role', 'group')
@@ -291,16 +304,17 @@ function promote(path, dropped) {
     if (e.target === menu) closePromotion()
   }
   surface.append(menu)
-  for (const [piece, name] of [['q', 'Queen'], ['r', 'Rook'], ['b', 'Bishop'], ['n', 'Knight']]) {
+  for (const [piece, name] of [['q', 'Queen'], ['r', 'Rook'], ['b', 'Bishop'], ['n', 'Knight']] as const) {
     button('promotion', name, () => {
       closePromotion()
-      if (active()) play(moves.get(path + piece), dropped)
+      const move = moves.get(path + piece)
+      if (move && active()) play(move, dropped)
     }).className = 'option'
   }
-  menu.firstElementChild.focus()
+  buttonsIn('promotion')[0]?.focus()
 }
-function play(move, dropped) {
-  if (phase === 'timed') lock(move, dropped)
+function play(move: Move, dropped?: Drop) {
+  if (phase === 'timed') void lock(move, dropped)
   else if (analysisOpen()) tryMove(move, dropped)
   else choose(move, dropped)
 }
@@ -315,7 +329,7 @@ men.onpointerdown = e => {
   e.preventDefault()
   pauseAnalysis()
   const { square } = locationAt(e)
-  const own = square && board.getPiece(square)?.startsWith(displayed().split(' ')[1])
+  const own = !!square && !!board.getPiece(square)?.startsWith(sideToMove(displayed()))
   const from = own ? square : selected
   if (!from) return
   gesture = { id: e.pointerId, from, own, down: square, x: e.clientX, y: e.clientY, drag: false, prior: selected }
@@ -327,11 +341,12 @@ men.onpointermove = e => {
   if (gesture?.id !== e.pointerId || !gesture.own || !active()) return
   if (!gesture.drag && Math.hypot(gesture.x - e.clientX, gesture.y - e.clientY) < 5) return
   const piece = board.view.getPieceElement(gesture.from)
+  if (!piece) return
   if (!gesture.drag) {
     gesture.drag = true
     for (const motion of piece.getAnimations()) motion.cancel()
     piece.classList.add('held')
-    piece.parentNode.append(piece)
+    piece.parentNode?.append(piece)
   }
   const [x, y] = locationAt(e).at
   piece.style.transform = onBoard(x - .045, y - .045) + ' scale(1.09)'
@@ -340,7 +355,7 @@ men.onpointerup = e => {
   if (gesture?.id !== e.pointerId || !active()) return
   const { from, own, down, drag, prior } = gesture
   const { square, at } = locationAt(e)
-  const path = from + square
+  const path = from + (square ?? '')
   const move = moves.get(path)
   const promotes = moves.has(path + 'q')
   gesture = null
@@ -366,19 +381,19 @@ men.oncontextmenu = e => e.preventDefault()
 
 window.addEventListener('resize', () => {
   cancelInput()
-  if ($('ring').classList.contains('live')) shapeRing()
+  if ($('ring', SVGSVGElement).classList.contains('live')) shapeRing()
 })
 let leftDuringStart = false
 function leaveWindow() {
   cancelInput()
   leftDuringStart = true
-  if (phase === 'timed' && !attempt.sample) chooseGames()
+  if (phase === 'timed' && !attempt?.sample) void chooseGames()
 }
 window.addEventListener('blur', leaveWindow)
 document.addEventListener('visibilitychange', () => { if (document.hidden) leaveWindow() })
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape' || e.isComposing) return
-  const dismissing = gesture || selected || $('promotion') || !$('clockMenu').hidden || body.classList.contains('showRail')
+  const dismissing = gesture || selected || find('promotion') || !$('clockMenu').hidden || body.classList.contains('showRail')
   closeRail()
   toggleClock(false)
   closePromotion()
@@ -387,21 +402,22 @@ document.addEventListener('keydown', e => {
 })
 
 function shapeRing() {
-  const size = $('ring').getBoundingClientRect().width
+  const ring = $('ring', SVGSVGElement)
+  const size = ring.getBoundingClientRect().width
   const lo = 3.5, hi = size - lo, a = lo + 6, b = hi - 6
   const d = `M${size / 2} ${lo}H${b}q6 0 6 6V${b}q0 6 -6 6H${a}q-6 0 -6 -6V${a}q0 -6 6 -6Z`
-  for (const path of $('ring').children) path.setAttribute('d', d)
+  for (const path of ring.children) path.setAttribute('d', d)
 }
 function expire() {
-  if (phase === 'timed' && performance.now() >= deadline) lock(null)
+  if (phase === 'timed' && performance.now() >= deadline) void lock(null)
 }
 function count() {
   expire()
-  if (phase !== 'timed') return
-  $('remaining').style.strokeDashoffset = (deadline - performance.now()) / (attempt.seconds * 1000) - 1
+  if (phase !== 'timed' || attempt?.kind !== 'timed') return
+  $('remaining', SVGPathElement).style.strokeDashoffset = (deadline - performance.now()) / (attempt.seconds * 1000) - 1 + ''
   tick = requestAnimationFrame(count)
 }
-async function lock(move, dropped) {
+async function lock(move: Move | null, dropped?: Drop) {
   cancelAnimationFrame(tick)
   clearTimeout(alarm)
   closePromotion()
@@ -409,7 +425,7 @@ async function lock(move, dropped) {
   const reply = window.drill.send({ kind: 'lock', root, uci: move?.uci ?? null })
   release()
   const state = await reply
-  if (move && !state.timedOut) {
+  if (move && !(state.kind === 'calculate' && state.timedOut)) {
     show(move, { dropped })
     playMove(move.san)
     await Promise.allSettled($('pieces').getAnimations({ subtree: true }).map(motion => motion.finished))
@@ -426,46 +442,46 @@ $('start').onclick = async () => {
   hold()
   toggleClock(false)
   body.classList.add('focusMode')
-  const fading = [body, header, ...surroundings, $('conceal'), document.querySelector('figcaption')]
+  const fading = [body, header, ...surroundings, $('conceal'), one('figcaption', HTMLElement)]
   await Promise.allSettled(fading.flatMap(el => el.getAnimations().map(motion => motion.finished)))
   await afterPaint()
-  send({ kind: 'start', seconds: preferences.seconds })
+  void send({ kind: 'start', seconds: preferences.seconds })
 }
 
-function rate(value) {
+function rate(value: number | null) {
   confidence = value
   $('percent').textContent = value === null ? '' : value + '%'
   $('scale').style.setProperty('--progress', (value ?? 0) + '%')
-  for (const [i, el] of [...$('scale').children].entries()) {
+  for (const [i, el] of buttonsIn('scale').entries()) {
     el.disabled = !calculated
     el.classList.toggle('past', value !== null && i * 25 < value)
-    el.setAttribute('aria-pressed', value === i * 25)
+    el.setAttribute('aria-pressed', String(value === i * 25))
   }
-  $('compare').disabled = !calculated || value === null
+  $('compare', HTMLButtonElement).disabled = !calculated || value === null
   showStages()
 }
-function rateByHand(value) {
+function rateByHand(value: number) {
   if (phase !== 'calculate' || value === confidence) return
   rate(value)
   saveDraft()
 }
 for (const n of [0, 25, 50, 75, 100]) button('scale', n + '%', () => rateByHand(n))
 
-let scrub = null
-function scrubAt(e) {
+let scrub: number | null = null
+function scrubAt(e: PointerEvent) {
   const box = $('scale').getBoundingClientRect()
   rateByHand(Math.min(4, Math.max(0, Math.floor(5 * (e.clientX - box.left) / box.width))) * 25)
 }
 $('scale').onpointerdown = e => {
   if (!calculated || !e.isPrimary || e.button !== 0) return
   scrub = e.pointerId
-  $('scale').setPointerCapture(scrub)
+  $('scale').setPointerCapture(e.pointerId)
   scrubAt(e)
 }
 $('scale').onpointermove = e => { if (scrub === e.pointerId) scrubAt(e) }
 $('scale').onlostpointercapture = () => { scrub = null }
 
-function reconsider(move, dropped) {
+function reconsider(move: Move | null, dropped?: Drop) {
   calculated = move
   men.style.touchAction = move ? 'auto' : 'none'
   $('turn').textContent = sideName(side) + (move ? '’s move' : ' to move')
@@ -476,7 +492,7 @@ function reconsider(move, dropped) {
   $('question').textContent = move ? 'How sure are you?' : 'What would you play?'
   rate(null)
 }
-function choose(move, dropped) {
+function choose(move: Move | null, dropped?: Drop) {
   reconsider(move, dropped)
   if (move) playMove(move.san)
   saveDraft()
@@ -484,67 +500,68 @@ function choose(move, dropped) {
 $('change').onclick = () => choose(null)
 
 function saveDraft() {
-  const draft = { kind: 'draft', root, uci: calculated?.uci ?? null, confidence, note: $('reason').value }
-  sendDraft(draft)
+  sendDraft({ kind: 'draft', root, uci: calculated?.uci ?? null, confidence, note: $('reason', HTMLTextAreaElement).value })
 }
-function sendDraft(command) {
+function sendDraft(command: Extract<DrillRequest, { kind: 'draft' }> | { kind: 'save' }) {
   clearTimeout(saveRetry)
   const sending = savingDraft = window.drill.send(command).then(({ unsaved }) => {
     if (sending === savingDraft) showUnsaved(unsaved)
     else if (unsaved) $('unsaved').hidden = false
   })
 }
-function showUnsaved(unsaved) {
+function showUnsaved(unsaved = false) {
   $('unsaved').hidden = !unsaved
   clearTimeout(saveRetry)
   if (unsaved) saveRetry = setTimeout(sendDraft, 1000, { kind: 'save' })
 }
 $('reason').oninput = saveDraft
 $('thoughts').ontoggle = () => {
-  if ($('thoughts').open) $('panel').scrollTop = $('panel').scrollHeight
+  if ($('thoughts', HTMLDetailsElement).open) $('panel').scrollTop = $('panel').scrollHeight
 }
+const compareLabel = one('#compare > span', HTMLElement)
 async function compare() {
   if (phase !== 'calculate' || !calculated || confidence === null) return
-  const choice = { kind: 'compare', root, uci: calculated.uci, confidence, note: $('reason').value }
-  $('compare').disabled = true
-  $('compare').firstElementChild.textContent = 'Comparing…'
+  const choice = { kind: 'compare' as const, root, uci: calculated.uci, confidence, note: $('reason', HTMLTextAreaElement).value }
+  $('compare', HTMLButtonElement).disabled = true
+  compareLabel.textContent = 'Comparing…'
   $('comparing').hidden = false
   hold()
   await savingDraft
   await send(choice)
-  refreshLibrary()
+  void refreshLibrary()
 }
 $('compare').onclick = compare
 $('retry').onclick = $('restart').onclick = () => send({ kind: 'retry' })
 $('next').onclick = async () => {
   pausePlayer()
-  $('next').disabled = true
+  $('next', HTMLButtonElement).disabled = true
   try {
     await seek(true)
   } finally {
-    $('next').disabled = false
+    $('next', HTMLButtonElement).disabled = false
   }
 }
 $('analyze').onclick = async () => {
-  $('analyze').disabled = true
+  $('analyze', HTMLButtonElement).disabled = true
   $('analyze').textContent = 'Analyzing…'
   await send({ kind: 'analyze' })
-  refreshLibrary()
+  void refreshLibrary()
 }
 
-const header = document.querySelector('header')
+const header = one('header', HTMLElement)
+const headerParts = [...header.querySelectorAll<HTMLElement>(':scope > *')]
 // Mute works at any moment, so it stays out of every lock.
-const surroundings = [$('rail'), ...[...header.children].filter(el => el !== $('mute')), $('panel'), grip]
+const surroundings = [$('rail'), ...headerParts.filter(el => el !== $('mute')), $('panel'), grip]
 
-function openPanel(id) {
+function openPanel(id: typeof stages[number] | null) {
   closePromotion()
   snapshot = null
   $('snapshot').hidden = true
   for (const stage of stages) $(stage).hidden = stage !== id
   $('conceal').hidden = id !== 'ready'
-  $('restart').hidden = id !== 'calculate' || !attempt.sample
+  $('restart').hidden = id !== 'calculate' || !attempt?.sample
   $('turn').classList.toggle('white', side === COLOR.white)
-  $('ring').classList.remove('live')
+  $('ring', SVGSVGElement).classList.remove('live')
   grip.hidden = id !== 'ready'
   $('panel').scrollTop = 0
   body.classList.remove('foldRight')
@@ -552,7 +569,7 @@ function openPanel(id) {
   men.style.touchAction = 'auto'
 }
 
-const steps = [...document.querySelectorAll('.stages .step')]
+const steps = [...document.querySelectorAll<HTMLButtonElement>('.stages .step')]
 const canCompare = () => live === 1 && !!calculated && confidence !== null
 function showStages() {
   for (const [i, step] of steps.entries()) {
@@ -563,7 +580,7 @@ function showStages() {
     else step.removeAttribute('aria-current')
   }
 }
-function openStage(index) {
+function openStage(index: Stage) {
   if (page() !== 'drill') go('drill')
   closeAnalysis(index === live)
   if (index === 2 && live === 1) {
@@ -573,21 +590,22 @@ function openStage(index) {
   if (index === live) return showLive()
   return showSnapshot(index)
 }
-async function showSnapshot(index) {
+async function showSnapshot(index: Stage) {
   pausePlayer()
-  const move = live === 2 ? attempt.rows[index] && attempt.rows[index].steps[0]
-    : (await window.drill.send({ kind: 'recall' })).first
+  const review = attempt && 'rows' in attempt ? attempt : null
+  const move = review ? review.rows[index]?.steps[0] ?? null : (await window.drill.send({ kind: 'recall' })).first
+  const stageName = steps[index]?.textContent ?? ''
   openPanel(null)
   snapshot = index
   $('snapshot').hidden = false
-  place(move, { at: { ply: attempt.record?.ply ?? 0, path: move ? [move.san] : [] } })
-  $('snapshotStage').textContent = steps[index].textContent + ' · Finished'
+  place(move, { at: { ply: review?.record?.ply ?? 0, path: move ? [move.san] : [] } })
+  $('snapshotStage').textContent = `${stageName} · Finished`
   $('snapshotMove').textContent = move?.san ?? 'Time expired'
   $('snapshotDetail').textContent = !move ? 'No intuitive move was recorded.'
-    : index === 0 ? 'Your first move.' : `Your calculated move · ${attempt.confidence}% confidence.`
+    : index === 0 ? 'Your first move.' : `Your calculated move · ${review?.confidence}% confidence.`
   $('returnLive').textContent = live === 2 ? 'Back to review' : 'Continue calculating'
   $('tempo').textContent = move?.san ?? 'Starting position'
-  $('turn').textContent = `${sideName(side)} · ${steps[index].textContent}`
+  $('turn').textContent = `${sideName(side)} · ${stageName}`
   showStages()
 }
 function showLive() {
@@ -602,35 +620,38 @@ function showLive() {
   }
   showStages()
 }
-for (const [i, step] of steps.entries()) step.onclick = () => openStage(i)
+for (const i of [0, 1, 2] as const) {
+  const step = steps[i]
+  if (step) step.onclick = () => openStage(i)
+}
 $('returnLive').onclick = showLive
 
-function drawPly(step, number, { animated, drawn, ...position }) {
+function drawPly(step: Step | undefined, number: string, { animated, drawn, ...position }: Look) {
   const game = new Chess(step?.fen ?? root)
   const next = game.turn()
-  if (animated) show(step, position)
-  else place(step, position)
+  if (animated) show(step ?? null, position)
+  else place(step ?? null, position)
   $('turn').classList.toggle('white', next === COLOR.white)
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate'
     : drawn || game.isInsufficientMaterial() ? 'Draw' : `${sideName(next)} to move${game.inCheck() ? ' · Check' : ''}`
   $('tempo').textContent = step?.san ? `${number} ${step.san}` : 'Starting position'
 }
 
-const longDate = date => new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+const longDate = (date: string) => new Date(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 
-function showReview(state) {
-  const { kind, sample, storageError, rows, note, date, speed } = state
+function showReview(state: Reviewed) {
+  const { kind, sample, storageError, rows: [first, second], note, date, speed } = state
   const failed = kind === 'failed'
-  const [first, second] = rows
   openPanel('review')
   if (!reduce.matches) $('review').animate([{ opacity: .3 }, { opacity: 1 }], { duration: 175 })
-  $('played').textContent = [sample ? 'Sample' : groups[speed]?.[0], date && longDate(date), sideName(side)].filter(Boolean).join(' · ')
+  // The saved speed is not checked when it is read, so it can lack a group.
+  $('played').textContent = [sample ? 'Sample' : speed && groups[speed]?.[0], date && longDate(date), sideName(side)].filter(Boolean).join(' · ')
   $('judgment').textContent = !first ? 'Time expired' : first.uci === second.uci ? 'Same move' : 'You changed your move'
   $('perspective').hidden = failed
   $('failure').hidden = !failed
   $('engineError').hidden = !!storageError
   $('saveError').hidden = !storageError
-  $('analyze').disabled = false
+  $('analyze', HTMLButtonElement).disabled = false
   $('analyze').textContent = 'Analyze again'
   $('note').textContent = note
   $('saved').hidden = !note
@@ -644,40 +665,50 @@ const views = {
   ready() {
     openPanel('ready')
     place(null)
-    $('thoughts').open = $('saved').open = false
+    $('thoughts', HTMLDetailsElement).open = $('saved', HTMLDetailsElement).open = false
     $('turn').textContent = sideName(side) + ' to move'
     showTimeLimit()
   },
-  timed(state) {
+  timed(state: Extract<Attempt, { kind: 'timed' }>) {
     place(null)
-    $('ring').classList.add('live')
+    $('ring', SVGSVGElement).classList.add('live')
     shapeRing()
     deadline = Math.min(state.deadline - performance.timeOrigin, performance.now() + state.seconds * 1000)
-    if (!state.sample && (leftDuringStart || document.hidden || !document.hasFocus())) return chooseGames()
+    if (!state.sample && (leftDuringStart || document.hidden || !document.hasFocus())) return void chooseGames()
     tick = requestAnimationFrame(count)
     alarm = setTimeout(expire, deadline - performance.now() + 1)
   },
-  calculate({ timedOut, second, confidence, note }) {
+  calculate({ timedOut, second, confidence, note }: Extract<Attempt, { kind: 'calculate' }>) {
     openPanel('calculate')
     restCompare()
     $('tempo').textContent = 'Untimed'
     $('initial').textContent = (timedOut ? 'Time elapsed. No move recorded. ' : '') + 'Take your time and play a move.'
-    $('reason').value = note
-    $('thoughts').open = !!note
-    reconsider(moves.get(second) ?? null)
+    $('reason', HTMLTextAreaElement).value = note
+    $('thoughts', HTMLDetailsElement).open = !!note
+    reconsider(moves.get(second ?? '') ?? null)
     if (confidence !== null) rate(confidence)
   },
-  review: showReview,
-  failed: showReview
+  review: showReview
+}
+function showPhase(state: State) {
+  switch (state.kind) {
+    case 'ready': return views.ready()
+    case 'timed': return views.timed(state)
+    case 'calculate': return views.calculate(state)
+    case 'review':
+    case 'failed': return views.review(state)
+    case 'none':
+  }
 }
 
 function restCompare() {
-  $('compare').firstElementChild.textContent = 'Compare'
-  $('compare').disabled = !calculated || confidence === null
+  compareLabel.textContent = 'Compare'
+  $('compare', HTMLButtonElement).disabled = !calculated || confidence === null
   $('comparing').hidden = true
   $('calculate').classList.remove('locked')
 }
 const writeErrors = {
+  analyze: '',
   start: 'Could not save. Check disk space, then choose Start again.',
   retry: 'Could not clear the attempt. Check disk access and try again.',
   compare: 'Could not save your choices. Check disk space and try Compare again.'
@@ -690,12 +721,12 @@ function hold() {
   $('calculate').classList.toggle('locked', comparing)
   for (const el of surroundings) el.inert = !comparing || el !== $('panel')
 }
-async function send(command) {
+async function send(command: { kind: 'retry' | 'analyze' } | Extract<DrillRequest, { kind: 'start' | 'compare' }>) {
   hold()
   $('writeError').hidden = true
   const state = await window.drill.send(command)
   if (state.kind !== 'writeFailed') return enter(state)
-  phase = attempt.kind
+  phase = attempt?.kind ?? 'none'
   body.classList.remove('focusMode')
   for (const el of surroundings) el.inert = false
   restCompare()
@@ -703,7 +734,10 @@ async function send(command) {
   $('writeError').hidden = false
   $('panel').scrollTop = 0
 }
-function enter(state) {
+function setMoves(list: Move[]) {
+  moves = new Map(list.map(move => [move.uci, move]))
+}
+function enter(state: State) {
   resetAnalysis()
   release()
   closePlayer()
@@ -713,19 +747,19 @@ function enter(state) {
   phase = state.kind
   resetEvaluation(attempt)
   live = phase === 'calculate' ? 1 : phase === 'review' || phase === 'failed' ? 2 : 0
-  root = state.root ?? FEN.empty
-  moves = new Map((state.moves ?? []).map(move => [move.uci, move]))
+  root = 'root' in state ? state.root : FEN.empty
+  setMoves('moves' in state ? state.moves : [])
   if (attempt && attempt.side !== side) orient(attempt.side)
   body.classList.toggle('focusMode', phase === 'timed')
   for (const el of surroundings) el.inert = phase === 'timed' && !header.contains(el)
   $('writeError').hidden = true
-  showUnsaved(state.unsaved)
-  views[phase]?.(state)
+  showUnsaved('unsaved' in state && state.unsaved)
+  showPhase(state)
   showStages()
 }
 
 async function chooseGames() {
-  if (page() === 'choose') return $('session').hidden || $('adjust').click()
+  if (page() === 'choose') return void ($('session').hidden || $('adjust').click())
   cancelSeek()
   expire()
   if (phase === 'timed') {
@@ -771,11 +805,11 @@ connectAnalysis({
     closePromotion()
     release()
   },
-  setMoves(list) { moves = new Map(list.map(move => [move.uci, move])) },
+  setMoves,
   draw: drawPly
 })
 onImproved(changes => {
-  Object.assign(attempt, changes)
+  if (attempt) Object.assign(attempt, changes)
   refreshRows()
   showPrompts()
 })
@@ -792,6 +826,4 @@ connectChooser({
 orient(side)
 go('choose')
 hold()
-window.addEventListener('load', async () => {
-  enter(await window.drill.send({ kind: 'load' }))
-})
+window.addEventListener('load', () => void window.drill.send({ kind: 'load' }).then(enter))

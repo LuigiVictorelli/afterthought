@@ -34,7 +34,7 @@ export async function startEngine(exe: string, signal: AbortSignal, live = false
   signal.throwIfAborted()
   if (!exe || !isAbsolute(exe) || /^[\\/]{2}/.test(exe)) throw Error('Set a local engine path')
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(exe, { signal })) hash.update(chunk)
+  for await (const chunk of createReadStream(exe, { signal }) as AsyncIterable<Buffer>) hash.update(chunk)
   if (hash.digest('hex') !== stockfish19) throw Error('Unrecognized engine')
   signal.throwIfAborted()
 

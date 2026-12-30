@@ -358,7 +358,7 @@ export function practiceStore(db: DatabaseSync, transaction: <T>(write: () => T)
           row = good
         }
         if (!row) return null
-        const pick: PickPosition = JSON.parse(String(row.detail))
+        const pick = JSON.parse(String(row.detail)) as PickPosition
         releaseInterrupted()
         take.run(String(row.position), Number(row.game_id), Number(row.ply), String(row.outcome))
         begin.run(String(row.position))

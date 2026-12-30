@@ -6,7 +6,7 @@ for (const name of ['main', 'import-worker']) await build({
   platform: 'node', target: 'node24', external: ['electron']
 })
 await build({
-  entryPoints: ['src/renderer.js'], outfile: 'build/renderer.js',
+  entryPoints: ['src/renderer.ts'], outfile: 'build/renderer.js',
   platform: 'browser', bundle: true, target: 'es2023', loader: { '.wav': 'binary' }
 })
 const html = readFileSync('src/index.html', 'utf8')

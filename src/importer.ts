@@ -84,7 +84,7 @@ function readLichess(value: unknown, player: string, lines: MainlineCache): Game
     player, accounts: { white: names('white'), black: names('black') },
     speedLabel: text(game.speed) ?? null,
     timeControl: clock && Number.isInteger(clock.initial) && Number.isInteger(clock.increment)
-      ? `${clock.initial}+${clock.increment}` : null,
+      ? `${Number(clock.initial)}+${Number(clock.increment)}` : null,
     providerId: providerId('https://lichess.org/' + text(game.id)),
     winner: game.winner === 'white' || game.winner === 'black' ? game.winner : null
   }, lines)
@@ -294,7 +294,7 @@ export function createImporter(library: Library, network: Network) {
 
     async function* readFile(file: string, progress: { done: number }): AsyncGenerator<Buffer> {
       try {
-        for await (const chunk of createReadStream(file, { signal })) {
+        for await (const chunk of createReadStream(file, { signal }) as AsyncIterable<Buffer>) {
           progress.done += chunk.length
           yield chunk
         }
@@ -305,7 +305,7 @@ export function createImporter(library: Library, network: Network) {
     }
 
     async function importFiles(files: string[], player: string) {
-      const sizes = await Promise.all(files.map(file => isLocalFile(file) ? stat(file).then(({ size }) => size, () => 0) : 0))
+      const sizes = await Promise.all(files.map(async file => isLocalFile(file) ? stat(file).then(({ size }) => size, () => 0) : 0))
       const progress = run.progress = { done: 0, total: sizes.reduce((sum, size) => sum + size, 0) }
       const units = files.map((file): Unit => ({ label: basename(file), state: 'pending' }))
       run.units.push(...units)

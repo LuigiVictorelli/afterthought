@@ -7,7 +7,7 @@ import { evaluation, reviewLines, reviewRows, shownLines } from './review'
 const deepest = 30
 
 type Review = { root: string; side: 'w' | 'b'; choices: Choices; played: Played; analysis: Evaluation[] }
-type Reply =
+export type Reply =
   | { kind: 'lines'; rows?: ReturnType<typeof reviewRows>['rows'] } & ReturnType<typeof reviewLines>
   | { kind: 'over'; score: 'Draw' | 'Checkmate' }
   | { kind: 'passed' | 'error' }
