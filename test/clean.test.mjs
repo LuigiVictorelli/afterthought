@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { makeTemp } from '../scripts/temp.mjs'
@@ -39,6 +39,9 @@ test('settling deletes one checkout’s test files and keeps its work and other 
   const running = checkout('running')
   const finished = proof(settled)
   const edited = proof(settled)
+  const committed = proof(settled)
+  const damaged = proof(settled)
+  const linked = proof(settled)
   const other = proof(running)
   const nested = run(finished.copy, '--input-type=module', '-e',
     "import { makeTemp } from './scripts/temp.mjs'; console.log(makeTemp('zip'))")
@@ -47,18 +50,25 @@ test('settling deletes one checkout’s test files and keeps its work and other 
   for (const root of [settled, running]) fill(root)
   appendFileSync(join(settled, 'src/main.ts'), '// not committed\n')
   writeFileSync(join(settled, 'src/unlisted.ts'), '')
-  const notes = join(finished.path, '..', 'notes.md')
+  execFileSync('git', ['init', '--quiet'], { cwd: committed.copy })
+  writeFileSync(join(damaged.path, 'index'), 'damaged')
+  rmSync(linked.copy, { recursive: true, force: true })
+  symlinkSync(other.copy, linked.copy, 'junction')
+  const notes = join(finished.path, '..', 'test-notes.md')
   writeFileSync(notes, '')
 
-  for (let pass = 0; pass < 2; pass++) run(settled, 'scripts/clean.mjs')
+  for (let pass = 0; pass < 2; pass++) {
+    assert.equal(spawnSync(process.execPath, ['scripts/clean.mjs'], { cwd: settled, env }).status, 1)
+  }
 
-  for (const path of [finished.path, nested]) assert.ok(!existsSync(path), path)
+  for (const path of [finished.path, nested, linked.path]) assert.ok(!existsSync(path), path)
   for (const root of [settled, edited.copy]) {
     for (const name of ['node_modules', 'build', 'dist']) assert.ok(!existsSync(join(root, name)), join(root, name))
     assert.match(readFileSync(join(root, 'src/main.ts'), 'utf8'), /\/\/ (not committed|edited in the copy)\n$/)
     assert.ok(existsSync(join(root, 'src/unlisted.ts')))
   }
   assert.ok(existsSync(notes))
+  for (const { copy } of [committed, damaged]) assert.ok(existsSync(join(copy, 'src/main.ts')))
   for (const root of [running, other.copy]) {
     for (const name of ['node_modules', 'build', 'dist']) assert.ok(existsSync(join(root, name, 'output')))
   }
