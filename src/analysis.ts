@@ -5,6 +5,7 @@ import { cancelWork, connectChat, escapeChat, focusChat, openChat, resetChat, sh
 import type { Move } from './drill'
 import { addressOf, keyOf } from './evaluation'
 import { openedLine, pausePlayer, plyTime, redrawPly, showLine, type Draw, type Drop } from './player'
+import { isDrawn } from './position'
 import type { Clocks, MoveTime } from './practice'
 import { playMove } from './sound'
 import { $, find, icon, moveNumber, select, type Timer } from './ui'
@@ -59,11 +60,7 @@ function setLine(ply: number, path: string[], name = '') {
 // The game can go on after a repetition that nobody claimed. A tried line cannot.
 function drawn(chess: Chess) {
   const counts = inLine() || game.drawn && cursor === game.steps.length
-  return counts && (chess.isDraw() || repeated())
-}
-function repeated() {
-  const squares = [game.start, ...sequence().slice(0, cursor).map(({ fen }) => fen)].map(fen => fen.split(' ', 4).join(' '))
-  return squares.filter(fen => fen === squares.at(-1)).length >= 3
+  return counts && isDrawn(chess, [game.start, ...sequence().slice(0, cursor).map(({ fen }) => fen)])
 }
 
 // Everything the player does on the board or in the chat comes through here.

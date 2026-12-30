@@ -33,9 +33,10 @@ export function play(root: string, path: unknown) {
 }
 
 const squares = (fen: string) => fen.split(' ', 4).join(' ')
-function repeated(fens: string[]) {
+// `fens` holds every position so far, because the board only knows the moves played on it.
+export function isDrawn(board: Chess, fens: string[]) {
   const seen = fens.map(squares)
-  return seen.filter(fen => fen === seen.at(-1)).length >= 3
+  return board.isDraw() || seen.filter(fen => fen === seen.at(-1)).length >= 3
 }
 
 // Finds a position of a review: `ply` half-moves into the real game, then the tried moves in `path`.
@@ -54,7 +55,7 @@ export function locate({ root, record }: { root: string; record?: GameRecord }, 
   }
   const path = tried.map(({ san }) => san)
   const line = [...game.slice(0, ply), ...tried]
-  const drawn = board.isDraw() || repeated([start, ...line.map(({ fen }) => fen)])
+  const drawn = isDrawn(board, [start, ...line.map(({ fen }) => fen)])
   // The real game can go on after a repetition that nobody claimed, or end in a win on time. Only its own result makes it a draw.
   const over = board.isCheckmate() ? 'Checkmate' as const
     : drawn && (path.length || record?.drawn && ply === game.length) ? 'Draw' as const : null

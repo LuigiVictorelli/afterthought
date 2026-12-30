@@ -17,4 +17,5 @@
 | A promise that nothing waits for, or an unused or undefined name | `npm run lint` |
 | A test folder that `scripts/clean.mjs` cannot find | `npm run lint` |
 | A file deleted without retries while Windows may still hold it | `npm run lint` |
+| A draw decided without the moves before the board's start | `npm run lint` |
 | A name, username, email address or home folder in a file, commit or pull request description | `npm run personal` |

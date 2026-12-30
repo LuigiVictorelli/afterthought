@@ -59,6 +59,15 @@ export default defineConfig(
     }
   },
   {
+    files: ['src/**/*.ts'],
+    ignores: ['src/position.ts'],
+    rules: {
+      'no-restricted-properties': ['error', ...['isDraw', 'isGameOver', 'isThreefoldRepetition'].map(property => ({
+        property, message: 'A board forgets the moves before its own start. Use isDrawn from src/position.ts and pass every position so far.'
+      }))]
+    }
+  },
+  {
     // Claude Code publishes no types for its messages. `read` in this file returns them as `any`.
     files: ['src/claude.ts'],
     rules: Object.fromEntries(['argument', 'assignment', 'call', 'member-access', 'return'].map(name =>
