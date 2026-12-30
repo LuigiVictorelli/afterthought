@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { join } from 'node:path'
 
@@ -43,9 +43,11 @@ function check() {
     .filter(([address]) => owner && address.includes(`+${owner}@`)).map(([, name]) => name)
   const names = [userInfo().username, setting('user.name'), setting('user.email').split('@')[0], owner, ...authors]
 
+  // Git stores a link as the path it points to.
+  const contentOf = path => lstatSync(path).isSymbolicLink() ? readlinkSync(path) : readFileSync(path, 'utf8')
   const places = git('ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0')
     .filter(file => file && existsSync(join(root, file)))
-    .map(file => [file, file + '\n' + readFileSync(join(root, file), 'utf8'), 1])
+    .map(file => [file, file + '\n' + contentOf(join(root, file)), 1])
   const event = GITHUB_EVENT_PATH ? JSON.parse(readFileSync(GITHUB_EVENT_PATH, 'utf8')) : {}
   const pull = event.pull_request
   // After a push to main, origin/main is already HEAD. The event names the commit before the push.

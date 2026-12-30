@@ -1,0 +1,3 @@
+[features]
+# Codex hides skill descriptions by default, so it cannot tell when to open a skill.
+omit_skill_descriptions = false
