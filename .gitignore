@@ -1,6 +1,10 @@
 *
 !/.agents/
 !/.agents/skills/
+!/.agents/skills/design-principles/
+!/.agents/skills/design-principles/SKILL.md
+!/.agents/skills/project-goals/
+!/.agents/skills/project-goals/SKILL.md
 !/.agents/skills/verify-afterthought/
 !/.agents/skills/verify-afterthought/SKILL.md
 !/.agents/skills/verify-afterthought/clean-copy.mjs
@@ -12,6 +16,16 @@
 !/.agents/skills/verify-afterthought/features/review.md
 !/.agents/skills/verify-afterthought/features/ask.md
 !/.agents/skills/verify-afterthought/features/window.md
+!/.claude/
+!/.claude/skills/
+!/.claude/skills/design-principles/
+!/.claude/skills/design-principles/SKILL.md
+!/.claude/skills/project-goals/
+!/.claude/skills/project-goals/SKILL.md
+!/.claude/skills/verify-afterthought/
+!/.claude/skills/verify-afterthought/SKILL.md
+!/.codex/
+!/.codex/config.toml
 !/.github/
 !/.github/workflows/
 !/.github/workflows/foundation.yml
