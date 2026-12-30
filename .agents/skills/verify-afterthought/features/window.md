@@ -1,3 +1,3 @@
 # Board and window
 
-Before **Start**, resize the board. After it, use `mark` and `arrow`. Repeat one to remove it, or `tap` to clear all. Change the board theme, time limit, sound and panels. Each choice except the panels survives `reopen`.
+Before **Start**, send `click Toggle decision panel`, `key Tab`, `key ArrowLeft` to shrink the board. Restore the panel. After starting, repeat a `mark` or `arrow` to remove it. A `tap` clears both. Size, theme, clock and mute survive `reopen`. Panels reset.

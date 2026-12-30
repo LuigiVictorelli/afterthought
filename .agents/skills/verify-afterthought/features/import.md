@@ -1,3 +1,3 @@
 # Import
 
-Send `click Import Games`, `source PGN files`, `player <name>`, then `pgn <full path>`. The summary counts added and skipped games. Import the file again, and it counts them as already saved. A file cut off mid-game offers **Retry import**. The library survives `reopen`.
+Send `click Import Games`, `source PGN files`, `player <name>`, then `pgn <full path>`. Check added and skipped counts. A truncated last game offers **Retry import**. Retrying counts saved games as duplicates. Toggle **Import Games** to return. Check the library after `reopen`.

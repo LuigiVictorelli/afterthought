@@ -11,7 +11,7 @@ On Windows, launch from a copy. Then choose **Drive** for a playtest or **Script
 
 ## Launch
 
-Run this in PowerShell from the repository root. The helper stops if the source differs from the list in `.gitignore`. It copies the current source, including uncommitted changes, into a new proof folder. Record the printed path and use one folder per run.
+From the repository root in PowerShell, make one proof folder per run. Save its path. The helper checks paths against `.gitignore` and includes uncommitted edits.
 
 ```powershell
 $proof = node .agents/skills/verify-afterthought/clean-copy.mjs
@@ -34,7 +34,7 @@ if ($LASTEXITCODE) { throw 'Package failed' }
 node .agents/skills/verify-afterthought/explore.mjs
 ```
 
-The driver opens the extracted app with a new profile and no engine. Keep its terminal open and send one command per line. With Codex, use `exec_command` with `tty: true`, then `write_stdin` with a line that ends in `\r`. Codex can ignore a `workdir` with brackets, so run `Set-Location -LiteralPath` in the session first.
+The extracted app starts with a fresh profile and no engine. Keep its terminal open and send one command per line. With Codex, use `exec_command` with `tty: true`, then `write_stdin` with a line that ends in `\r`. Codex can ignore a `workdir` with brackets, so run `Set-Location -LiteralPath` in the session first.
 
 After each command, the driver prints an accessibility snapshot and the path of a screenshot. Look at both before the next command. Use the screenshot for pieces and highlights. The real clock keeps running, so never queue moves. Never read hidden state, call IPC or edit storage.
 
@@ -45,6 +45,7 @@ After each command, the driver prints an accessibility snapshot and the path of 
 | `click-at <number> <name>` | Click one of several buttons with the same name, counted from 1 |
 | `tap <square>`, `drag <from> <to>` | Play a move |
 | `mark <square>`, `arrow <from> <to>` | Right-click or right-drag on the board |
+| `row <name>` | Select Intuitive, Calculated, Game or Best as scores change |
 | `scrub <from%> <to%>` | Drag along the confidence scale in steps of 25% |
 | `key <key>` | Press a Playwright key, such as ArrowRight |
 | `reasoning`, `note <text>` | Open or close the note, or fill it |
@@ -71,7 +72,7 @@ if ($LASTEXITCODE) { throw 'Verification failed' }
 
 The full window tests run on the extracted app. The development app gets them only with the engine or through `npm.cmd test`, and it always skips the practice scan.
 
-Open every `window-*.png` in the proof folder. Look for text that is cut off or overlaps, a board or evaluation bar that does not fit, and a promotion picker that covers the board.
+Open every `window-*.png` in the proof folder. Check for clipped or overlapping text and a cropped board or evaluation bar. Promotion buttons overlay the practice board and sit above it in Analysis. Check square and piece visibility in forced colors.
 
 ## Clean up
 

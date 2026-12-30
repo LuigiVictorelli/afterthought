@@ -39,6 +39,9 @@ async function act(app, page, line) {
   const name = args.join(' ')
   switch (verb) {
     case 'click': return page.getByRole('button', { name, exact: true }).click()
+    case 'row':
+      if (!['Intuitive', 'Calculated', 'Game', 'Best'].includes(name)) throw Error('Use row Intuitive, Calculated, Game or Best')
+      return page.locator('#rows').getByRole('button', { name: new RegExp('^' + name) }).click()
     case 'click-at': {
       const [index, ...label] = args
       if (!/^[1-9]\d*$/.test(index) || !label.length) throw Error('Use click-at <number> <name>')
@@ -93,7 +96,7 @@ async function act(app, page, line) {
       }
       return
     }
-    default: throw Error('Choose look, click, click-at, scrub, reasoning, note, source, username, player, pgn, key, tap, drag, mark, arrow, engine, reopen or quit')
+    default: throw Error('Choose look, click, click-at, row, scrub, reasoning, note, source, username, player, pgn, key, tap, drag, mark, arrow, engine, reopen or quit')
   }
 }
 
