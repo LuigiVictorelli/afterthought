@@ -18,4 +18,5 @@
 | A test folder that `scripts/clean.mjs` cannot find | `npm run lint` |
 | A file deleted without retries while Windows may still hold it | `npm run lint` |
 | A draw decided without the moves before the board's start | `npm run lint` |
+| A header status or drawing hint that wraps at some window width | `npm test` |
 | A name, username, email address or home folder in a file, commit or pull request description | `npm run personal` |

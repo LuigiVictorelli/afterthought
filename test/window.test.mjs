@@ -191,6 +191,21 @@ async function resize(window, page, size) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 }
 
+// A caption can fit at the usual sizes and still wrap at a width between them.
+async function checkOneLine(window, page, id) {
+  await window.evaluate(window => window.setMinimumSize(300, 300))
+  // Windows allows a content height of 521, which leaves the smallest board at any width.
+  for (let width = 924; width <= 1500; width += 24) {
+    await resize(window, page, [width, 521])
+    const lines = await page.locator('#' + id).evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return [...range.getClientRects()].map(({ bottom }) => innerHeight - bottom)
+    })
+    assert.ok(lines.length === 1 && lines[0] >= 0, `${id} stays whole on one line at ${width} pixels`)
+  }
+}
+
 async function shot(page, name) {
   if (!screenshot) return
   const { dir, name: base } = parse(screenshot)
@@ -2210,17 +2225,8 @@ playthrough('review', 'nothing about the evaluation shows until Compare finishes
     assert.deepEqual([box.y, box.height], [board8.y, board8.height])
     assert.ok(Number((await page.locator('#compared').innerText()).replace('depth ', '')) >= 14)
     await shot(page, 'bar-' + size[0])
-    // Windows allows a content height of 521, which leaves the smallest board at any width.
-    await window.evaluate(window => window.setMinimumSize(300, 300))
-    for (const shape of [[924, 521], [1101, 521], [1500, 521], size]) {
-      await resize(window, page, shape)
-      const hint = await page.locator('#drawingHelp').evaluate(el => {
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        return [...range.getClientRects()].map(({ bottom }) => innerHeight - bottom)
-      })
-      assert.ok(hint.length === 1 && hint[0] >= 0, `the drawing hint fits below the board at ${shape.join('x')}`)
-    }
+    await checkOneLine(window, page, 'drawingHelp')
+    await resize(window, page, size)
     await page.locator('#retry').click()
     await page.locator('#start').waitFor()
     assert.ok(await bar.isHidden())
@@ -2837,10 +2843,10 @@ playthrough('practice', 'the mute button fits, silences everything and is rememb
   await resize(window, page, sizes.small)
   await checkHeader(page, 'small-calculate')
   const status = page.locator('#offline')
-  const { height } = await status.boundingBox()
   await status.evaluate(el => { el.textContent = 'Asking Claude' })
   await checkHeader(page, 'small-asking')
-  assert.equal((await status.boundingBox()).height, height, 'the status stays on one line')
+  await checkOneLine(window, page, 'offline')
+  await resize(window, page, sizes.small)
   await tap('c5', 'c4')
   await expect([])
   await page.locator('#change').click()
