@@ -85,7 +85,7 @@ if ($LASTEXITCODE) { throw 'Verification failed' }
 
 The [window test](features/window.md) launches the development app and then the extracted executable. Both run from directories named `Afterthought [1] ~`. Each scenario uses a temporary profile and loopback debugging ports. The recovery and import tests reopen the same profile. Import checks use synthetic PGN files and loopback servers. They block TLS in the import worker, so a routing mistake fails instead of reaching a live site.
 
-If a run times out, keep the log and captures. Look for earlier failures and for `Timed out during`, which names each test that was active when time ran out. The source build and source tests share one time limit. The extracted run has its own limit, which also covers the unit tests when no engine is set.
+If a run times out, keep the log and captures. Look for earlier failures and for `Timed out during`, which names each test that was active when time ran out. A run stops when nothing starts or finishes for longer than any one test may take.
 
 ### Evidence
 

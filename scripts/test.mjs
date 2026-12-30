@@ -1,11 +1,11 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cpSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, readdirSync, readFileSync, rmSync, watch } from 'node:fs'
 import { join } from 'node:path'
 import { makeTemp } from './temp.mjs'
 
-const overallLimitMs = 420_000
-const shutdownReserveMs = 10_000
+// Longer than any one test may take, so only a frozen step reaches it.
+const stallLimitMs = 180_000
 const testArgs = ['--test', '--import', './scripts/test-progress.mjs']
 
 function signal(pid, name) {
@@ -53,7 +53,6 @@ function stopTree(child) {
 }
 
 export async function runTests(executable) {
-  const deadline = performance.now() + overallLimitMs - shutdownReserveMs
   const root = makeTemp('run')
   const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
 
@@ -67,9 +66,10 @@ export async function runTests(executable) {
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      console.error(`Afterthought ${label} timed out (${overallLimitMs / 1000}s overall limit including cleanup).`)
+      console.error(`Afterthought ${label} timed out (nothing started or finished for ${stallLimitMs / 1000}s).`)
       stopTree(child)
-    }, deadline - performance.now())
+    }, stallLimitMs)
+    const progress = watch(root, (_, file) => { if (file?.startsWith('running-')) timer.refresh() })
     try {
       const [code] = await once(child, 'exit')
       process.exitCode = timedOut ? 1 : code ?? 1
@@ -80,6 +80,7 @@ export async function runTests(executable) {
       }
     } finally {
       clearTimeout(timer)
+      progress.close()
     }
   }
 
