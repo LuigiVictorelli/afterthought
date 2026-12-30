@@ -596,6 +596,44 @@ test('a lone interrupted position needs an explicit replay and never records a m
   assert.equal(pick.started, false)
 })
 
+test('an interrupted well-played move waits for two mistakes, then comes back once', async t => {
+  const library = reopenable(t)
+  let draw = 0
+  t.mock.method(Math, 'random', () => draw)
+  const [good, mistake] = await scanGames(library.db, 'GM')
+  let practice
+  async function open() {
+    practice = createPractice(library.store, 'missing.exe')
+    practice.request(start({}))
+    assert.equal((await settle(practice)).state, 'done')
+  }
+  const next = () => practice.request({ kind: 'next' }).pick
+  await open()
+  const offered = next()
+  assert.equal(offered.fen, good)
+  library.store.attempt({ action: 'start', fen: good }, '2026-01-01')
+  library.reopen()
+  assert.equal(library.store.attempt({ action: 'latest' }), null)
+  draw = 0.99
+  await open()
+  assert.equal(next().fen, mistake)
+  startAndCompare(library.store, { fen: mistake })
+  assert.equal(next(), undefined)
+  const [another] = await scanGames(library.db, 'M')
+  assert.equal(next().fen, another)
+  startAndCompare(library.store, { fen: another })
+  assert.deepEqual(next(), offered)
+  assert.equal(startAndCompare(library.store, { fen: good }).finished.played.uci, 'g1f3')
+  library.store.attempt({ action: 'complete', fen: good, analysis }, '2026-01-01')
+  for (const fen of await scanGames(library.db, 'MM')) {
+    assert.equal(next().fen, fen)
+    startAndCompare(library.store, { fen })
+  }
+  const status = await settle(practice)
+  assert.equal(status.state, 'done')
+  assert.deepEqual(practice.request({ kind: 'next' }), status)
+})
+
 test('clearing progress is all or nothing and keeps games, checks and runs', async t => {
   const library = reopenable(t)
   library.db.add('pgn', game())
