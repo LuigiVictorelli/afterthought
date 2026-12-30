@@ -72,6 +72,7 @@
 !/src/ui.ts
 !/test/
 !/test/clean.test.mjs
+!/test/deploy.test.mjs
 !/test/drill.test.mjs
 !/test/import.test.mjs
 !/test/personal.test.mjs
@@ -80,6 +81,8 @@
 !/scripts/
 !/scripts/build.mjs
 !/scripts/clean.mjs
+!/scripts/deploy.mjs
+!/scripts/deploy.ps1
 !/scripts/docs.mjs
 !/scripts/package.mjs
 !/scripts/personal.mjs
