@@ -9,11 +9,9 @@ Choose **Explore** for a playtest or **Scripted checks** for regression evidence
 
 ## Doctor
 
-Run from the playable repository root in PowerShell. Check Node 24.24.0, npm 11.21.3 and Windows tar. Review the exact nonignored paths locally. Stop on unexpected files. For scripted verification, review their contents too. Keep all evidence outside the tree.
+Run from the playable repository root in PowerShell. Check Windows tar. Review the exact nonignored paths locally. Stop on unexpected files. For scripted verification, review their contents too. Keep all evidence outside the tree.
 
 ```powershell
-node --version
-npm.cmd --version
 tar.exe --version
 git ls-files --cached --others --exclude-standard
 git ls-files --others --ignored --exclude-standard -- src scripts test docs .github .agents
