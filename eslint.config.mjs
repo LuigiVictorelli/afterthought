@@ -26,6 +26,15 @@ export default defineConfig(
     languageOptions: { globals: names('process console Buffer fetch performance setTimeout clearTimeout setInterval clearInterval setImmediate') }
   },
   {
+    files: ['**/*.mjs'],
+    ignores: ['scripts/temp.mjs'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: ['os', 'node:os'].map(name => ({
+        name, importNames: ['tmpdir'], message: 'Use makeTemp from scripts/temp.mjs, so scripts/clean.mjs can delete the folder.'
+      })) }]
+    }
+  },
+  {
     // This test also passes functions to the page and to the app, so their names are allowed here.
     files: ['test/window.test.mjs'],
     languageOptions: {

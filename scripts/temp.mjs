@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 
 const root = realpathSync.native(join(import.meta.dirname, '..'))
-const temp = realpathSync.native(tmpdir())
+export const temp = realpathSync.native(tmpdir())
 
 // Each checkout owns one temp folder. A verification copy inside that folder belongs to the same checkout.
 export const ownTemp = /[\\/]afterthought-[0-9a-f]{8}[\\/]test-proof-[^\\/]+[\\/]Afterthought \[1\] ~$/.test(root)
