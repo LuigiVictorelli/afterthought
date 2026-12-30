@@ -83,5 +83,3 @@ Remove-Item Env:AFTERTHOUGHT_SCREENSHOT, Env:AFTERTHOUGHT_VERIFY_ENGINE -ErrorAc
 Pop-Location
 'Afterthought [1] ~', 'index', 'objects' | ForEach-Object { Remove-Item -LiteralPath (Join-Path $proof $_) -Recurse -Force -ErrorAction Stop }
 ```
-
-The screenshots stay until the T3 thread settles.
