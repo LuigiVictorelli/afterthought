@@ -42,7 +42,8 @@ export function reviewRows(root: string, side: 'w' | 'b', { first, second }: Cho
       grade: uci === best.uci ? 'best' : good ? 'good' : 'miss'
     }
   }
-  return { rows: [first && row(first.uci), row(second.uci), row(played), row(best.uci)] }
+  const rows: [Row | null, Row, Row, Row] = [first && row(first.uci), row(second.uci), row(played), row(best.uci)]
+  return { rows }
 }
 
 export function failedRows(root: string, { first, second }: Choices, played: string) {
@@ -50,5 +51,6 @@ export function failedRows(root: string, { first, second }: Choices, played: str
     const steps = replay(root, [uci])
     return { uci, san: steps[0]!.san, steps, score: null, grade: null, loss: 0 }
   }
-  return { rows: [first && row(first.uci), row(second.uci), row(played)] }
+  const rows: [Row | null, Row, Row] = [first && row(first.uci), row(second.uci), row(played)]
+  return { rows }
 }

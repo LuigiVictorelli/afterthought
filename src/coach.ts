@@ -8,6 +8,10 @@ import type { GameRecord } from './practice'
 type Lines = ReturnType<typeof reviewLines>
 type Review = Lines & { root: string; rows: ReturnType<typeof reviewRows>['rows']; record?: GameRecord }
 type Turn = { root: string; path: string[]; question: string; answer: string; lines: string[][] }
+export type Reply =
+  | { kind: 'connected' }
+  | { kind: 'answer'; ply: number; answer: string; lines: string[][] }
+  | { kind: 'error'; reason: string }
 const models = new Map([['Opus', 'claude-opus-5-6'], ['Sonnet', 'claude-sonnet-5-6'], ['Haiku', 'claude-haiku-5-5']])
 const efforts = ['Low', 'Medium', 'High', 'XHigh', 'Max']
 
@@ -58,9 +62,12 @@ export function createCoach(engine: string, linesAt: (place: Place) => Lines | u
     pending?.abort()
     pending = undefined
   }
-  async function send(review: Review, request: unknown) {
+  async function send(review: Review, request: unknown): Promise<Reply | undefined> {
     if (!request || typeof request !== 'object' || !('kind' in request)) throw Error('invalid')
-    if (request.kind === 'close') return close()
+    if (request.kind === 'close') {
+      close()
+      return
+    }
     if (pending) throw Error('busy')
     const job = pending = new AbortController()
     const timeout = AbortSignal.timeout(request.kind === 'ask' ? 150000 : 20000)

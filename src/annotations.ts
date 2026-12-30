@@ -1,35 +1,39 @@
-import { $ } from './ui.js'
+import { $ } from './ui'
+
+type Point = [number, number]
 
 const tip = '<defs><marker id="tipArrow" markerUnits="userSpaceOnUse" markerWidth="51" markerHeight="52" refX="20" refY="26" orient="auto"><path fill="#ff981f" d="M0 0 49 26 0 52 8 26Z"/></marker></defs>'
-const marks = new Set()
-const arrows = new Set()
-let drawing = null
+const marks = new Set<string>()
+const arrows = new Set<string>()
+let drawing: { id: number; from: string } | null = null
 
 export function clearAnnotations() {
   marks.clear()
   arrows.clear()
   drawing = null
   $('squaresInk').replaceChildren()
-  $('arrows').replaceChildren()
+  $('arrows', SVGSVGElement).replaceChildren()
 }
 
 export function keepAnnotations() {
-  const kept = [[...marks], [...arrows], [...$('squaresInk').childNodes], [...$('arrows').childNodes]]
+  const squares = [...marks]
+  const paths = [...arrows]
+  const ink = [...$('squaresInk').childNodes]
+  const lines = [...$('arrows', SVGSVGElement).childNodes]
   return () => {
     clearAnnotations()
-    const [squares, paths, ink, lines] = kept
     for (const square of squares) marks.add(square)
     for (const path of paths) arrows.add(path)
     $('squaresInk').replaceChildren(...ink)
-    $('arrows').replaceChildren(...lines)
+    $('arrows', SVGSVGElement).replaceChildren(...lines)
   }
 }
 
-function toggle(set, value) {
+function toggle(set: Set<string>, value: string) {
   if (!set.delete(value)) set.add(value)
 }
 
-function arrowPath([x1, y1], [x2, y2]) {
+function arrowPath([x1, y1]: Point, [x2, y2]: Point) {
   const knight = Math.abs((x2 - x1) * (y2 - y1)) === 20000
   const cornerX = knight && Math.abs(x2 - x1) === 200 ? x2 : x1
   const cornerY = knight && Math.abs(y2 - y1) === 200 ? y2 : y1
@@ -40,12 +44,20 @@ function arrowPath([x1, y1], [x2, y2]) {
   return `<path d="M${x1} ${y1}${corner} L${endX} ${endY}" marker-end="url(#tipArrow)"/>`
 }
 
-export function annotate(men, { mark, squareAt, xy, enabled }) {
+export function annotate(men: HTMLElement, { mark, squareAt, xy, enabled }: {
+  mark: (square: string, type: string, parent: HTMLElement) => void
+  squareAt: (e: PointerEvent) => string | null
+  xy: (square: string) => Point
+  enabled: () => boolean
+}) {
   function draw() {
     $('squaresInk').replaceChildren()
     for (const square of marks) mark(square, 'ink', $('squaresInk'))
-    const center = square => xy(square).map(n => 100 * n + 50)
-    $('arrows').innerHTML = tip + [...arrows].map(path => arrowPath(center(path.slice(0, 2)), center(path.slice(2)))).join('')
+    const center = (square: string): Point => {
+      const [x, y] = xy(square)
+      return [100 * x + 50, 100 * y + 50]
+    }
+    $('arrows', SVGSVGElement).innerHTML = tip + [...arrows].map(path => arrowPath(center(path.slice(0, 2)), center(path.slice(2)))).join('')
   }
 
   men.addEventListener('pointerdown', e => {

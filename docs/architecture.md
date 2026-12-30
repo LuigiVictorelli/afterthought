@@ -1,6 +1,6 @@
 # Architecture
 
-The Electron main process owns one Windows x64 window and a local profile. The private origin serves the HTML, stylesheet and renderer bundle. The build embeds the piece sprite in the HTML so a redraw can paint every piece in the same frame. A sandboxed preload exposes one request method each for the drill, imports, practice, analysis and review questions. The renderer has no Node, network, filesystem or database access. The main process accepts requests only from its window's main frame. It denies navigation, popups and permissions.
+The Electron main process owns one Windows x64 window and a local profile. The private origin serves the HTML, stylesheet and renderer bundle. The build embeds the piece sprite in the HTML so a redraw can paint every piece in the same frame. A sandboxed preload exposes one request method each for the drill, imports, practice, analysis and review questions. `src/bridge.ts` types every request and its reply. The renderer has no Node, network, filesystem or database access. The main process accepts requests only from its window's main frame. It denies navigation, popups and permissions.
 
 ## Decisions
 
@@ -10,7 +10,7 @@ Pure TypeScript rules in `src/drill.ts` take the legal moves, current state, req
 
 ## Sound
 
-`src/sound.js` in the renderer owns all sound. The code that draws an accepted or stepped move calls `playMove(san)` in the same tick, and the notation picks one of four sounds. A step back plays the sound of the move it undoes. Jumps, resets and restored boards never call it. esbuild embeds the WAV files in the renderer bundle, so they need no request, content policy change or extra ZIP entry.
+`src/sound.ts` in the renderer owns all sound. The code that draws an accepted or stepped move calls `playMove(san)` in the same tick, and the notation picks one of four sounds. A step back plays the sound of the move it undoes. Jumps, resets and restored boards never call it. esbuild embeds the WAV files in the renderer bundle, so they need no request, content policy change or extra ZIP entry.
 
 Only one sound plays at a time. A new one fades the previous one out over 5 ms. Starts are at least 70 ms apart. A move that comes sooner waits for its turn, and a newer move replaces it. Holding an arrow key therefore stays clear and ends with the last move's sound.
 
@@ -30,11 +30,11 @@ Review opens on the original position with no line selected. Selecting Intuitive
 
 ## Analysis
 
-`src/analysis.js` fills the panel with the Analysis screen. Game opens it at the practice position and the Analysis button at the position on the board. The board walks along one sequence: the game up to the move where a tried line leaves it, then that line. An open line in Compare, a move played on the board and Claude's answer all become the tried line. Back returns to Compare as it was. The sample has no game, so it shows only tried lines.
+`src/analysis.ts` fills the panel with the Analysis screen. Game opens it at the practice position and the Analysis button at the position on the board. The board walks along one sequence: the game up to the move where a tried line leaves it, then that line. An open line in Compare, a move played on the board and Claude's answer all become the tried line. Back returns to Compare as it was. The sample has no game, so it shows only tried lines.
 
 A position is a half-move of the real game plus the moves tried from there. `addressOf` in the page and `locate` in main both move tried moves that repeat the game into the game, so one position has one address. The same board after other moves has another address, because it can be a draw by repetition.
 
-`src/evaluation.js` keeps the deepest reply for each address and draws the bar, the depth and the three lines from it together. It shows `…` until the displayed position has a score. `place()` in the renderer takes the bar off the board unless the draw says which review position it shows. Main refuses the `analysis` channel in every phase but a completed review.
+`src/evaluation.ts` keeps the deepest reply for each address and draws the bar, the depth and the three lines from it together. It shows `…` until the displayed position has a score. `place()` in the renderer takes the bar off the board unless the draw says which review position it shows. Main refuses the `analysis` channel in every phase but a completed review.
 
 The page asks with `watch` and the depth it has. Main answers when it knows a deeper result, and the page asks again for as long as the board stays there, so main always knows the position on it. At the practice position of an improving comparison, the reply also carries the rows, from the same result as the lines. A new `watch` moves Stockfish to that position and settles the previous request. Opening another page or leaving the review stops the processes, even ones still starting. A dead engine answers with an error, and the next position starts a new one. The scan stops Stockfish after 30 silent seconds. A deep search in the review can be silent for longer, so nothing times it out.
 

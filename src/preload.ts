@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Bridge } from './bridge'
 
-for (const channel of ['drill', 'imports', 'practice', 'coach', 'analysis']) {
+const channels: (keyof Bridge)[] = ['drill', 'imports', 'practice', 'coach', 'analysis']
+for (const channel of channels) {
   contextBridge.exposeInMainWorld(channel, { send: (request: unknown) => ipcRenderer.invoke(channel, request) })
 }

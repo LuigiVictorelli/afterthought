@@ -2,7 +2,7 @@ import type { Move } from './drill'
 
 const speeds = ['bullet', 'blitz', 'rapid', 'classical'] as const
 export type Speed = typeof speeds[number]
-type SpeedGroup = Speed | 'other'
+export type SpeedGroup = Speed | 'other'
 export type Filter = { from?: string; to?: string; speeds?: SpeedGroup[] }
 const actions = ['next', 'replay', 'status', 'stop', 'facets', 'unanalyzed', 'clear'] as const
 export type PracticeRequest = { kind: 'start'; filter: Filter } | { kind: typeof actions[number] }

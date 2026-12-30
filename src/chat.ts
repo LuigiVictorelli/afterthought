@@ -1,5 +1,25 @@
-import { keyOf } from './evaluation.js'
-import { $, icon, showOnline, sideName } from './ui.js'
+import type { Attempt, CoachRequest, Position, Reviewed } from './bridge'
+import type { Reply } from './coach'
+import { keyOf } from './evaluation'
+import { $, find, icon, one, showOnline, sideName } from './ui'
+
+type Choice = { model: string; effort: string; connected: boolean }
+type Turn = {
+  question: string; at: Position; about: string; who: string
+  answer: string | null; ply: number; lines: string[][]; reason: Problem | null
+}
+export type Answer = { ply: number; line: string[]; asked?: Position }
+type Board = {
+  attempt: () => Attempt | null
+  settle: () => void
+  standing: () => Position
+  nameHere: () => string | undefined
+  playAnswer: (answer: Answer) => void
+  stop: () => void
+  touches: () => number
+  own: () => boolean
+  home: () => Position
+}
 
 const spark = '<svg class="spark" viewBox="0 0 24 24" aria-hidden="true">' + Array.from({ length: 12 }, (_, i) =>
   `<path transform="rotate(${i * 30} 12 12)" fill="currentColor" d="M10.7 1L13 1.3L12.8 12.8L11.4 12.8Z"/>`).join('') + '</svg>'
@@ -27,15 +47,20 @@ const problems = {
   invalid: ['No answer', 'Claude’s answer didn’t pass the move check', 'Try again, or ask in a different way.'],
   engine: ['Stockfish unavailable', 'Stockfish didn’t start', 'Check that stockfish-windows-x86-64-universal.exe is beside Afterthought.exe, then try again.'],
   stopped: ['No answer', 'This question was stopped', 'You left Analysis before Claude answered.']
-}
+} satisfies Record<string, [state: string, title: string, copy: string]>
+
+type Problem = keyof typeof problems
+const isProblem = (reason: string): reason is Problem => reason in problems
+const reasonOf = (reply: Reply | undefined) =>
+  reply?.kind === 'error' && isProblem(reply.reason) ? reply.reason : 'failed'
 
 const key = 'afterthought.ask'
-let choice = { model: 'Opus', effort: 'Medium', connected: false }
+let choice: Choice = { model: 'Opus', effort: 'Medium', connected: false }
 try {
-  const saved = JSON.parse(localStorage.getItem(key))
-  if (models.some(({ name }) => name === saved?.model) && levels.includes(saved.effort)) choice = saved
+  const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Choice | null
+  if (saved && models.some(({ name }) => name === saved.model) && levels.includes(saved.effort)) choice = saved
 } catch {}
-function rememberChoice(changes) {
+function rememberChoice(changes: Partial<Choice>) {
   choice = { ...choice, ...changes }
   try {
     localStorage.setItem(key, JSON.stringify(choice))
@@ -45,35 +70,39 @@ function rememberChoice(changes) {
   }
 }
 
-let board = null
-let chat = null
-let panelView = 'out'
-let problem = null
-let work = null
-let shownPrompts = null
+const emptyChat = (): { history: Turn[]; draft: string; scroll: number } => ({ history: [], draft: '', scroll: 0 })
+let board: Board
+let chat = emptyChat()
+let panelView: keyof typeof views = 'out'
+let problem: { reason: Problem; again: () => unknown } | null = null
+// A question, or a connection being made.
+let work: Turn | { question?: undefined } | null = null
+let shownPrompts: string | null = null
 
-const escape = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
+const escape = (text: string) => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`)
 const atHome = () => keyOf(board.standing()) === keyOf(board.home())
 
-async function request(command) {
+async function request(command: CoachRequest): Promise<Reply | undefined> {
   try {
     return await window.coach.send(command)
   } catch {
     return { kind: 'error', reason: 'failed' }
   }
 }
-function setWork(next) {
+function setWork(next: typeof work) {
   work = next
   showOnline('chat', next && (next.question ? 'Asking Claude' : 'Connecting'))
 }
 export function cancelWork() {
   if (work?.question) work.reason = 'stopped'
   setWork(null)
-  request({ kind: 'close' })
+  void request({ kind: 'close' })
 }
 
-function suggestions({ rows: [first, second, game, best], side }) {
-  const others = new Map([second, first, game].filter(row => row && row.uci !== best.uci).map(row => [row.san, row]))
+function suggestions({ rows, side }: Reviewed) {
+  const [first, second, game, best] = rows
+  if (!best) return []
+  const others = new Map([second, first, game].flatMap(row => row && row.uci !== best.uci ? [[row.san, row]] : []))
   return [
     `Why is ${best.san} the best move?`,
     ...[...others.values()].map(({ san, grade }) => grade === 'miss' ? `What’s wrong with ${san}?` : `Why not play ${san}?`),
@@ -82,7 +111,7 @@ function suggestions({ rows: [first, second, game, best], side }) {
     'What should I look for here?'
   ]
 }
-function turnHtml(turn, i) {
+function turnHtml(turn: Turn, i: number) {
   const { question, about, who, answer, lines, reason } = turn
   let reply = `<p class="answer pending">Working through the position…</p>`
   if (answer) {
@@ -97,10 +126,11 @@ function turnHtml(turn, i) {
 }
 // Deeper analysis can change the best move, and the questions name it.
 export function showPrompts() {
-  const box = $('prompts')
-  if (!box) return
+  const box = find('prompts')
+  const attempt = board.attempt()
+  if (!box || !attempt || !('rows' in attempt)) return
   const asked = new Set(chat.history.map(({ question }) => question))
-  const prompts = work ? [] : suggestions(board.attempt()).filter(question => !asked.has(question)).slice(0, 3)
+  const prompts = work ? [] : suggestions(attempt).filter(question => !asked.has(question)).slice(0, 3)
   if (prompts.join() === shownPrompts) return
   // Nothing changes under the pointer or the keyboard focus. The list catches up when the player leaves it.
   if (!work && box.matches(':is(:hover, :focus-within)')) return
@@ -108,35 +138,38 @@ export function showPrompts() {
   box.hidden = !prompts.length
   box.innerHTML = '<div class="label">About the practice position</div>' + prompts.map(question =>
     `<button type="button" class="prompt">${question} ${icon('arrow')}</button>`).join('')
-  for (const [i, el] of [...box.querySelectorAll('.prompt')].entries()) {
+  for (const [i, question] of prompts.entries()) {
+    const el = box.querySelectorAll('button')[i]
     // The board stays, because a draft may be about it.
-    el.onclick = () => ask(prompts[i], board.home(), '')
+    if (el) el.onclick = () => ask(question, board.home(), '')
   }
 }
 export function showMove() {
-  if (!$('offbook')) return
+  if (!find('offbook')) return
   $('offbook').hidden = !board.own() || !!work
-  $('ownMove').textContent = board.nameHere()
+  $('ownMove').textContent = board.nameHere() ?? ''
 }
 function conversation() {
-  const stream = $('stream')
+  const stream = find('stream')
   if (!stream) return
   const { history } = chat
   stream.innerHTML = (history.map(turnHtml).join('')
     || '<h2>What caught your eye?</h2><p>Ask about the position on the board, or play a move to try another line.</p>') + '<div id="prompts"></div>'
-  for (const el of stream.querySelectorAll('[data-line]')) {
-    el.onclick = () => {
-      const { ply, lines } = history[el.dataset.turn]
-      board.playAnswer({ ply, line: lines[el.dataset.line] })
-    }
+  for (const el of stream.querySelectorAll<HTMLElement>('[data-line]')) {
+    const turn = history[Number(el.dataset.turn)]
+    const line = turn?.lines[Number(el.dataset.line)]
+    if (line) el.onclick = () => board.playAnswer({ ply: turn.ply, line })
   }
-  for (const el of stream.querySelectorAll('[data-retry]')) el.onclick = () => retry(history[el.dataset.retry])
+  for (const el of stream.querySelectorAll<HTMLElement>('[data-retry]')) {
+    const turn = history[Number(el.dataset.retry)]
+    if (turn) el.onclick = () => retry(turn)
+  }
   shownPrompts = null
   for (const left of ['mouseleave', 'focusout']) $('prompts').addEventListener(left, () => setTimeout(showPrompts))
   showPrompts()
   showMove()
-  $('modelEffort').disabled = !!work
-  $('message').oninput()
+  $('modelEffort', HTMLButtonElement).disabled = !!work
+  fitMessage()
   const last = stream.querySelectorAll('.turn')[history.length - 1]
   if (last) stream.scrollTop += last.getBoundingClientRect().top - stream.getBoundingClientRect().top - 13
 }
@@ -146,11 +179,11 @@ function aboutHere() {
   const move = board.nameHere()
   return move ? 'After ' + move : 'At the start of the game'
 }
-async function ask(question, at = board.standing(), about = aboutHere()) {
+async function ask(question: string, at = board.standing(), about = aboutHere()) {
   board.stop()
   board.settle()
   const { model, effort } = choice
-  const turn = { question, at, about, who: `${model} · ${effort}`, answer: null, ply: 0, lines: [], reason: null }
+  const turn: Turn = { question, at, about, who: `${model} · ${effort}`, answer: null, ply: 0, lines: [], reason: null }
   chat.history.push(turn)
   setWork(turn)
   conversation()
@@ -159,41 +192,42 @@ async function ask(question, at = board.standing(), about = aboutHere()) {
   const reply = await request({ kind: 'ask', ...at, question, model, effort })
   if (work !== turn) return
   setWork(null)
-  if (reply.kind === 'answer') {
+  if (reply?.kind === 'answer') {
     const { answer, ply, lines } = reply
+    const [line] = lines
     Object.assign(turn, { answer, ply, lines })
     conversation()
     // A draft is about the position on the board. The player may also have picked up a piece or moved on while Claude worked.
-    if (lines.length && !chat.draft && board.touches() === before) board.playAnswer({ ply, line: lines[0], asked: at })
+    if (line && !chat.draft && board.touches() === before) board.playAnswer({ ply, line, asked: at })
     return
   }
-  turn.reason = reply.reason in problems ? reply.reason : 'failed'
-  if (['missing', 'signedOut'].includes(turn.reason)) {
+  const reason = turn.reason = reasonOf(reply)
+  if (['missing', 'signedOut'].includes(reason)) {
     rememberChoice({ connected: false })
-    showProblem(turn.reason, connect)
-  } else if (['limit', 'credits', 'unverified', 'billing'].includes(turn.reason)) {
-    showProblem(turn.reason, () => {
+    showProblem(reason, connect)
+  } else if (['limit', 'credits', 'unverified', 'billing'].includes(reason)) {
+    showProblem(reason, () => {
       setView('connected')
       retry(turn)
     })
   } else conversation()
 }
-function retry(turn) {
+function retry(turn: Turn) {
   chat.history.splice(chat.history.indexOf(turn), 1)
-  ask(turn.question, turn.at, turn.about)
+  void ask(turn.question, turn.at, turn.about)
 }
 function sendMessage() {
-  const question = $('message').value.trim()
+  const question = $('message', HTMLTextAreaElement).value.trim()
   if (!question || work) return
-  chat.draft = $('message').value = ''
-  ask(question)
+  chat.draft = $('message', HTMLTextAreaElement).value = ''
+  void ask(question)
 }
 
-function setView(next) {
+function setView(next: typeof panelView) {
   panelView = next
   mount()
 }
-function showProblem(reason, again) {
+function showProblem(reason: Problem, again: () => unknown) {
   problem = { reason, again }
   setView('problem')
 }
@@ -204,8 +238,8 @@ async function connect() {
   const reply = await request({ kind: 'connect' })
   if (work !== job) return
   setWork(null)
-  if (reply.kind === 'connected') setView('models')
-  else showProblem(reply.reason in problems ? reply.reason : 'failed', connect)
+  if (reply?.kind === 'connected') setView('models')
+  else showProblem(reasonOf(reply), connect)
 }
 function cancelConnect() {
   cancelWork()
@@ -224,18 +258,18 @@ function returnToChat() {
   setView('connected')
   $('stream').scrollTop = chat.scroll
 }
-function applySettings(e) {
+function applySettings(e: SubmitEvent) {
   e.preventDefault()
-  const data = new FormData(e.currentTarget)
+  const picked = (name: string) => one(`#settings [name=${name}]:checked`, HTMLInputElement).value
   const editing = panelView === 'settings'
-  const saved = rememberChoice({ model: data.get('model'), effort: data.get('effort'), connected: true })
+  const saved = rememberChoice({ model: picked('model'), effort: picked('effort'), connected: true })
   if (editing) returnToChat()
   else setView('connected')
   if (!saved) $('chatNote').textContent = 'Could not save these settings. They apply until you close Afterthought.'
 }
 
-const action = (id, label, look = 'primary') => `<button type="button" id="${id}" class="${look}">${label}</button>`
-const centered = (state, title, copy, actions) =>
+const action = (id: string, label: string, look = 'primary') => `<button type="button" id="${id}" class="${look}">${label}</button>`
+const centered = (state: string, title: string, copy: string, actions: string) =>
   `<div class="center">${spark}<div class="label">${state}</div><h2>${title}</h2><p>${copy}</p>${actions}</div>`
 function settingsForm() {
   const editing = panelView === 'settings'
@@ -258,7 +292,8 @@ const views = {
   waiting: () => centered('Connecting', 'Checking Claude Code', 'Looking for your sign-in on this PC. You can leave this position open.',
     action('cancelConnect', 'Cancel', 'subtle')),
   problem() {
-    return centered(...problems[problem.reason], action('again', 'Try again'))
+    const [state, title, copy] = problems[problem?.reason ?? 'failed']
+    return centered(state, title, copy, action('again', 'Try again'))
   },
   models: settingsForm,
   settings: settingsForm,
@@ -269,26 +304,32 @@ const views = {
       <div class="flex"><button type="button" id="modelEffort" class="subtle" title="Change model and effort"><span class="green">●</span> ${choice.model} · ${choice.effort} ${icon('chevron')}</button><p id="chatNote" class="fine">Claude can make mistakes</p></div>
     </div>`
 }
+// Also runs without an edit, when Claude starts or ends.
+function fitMessage() {
+  const box = $('message', HTMLTextAreaElement)
+  if (box.value !== chat.draft) board.stop()
+  chat.draft = box.value
+  box.style.height = 'auto'
+  box.style.height = Math.min(94, box.scrollHeight) + 'px'
+  $('send', HTMLButtonElement).disabled = !!work || !box.value.trim()
+}
 function mount() {
   $('chat').innerHTML = views[panelView]()
-  const clicks = {
+  const clicks: Record<string, (() => unknown) | undefined> = {
     again: problem?.again, connect, cancelConnect, disconnect,
     modelEffort: editSettings, cancelSettings: returnToChat, send: sendMessage,
     aboutMove: () => ask(`What about ${board.nameHere()}?`)
   }
-  for (const [id, onclick] of Object.entries(clicks)) if ($(id)) $(id).onclick = () => onclick()
-  if ($('settings')) $('settings').onsubmit = applySettings
-  if (panelView !== 'connected') return focusChat()
-  const box = $('message')
-  box.value = chat.draft
-  box.oninput = () => {
-    // Also runs without an edit, when Claude starts or ends.
-    if (box.value !== chat.draft) board.stop()
-    chat.draft = box.value
-    box.style.height = 'auto'
-    box.style.height = Math.min(94, box.scrollHeight) + 'px'
-    $('send').disabled = !!work || !box.value.trim()
+  for (const [id, onclick] of Object.entries(clicks)) {
+    const el = find(id)
+    if (el && onclick) el.onclick = () => onclick()
   }
+  const settings = find('settings')
+  if (settings) settings.onsubmit = applySettings
+  if (panelView !== 'connected') return focusChat()
+  const box = $('message', HTMLTextAreaElement)
+  box.value = chat.draft
+  box.oninput = fitMessage
   box.onkeydown = e => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
     e.preventDefault()
@@ -299,8 +340,8 @@ function mount() {
 }
 
 export function focusChat() {
-  const first = $('message') ?? $('chat').querySelector(':checked') ?? $('chat').querySelector('button')
-  first.focus({ preventScroll: true })
+  const first = find('message') ?? $('chat').querySelector<HTMLElement>(':checked') ?? $('chat').querySelector('button')
+  first?.focus({ preventScroll: true })
 }
 export function escapeChat() {
   if (panelView !== 'settings') return false
@@ -308,11 +349,11 @@ export function escapeChat() {
   return true
 }
 export function openChat() {
-  chat ??= { history: [], draft: '', scroll: 0 }
   setView(choice.connected ? 'connected' : panelView === 'models' ? 'models' : 'out')
 }
 export function resetChat() {
-  chat = problem = null
+  chat = emptyChat()
+  problem = null
   $('chat').replaceChildren()
 }
-export function connectChat(hooks) { board = hooks }
+export function connectChat(hooks: Board) { board = hooks }
