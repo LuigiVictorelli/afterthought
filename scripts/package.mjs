@@ -22,7 +22,7 @@ const files = new Map([
   ['resources/app/LICENSE-cm-chessboard.txt', 'node_modules/cm-chessboard/LICENSE']
 ])
 for (const file of [
-  'LICENSE', 'build/main.js', 'build/import-worker.js', 'build/preload.js', 'build/renderer.js',
+  'LICENSE', 'LICENSE-chess-pieces.txt', 'build/main.js', 'build/import-worker.js', 'build/preload.js', 'build/renderer.js',
   'build/index.html', 'src/style.css'
 ]) files.set(`resources/app/${file}`, file)
 for (const file of [

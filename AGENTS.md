@@ -20,7 +20,7 @@
 - Decide yourself how it's built, tested, reviewed and merged, within the rules already set.
 
 **Rules**
-- Read the [architecture](docs/architecture.md) before you change `src`. Follow the [verification skill](.agents/skills/verify-afterthought/SKILL.md) to test your change.
+- Follow the [verification skill](.agents/skills/verify-afterthought/SKILL.md) to test your change.
 - Keep the Windows x64 app offline except for player-started imports from Chess.com or Lichess, and Claude Code when a player connects or asks a question. Never read credentials or enable paid usage.
 - Keep the renderer sandboxed, context-isolated, and free of Node and network access.
 - Use synthetic data only. Automated tests use a fake Claude and never contact a live provider. Keep credentials, games, databases, handoffs, builds, and proof out of source and history.
