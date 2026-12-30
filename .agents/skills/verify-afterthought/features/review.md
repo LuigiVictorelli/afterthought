@@ -1,3 +1,5 @@
 # Review
 
-Play a second move, `scrub 100% 0%`, then `click Compare`. Without an engine, the choices survive `reopen` and wait for **Analyze again**. With one, select each row and step with the arrow keys. **Game** shows moves only for an imported game. In **Analysis**, try a move, then **Back to game**.
+After the second move, `scrub 100% 0%` and **Compare**. For samples compared without Stockfish, `reopen`, **Finish the sample analysis**, `engine on`, **Analyze again**.
+
+Playback waits for selection. Send `row Intuitive`, `row Calculated` and `row Best`, and step each with arrow keys. `row Game` opens imported moves and recorded clocks. In **Analysis**, deviate, then **Back to game** or, for the sample, **Practice position**.
