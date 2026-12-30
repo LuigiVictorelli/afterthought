@@ -28,7 +28,7 @@ Choose **Import Games**, then a source:
 - **Chess.com or Lichess.** Enter your username. You do not sign in.
 - **PGN files.** Enter your name as the White or Black tag spells it, then choose the files. Capital letters do not matter, but `Ada Bo` does not match `Bo, Ada`. Copy files from a network share to this PC first.
 
-You can practice while an import runs. The summary says why each game was skipped. Only finished standard games count. If an import stops early, **Retry import** reads the source again and skips the games you have.
+You can practice while an import runs. Only finished standard games count. If an import stops early, **Retry import** reads the source again and skips the games you have.
 
 ## Practice
 
@@ -65,7 +65,7 @@ Your games and results stay on this PC. There is no telemetry. The app goes onli
 
 ## Develop
 
-Install tools with the first two commands above. `npm.cmd start` builds and opens the app. For analysis there, put the Stockfish file in `node_modules/electron/dist`, and remove it before testing. Tests need a Git clone, not the downloaded ZIP. `npm.cmd test`, or `npm test` on a Mac, runs the checks and tests. `npm.cmd run verify` also builds and tests the ZIP. `npm.cmd run deploy -- <PC>` tests `main` and sends it to another PC. Read [AGENTS.md](AGENTS.md) before changing anything.
+Install tools with the first two commands above. `npm.cmd start` builds and opens the app. For analysis there, put the Stockfish file in `node_modules/electron/dist`, and remove it before testing. Tests need a Git clone. `npm.cmd test`, or `npm test` on a Mac, runs the checks and tests. `npm.cmd run verify` also builds and tests the ZIP. `npm.cmd run deploy -- <PC>` tests `main` and sends it to another PC. **Installing it permanently deletes all games, results and settings, with no backup.** Read [AGENTS.md](AGENTS.md) before changing anything.
 
 ## Credits
 

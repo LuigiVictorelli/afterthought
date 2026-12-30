@@ -56,7 +56,9 @@ try {
   renameSync(built, files[0])
   copyFileSync(join(import.meta.dirname, 'deploy.ps1'), files[1])
   run('tailscale', 'file', 'cp', ...files, `${pc}:`)
-  next = `Sent ${commit}. Nothing is installed yet. On ${pc}, close Afterthought and run this in PowerShell:\n` +
+  next = `Sent ${commit}. Nothing is installed yet.\n` +
+    `WARNING: The next command permanently deletes all games, results and settings in Afterthought on ${pc}. There is no backup.\n` +
+    `To install, close Afterthought on ${pc} and run this there in PowerShell:\n` +
     `powershell -ExecutionPolicy Bypass -File "$HOME\\Downloads\\${name}.ps1" -Hash ${hash} -Commit ${commit}`
 } finally {
   clean()
