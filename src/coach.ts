@@ -1,7 +1,7 @@
 import type { Chess } from 'chess.js'
 import { claude } from './claude'
 import { verifiedDepth, withEngine } from './engine'
-import { locate, maxPlies, play, replay, type Place } from './position'
+import { isDrawn, locate, maxPlies, play, replay, type Place } from './position'
 import { whiteScore, type reviewLines, type reviewRows } from './review'
 import type { GameRecord } from './practice'
 
@@ -21,7 +21,8 @@ async function evaluate(engine: string, games: (Chess | null | 'tooLong')[], sig
   for (const [index, game] of games.entries()) {
     if (game === 'tooLong') results[index] = { tooLong: true, maxPlies }
     else if (!game) results[index] = { illegal: true }
-    else if (game.isGameOver()) {
+    // These boards start at the question's position, so repetitions with earlier moves are missed (#69).
+    else if (game.isCheckmate() || isDrawn(game, [])) {
       results[index] = { fen: game.fen(), score: game.isCheckmate() ? 'Checkmate' : 'Draw', reply: [] }
     } else live.push({ game, index })
   }

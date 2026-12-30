@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { appendFile, constants, copyFile, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, constants, copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as pause } from 'node:timers/promises'
@@ -64,7 +64,7 @@ async function act(app, page, line) {
       return page.getByRole('button', { name: 'Choose PGN files…' }).click()
     case 'key': return page.keyboard.press(name)
     case 'engine':
-      if (name === 'off') return unlink(engine)
+      if (name === 'off') return rm(engine, { recursive: true, maxRetries: 8 })
       if (name !== 'on' || !process.env.AFTERTHOUGHT_VERIFY_ENGINE) throw Error('Set AFTERTHOUGHT_VERIFY_ENGINE before launch for engine on')
       return copyFile(process.env.AFTERTHOUGHT_VERIFY_ENGINE, engine, constants.COPYFILE_EXCL)
     case 'tap':

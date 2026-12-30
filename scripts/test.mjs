@@ -1,11 +1,11 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cpSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeTemp } from './temp.mjs'
 
-const overallLimitMs = 420_000
-const shutdownReserveMs = 10_000
+// Longer than any one test may take, so only a frozen step reaches it.
+const stallLimitMs = 180_000
 const testArgs = ['--test', '--import', './scripts/test-progress.mjs']
 
 function signal(pid, name) {
@@ -53,11 +53,12 @@ function stopTree(child) {
 }
 
 export async function runTests(executable) {
-  const deadline = performance.now() + overallLimitMs - shutdownReserveMs
   const root = makeTemp('run')
-  const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
+  const running = join(root, 'running')
+  mkdirSync(running)
+  const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root, AFTERTHOUGHT_RUNNING: running }
 
-  // Overlap unit tests with the longer ZIP playthroughs. Live Stockfish needs the full ZIP timeout.
+  // Overlap unit tests with the longer ZIP playthroughs. With a live Stockfish they run with the full source tests.
   const unitsWithZip = process.argv.includes('--packaging') && !env.AFTERTHOUGHT_VERIFY_ENGINE
   const startupOnly = !executable && (unitsWithZip || process.argv.includes('--startup-only'))
   env.AFTERTHOUGHT_WINDOW_TESTS = startupOnly ? 'startup' : 'full'
@@ -67,19 +68,30 @@ export async function runTests(executable) {
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
-      console.error(`Afterthought ${label} timed out (${overallLimitMs / 1000}s overall limit including cleanup).`)
+      clearInterval(progress)
+      console.error(`Afterthought ${label} timed out (nothing started or finished for ${stallLimitMs / 1000}s).`)
       stopTree(child)
-    }, deadline - performance.now())
+    }, stallLimitMs)
+    // Each test adds a file to this folder and removes it, which changes the folder's time.
+    // scripts/clean.mjs can delete the folder during a run. That is no progress, and it must not end this process first.
+    let changed = 0
+    const progress = setInterval(() => {
+      try {
+        const { mtimeMs } = statSync(running)
+        if (mtimeMs === changed) return
+        changed = mtimeMs
+        timer.refresh()
+      } catch {}
+    }, 1000)
     try {
       const [code] = await once(child, 'exit')
       process.exitCode = timedOut ? 1 : code ?? 1
       if (timedOut) {
-        for (const file of readdirSync(root)) {
-          if (/^running-\d+$/.test(file)) console.error('Timed out during', readFileSync(join(root, file), 'utf8'))
-        }
+        for (const file of readdirSync(running)) console.error('Timed out during', readFileSync(join(running, file), 'utf8'))
       }
     } finally {
       clearTimeout(timer)
+      clearInterval(progress)
     }
   }
 

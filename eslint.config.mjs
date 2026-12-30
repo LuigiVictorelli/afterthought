@@ -18,12 +18,26 @@ export default defineConfig(
         allowForKnownSafeCalls: [{ from: 'package', package: 'node:test', name: ['test', 'default'] }]
       }],
       '@typescript-eslint/await-thenable': 'error',
-      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }]
+      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }],
+      'no-restricted-syntax': ['error', {
+        selector: "CallExpression:matches([callee.name=/^(rm|unlink)(Sync)?$/], [callee.property.name=/^(rm|unlink)(Sync)?$/])" +
+          ":not(:has(Property[key.name='recursive'][value.value=true]):has(Property[key.name='maxRetries'][value.value>0]))",
+        message: 'Windows can still hold this file. Delete it with rm or rmSync and { recursive: true, maxRetries: 8 }. Node ignores maxRetries without recursive.'
+      }]
     }
   },
   {
     files: ['**/*.mjs'],
     languageOptions: { globals: names('process console Buffer fetch performance setTimeout clearTimeout setInterval clearInterval setImmediate') }
+  },
+  {
+    files: ['**/*.mjs'],
+    ignores: ['scripts/temp.mjs'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: ['os', 'node:os'].map(name => ({
+        name, importNames: ['tmpdir'], message: 'Use makeTemp from scripts/temp.mjs, so scripts/clean.mjs can delete the folder.'
+      })) }]
+    }
   },
   {
     // This test also passes functions to the page and to the app, so their names are allowed here.
@@ -42,6 +56,15 @@ export default defineConfig(
       '@typescript-eslint/unbound-method': 'off',
       '@typescript-eslint/require-await': 'off',
       '@typescript-eslint/no-empty-object-type': ['error', { allowInterfaces: 'with-single-extends' }]
+    }
+  },
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/position.ts'],
+    rules: {
+      'no-restricted-properties': ['error', ...['isDraw', 'isGameOver', 'isThreefoldRepetition'].map(property => ({
+        property, message: 'A board forgets the moves before its own start. Use isDrawn from src/position.ts and pass every position so far.'
+      }))]
     }
   },
   {

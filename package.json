@@ -9,7 +9,18 @@
     "node": "24.24.0",
     "npm": "11.21.3"
   },
-  "packageManager": "npm@11.21.3",
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "24.24.0",
+      "onFail": "error"
+    },
+    "packageManager": {
+      "name": "npm",
+      "version": "11.21.3",
+      "onFail": "error"
+    }
+  },
   "scripts": {
     "setup": "install-electron",
     "typecheck": "tsc --noEmit",

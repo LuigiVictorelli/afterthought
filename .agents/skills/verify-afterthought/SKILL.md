@@ -9,11 +9,9 @@ Choose **Explore** for a playtest or **Scripted checks** for regression evidence
 
 ## Doctor
 
-Run from the playable repository root in PowerShell. Check Node 24.24.0, npm 11.21.3 and Windows tar. Review the exact nonignored paths locally. Stop on unexpected files. For scripted verification, review their contents too. Keep all evidence outside the tree.
+Run from the playable repository root in PowerShell. Check Windows tar. Review the exact nonignored paths locally. Stop on unexpected files. For scripted verification, review their contents too. Keep all evidence outside the tree.
 
 ```powershell
-node --version
-npm.cmd --version
 tar.exe --version
 git ls-files --cached --others --exclude-standard
 git ls-files --others --ignored --exclude-standard -- src scripts test docs .github .agents
@@ -87,11 +85,11 @@ if ($LASTEXITCODE) { throw 'Verification failed' }
 
 The [window test](features/window.md) launches the development app and then the extracted executable. Both run from directories named `Afterthought [1] ~`. Each scenario uses a temporary profile and loopback debugging ports. The recovery and import tests reopen the same profile. Import checks use synthetic PGN files and loopback servers. They block TLS in the import worker, so a routing mistake fails instead of reaching a live site.
 
-If a run times out, keep the log and captures. Look for earlier failures and for `Timed out during`, which names each test that was active when time ran out. The source build and source tests share one time limit. The extracted run has its own limit, which also covers the unit tests when no engine is set.
+If a run times out, keep the log and captures. Look for earlier failures and for `Timed out during`, which names each test that was active when time ran out. A run stops when nothing starts or finishes for longer than any one test may take.
 
 ### Evidence
 
-Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Inspect the six opening captures and the playthrough screenshots for readable, unclipped content. Check startup, laptop and desktop for both `window-development-*.png` and `window-packaged-*.png`. The remaining captures come from the extracted app and, with a live engine, also from the development app. Check storage-retry, restored, desktop-failed, review-pawns, review-mates, replay-waiting and replay-line. Check game-practice-* for the white, black, increment and untimed games. Check analysis-moves-* and analysis-ask-* as White and as Black at both sizes, then analysis-sample, analysis-no-engine and analysis-mate. Check bar-1366 and bar-940 for an evaluation bar that fits between the sidebar and the board. Check click-before, click-landed, drag-before and drag-landed for the timed capture. Check desktop-line after selecting a row without analysis. The import captures are import-empty, import-missing-player, import-name, import-partial, import-complete, import-running, import-small, import-background, import-interrupted and import-storage-error. The live run also captures laptop-review, laptop-best, analysis-storage-error and recovered. Check choose, promotion, exhausted, and imported-failed or, with a live engine, imported-review. Inspect the ask-* captures for connection errors, the credit refusal, settings at both sizes, a promotion picker that leaves the whole board visible for each side, a tried move, reply playback, cancellation and the return to review. Check the extracted app's [practice results](features/window.md#practice-positions) in the log. Keep them with `source.txt` and a redacted UTF-8 command log in the proof directory.
+Check both test results, the engine mode printed in each play test and the verified ZIP entry count. Open every `window-*.png` in the proof directory. The rest of the name says what it shows. Names with `development` come from the development app and names with `packaged` from the extracted app. Look for text that is cut off or overlaps, a board or evaluation bar that does not fit, and a promotion picker that covers the board. Check the extracted app's [practice results](features/window.md#practice-positions) in the log. Keep them with `source.txt` and a redacted UTF-8 command log in the proof directory.
 
 Confirm the ZIP contains only the named runtime, licenses, application manifest, compiled bundles including the import worker, preload, HTML with the embedded piece sprite, and CSS.
 
