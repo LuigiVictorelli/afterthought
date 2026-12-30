@@ -1,6 +1,6 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cpSync, readdirSync, readFileSync, rmSync, watch } from 'node:fs'
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { makeTemp } from './temp.mjs'
 
@@ -54,9 +54,11 @@ function stopTree(child) {
 
 export async function runTests(executable) {
   const root = makeTemp('run')
-  const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
+  const running = join(root, 'running')
+  mkdirSync(running)
+  const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root, AFTERTHOUGHT_RUNNING: running }
 
-  // Overlap unit tests with the longer ZIP playthroughs. Live Stockfish needs the full ZIP timeout.
+  // Overlap unit tests with the longer ZIP playthroughs. With a live Stockfish they run with the full source tests.
   const unitsWithZip = process.argv.includes('--packaging') && !env.AFTERTHOUGHT_VERIFY_ENGINE
   const startupOnly = !executable && (unitsWithZip || process.argv.includes('--startup-only'))
   env.AFTERTHOUGHT_WINDOW_TESTS = startupOnly ? 'startup' : 'full'
@@ -66,21 +68,27 @@ export async function runTests(executable) {
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
+      clearInterval(progress)
       console.error(`Afterthought ${label} timed out (nothing started or finished for ${stallLimitMs / 1000}s).`)
       stopTree(child)
     }, stallLimitMs)
-    const progress = watch(root, (_, file) => { if (file?.startsWith('running-')) timer.refresh() })
+    // Each test adds a file to this folder and removes it, which changes the folder's time.
+    let changed = 0
+    const progress = setInterval(() => {
+      const { mtimeMs } = statSync(running)
+      if (mtimeMs === changed) return
+      changed = mtimeMs
+      timer.refresh()
+    }, 1000)
     try {
       const [code] = await once(child, 'exit')
       process.exitCode = timedOut ? 1 : code ?? 1
       if (timedOut) {
-        for (const file of readdirSync(root)) {
-          if (/^running-\d+$/.test(file)) console.error('Timed out during', readFileSync(join(root, file), 'utf8'))
-        }
+        for (const file of readdirSync(running)) console.error('Timed out during', readFileSync(join(running, file), 'utf8'))
       }
     } finally {
       clearTimeout(timer)
-      progress.close()
+      clearInterval(progress)
     }
   }
 

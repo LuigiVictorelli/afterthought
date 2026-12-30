@@ -5,6 +5,10 @@
   "private": true,
   "license": "MIT",
   "main": "build/main.js",
+  "engines": {
+    "node": "24.24.0",
+    "npm": "11.21.3"
+  },
   "devEngines": {
     "runtime": {
       "name": "node",

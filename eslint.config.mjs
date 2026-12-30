@@ -21,7 +21,7 @@ export default defineConfig(
       '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }],
       'no-restricted-syntax': ['error', {
         selector: "CallExpression:matches([callee.name=/^(rm|unlink)(Sync)?$/], [callee.property.name=/^(rm|unlink)(Sync)?$/])" +
-          ":not(:has(Property[key.name='recursive']):has(Property[key.name='maxRetries']))",
+          ":not(:has(Property[key.name='recursive'][value.value=true]):has(Property[key.name='maxRetries'][value.value>0]))",
         message: 'Windows can still hold this file. Delete it with rm or rmSync and { recursive: true, maxRetries: 8 }. Node ignores maxRetries without recursive.'
       }]
     }
