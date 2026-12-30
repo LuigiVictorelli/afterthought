@@ -21,6 +21,7 @@
 !/docs/
 !/docs/architecture.md
 !/package.json
+!/t3.json
 !/package-lock.json
 !/tsconfig.json
 !/src/
@@ -62,12 +63,15 @@
 !/src/player.js
 !/src/ui.js
 !/test/
+!/test/clean.test.mjs
 !/test/drill.test.mjs
 !/test/import.test.mjs
 !/test/practice.test.mjs
 !/test/window.test.mjs
 !/scripts/
 !/scripts/build.mjs
+!/scripts/clean.mjs
 !/scripts/package.mjs
 !/scripts/test.mjs
 !/scripts/test-progress.mjs
+!/scripts/temp.mjs

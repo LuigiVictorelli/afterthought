@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { makeTemp } from '../../../scripts/temp.mjs'
 
 // The helper belongs to the source it verifies, even when a worker starts in a subdirectory.
 process.chdir(join(import.meta.dirname, '../../..'))
@@ -28,7 +28,7 @@ for (const actual of [inventory(), visible]) {
   }
 }
 
-const proof = mkdtempSync(join(tmpdir(), 'afterthought-proof-'))
+const proof = makeTemp('proof')
 const source = join(proof, 'Afterthought [1] ~')
 process.env.GIT_INDEX_FILE = join(proof, 'index')
 process.env.GIT_OBJECT_DIRECTORY = join(proof, 'objects')

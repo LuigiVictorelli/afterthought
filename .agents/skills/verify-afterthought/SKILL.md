@@ -23,7 +23,7 @@ The last command must print nothing. Use synthetic data only.
 
 ## Launch
 
-Create a fresh proof directory. The helper compares the literal file list in `.gitignore` with both Git and the filesystem. It excludes only root Git metadata, dependencies and build outputs. It uses a disposable index and object directory to check out current source, including reviewed working changes. It never commits.
+Create a fresh proof directory. T3 deletes it when the thread settles. The helper compares the literal file list in `.gitignore` with both Git and the filesystem. It excludes only root Git metadata, dependencies and build outputs. It uses a disposable index and object directory to check out current source, including reviewed working changes. It never commits.
 
 ```powershell
 $proof = node .agents/skills/verify-afterthought/clean-copy.mjs
@@ -106,10 +106,10 @@ The drivers close their own windows and remove their temporary profiles, staging
 
 If a command failed or you found a problem, the run failed. Record the failed step, run `Pop-Location` and keep the whole proof directory until that failure is fixed. Rerun with a fresh directory.
 
-After a pass, finish inspecting the evidence and close any other shell in the copy. In a new shell, set `$proof` to the path you recorded for this run. If the job must deliver the ZIP, move it out of the copy first:
+After a pass, finish inspecting the evidence and close any other shell in the copy. In a new shell, set `$proof` to the path you recorded for this run. If the job must deliver the ZIP, set `$delivery` to an existing folder outside the temp folder and move the ZIP there first:
 
 ```powershell
-Move-Item -LiteralPath (Join-Path $proof 'Afterthought [1] ~/dist/Afterthought-win32-x64.zip') -Destination $proof -ErrorAction Stop
+Move-Item -LiteralPath (Join-Path $proof 'Afterthought [1] ~/dist/Afterthought-win32-x64.zip') -Destination $delivery -ErrorAction Stop
 ```
 
 Then remove the copy. Never use a wildcard or touch another run's directory.
@@ -121,6 +121,6 @@ Pop-Location
 Get-ChildItem -LiteralPath $proof
 ```
 
-Only the logs, `source.txt`, screenshots and any delivered ZIP remain. Explore keeps its evidence in its own printed directory.
+Only the logs, `source.txt` and screenshots remain until the thread settles. Explore keeps its evidence in its own printed directory.
 
 If this pass proves the fix for your earlier failed run, now set `$proof` to the path you recorded for that run. Run only the `ForEach-Object` line to remove its copy.
