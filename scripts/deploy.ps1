@@ -22,7 +22,8 @@ $engine = 'stockfish-windows-x86-64-universal.exe'
 function Retry([scriptblock]$Action) {
   for ($try = 1; ; $try++) {
     try { return & $Action } catch { if ($try -eq 10) { throw } }
-    Start-Sleep -Milliseconds 500
+    # Ctrl+C ends Start-Sleep with an error, and the undo below must still finish.
+    [Threading.Thread]::Sleep(500)
   }
 }
 function Remove([string]$Path) {
@@ -60,51 +61,78 @@ function Assert-Opens {
   if (-not (Get-Running)) { throw 'The new version closed right after it opened' }
 }
 
-# "$app.done" exists only once the new version has opened. Until then, a failed or interrupted install is undone.
+# Only this script makes folders with these names, so a player's own "Afterthought.old" stays.
+# The "done" folder exists only once the new version has opened. Until then, a failed or interrupted install is undone.
+$done = "$app.deploy-done-$($Hash.Substring(0, 12))"
 function Settle {
-  if (Test-Path -LiteralPath "$app.done") {
-    Remove "$data.old"
-    Remove "$app.done"
+  $finished = [IO.Directory]::GetDirectories((Split-Path $app), "$(Split-Path $app -Leaf).deploy-done-*")
+  if ($finished) {
+    Remove "$data.deploy-old"
+    foreach ($path in $finished) { Remove $path }
   } else {
     foreach ($path in $app, $data) {
-      if (Test-Path -LiteralPath "$path.old") {
-        Remove $path
-        Rename "$path.old" $path
+      if (Test-Path -LiteralPath "$path.deploy-old") {
+        Retry {
+          # Only the new version can run by now, and only because this script opened it.
+          Get-Running | Where-Object Path -eq $exe | ForEach-Object { $_.Kill(); [void]$_.WaitForExit(5000) }
+          # Windows can delete the folder of a program that is just starting, but never renames it.
+          if (Test-Path -LiteralPath $path) { Remove "$path.deploy-new"; [IO.Directory]::Move($path, "$path.deploy-new") }
+          [IO.Directory]::Move("$path.deploy-old", $path)
+        }
       }
     }
   }
-  Remove "$app.new"
+  Remove "$data.deploy-new"
+  Remove "$app.deploy-new"
 }
 
+function Remove-Each($Paths) {
+  foreach ($path in $Paths) { try { Remove $path } catch { $path } }
+}
+# The new version is in use by now, so nothing here may fail the install or start it again.
+function Complete([string]$Message) {
+  $Message
+  # Also delete builds that were sent here and never installed. This script goes last, so it can run again.
+  $sent = @((Get-ChildItem -LiteralPath (Split-Path $Zip) | Where-Object Name -match '^Afterthought-[0-9a-f]{12}\.(zip|ps1)$').FullName)
+  $left = @(Remove-Each (@("$data.deploy-old") + @((Get-ChildItem -LiteralPath $done -Force).FullName) + @($sent -ne $PSCommandPath) -ne $null))
+  if (-not $left) { $left = @(Remove-Each $done) }
+  if (-not $left) { $left = @(Remove-Each ($sent -eq $PSCommandPath)) }
+  if ($left) {
+    'Another program is using these, so they could not be deleted yet:'
+    $left
+    'Run the same command again later. It only finishes the cleanup.'
+  }
+}
+
+if (Test-Path -LiteralPath $done) {
+  Complete 'This build is already installed.'
+  return
+}
 Assert-Closed
 Settle
 try {
   if ((Get-FileHash -LiteralPath $Zip).Hash -ne $Hash) { throw 'The ZIP changed on its way here' }
   if ((& $Newest) -ne $Commit) { throw 'This is no longer the newest main. Build it again.' }
-  New-Item -ItemType Directory "$app.new" | Out-Null
-  & "$env:SystemRoot\System32\tar.exe" -xf $Zip -C "$app.new"
+  New-Item -ItemType Directory "$app.deploy-new" | Out-Null
+  & "$env:SystemRoot\System32\tar.exe" -xf $Zip -C "$app.deploy-new"
   if ($LASTEXITCODE) { throw 'Could not extract the ZIP' }
 
-  $known = @((Get-ChildItem -LiteralPath "$app.new" -Force).Name) + $engine
+  $known = @((Get-ChildItem -LiteralPath "$app.deploy-new" -Force).Name) + $engine
   $other = (Get-ChildItem -LiteralPath $app -Force).Name | Where-Object { $_ -notin $known }
   if ($other) { throw "Move these out of the app's folder first, because it is replaced: $($other -join ', ')" }
-  if (Test-Path -LiteralPath "$app\$engine") { Copy-Item -LiteralPath "$app\$engine" "$app.new" }
+  if (Test-Path -LiteralPath "$app\$engine") { Copy-Item -LiteralPath "$app\$engine" "$app.deploy-new" }
 
   Assert-Closed
-  if (Test-Path -LiteralPath $data) { Rename $data "$data.old" }
-  Rename $app "$app.old"
-  Rename "$app.new" $app
+  if (Test-Path -LiteralPath $data) { Rename $data "$data.deploy-old" }
+  Rename $app "$app.deploy-old"
+  Rename "$app.deploy-new" $app
   Assert-Opens
-  Rename "$app.old" "$app.done"
-} catch {
-  # Only the new version can run by now, and only because this script opened it.
-  if (Test-Path -LiteralPath "$app.old") { Get-Running | Where-Object Path -eq $exe | Stop-Process -Force }
-  throw
+  Rename "$app.deploy-old" $done
 } finally {
-  Settle
+  if (-not (Test-Path -LiteralPath $done)) {
+    Settle
+    # After Ctrl+C, only the console itself still takes text.
+    [Console]::Error.WriteLine('Nothing was installed. The old version still opens with its data.')
+  }
 }
-
-# Also delete builds that were sent here and never installed.
-Get-ChildItem -LiteralPath (Split-Path $Zip) | Where-Object Name -match '^Afterthought-[0-9a-f]{12}\.(zip|ps1)$' |
-  ForEach-Object { Remove $_.FullName }
-"Installed and opened $Commit"
+Complete "Installed and opened $Commit"

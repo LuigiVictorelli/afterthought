@@ -61,6 +61,9 @@ try {
     `To install, close Afterthought on ${pc} and run this there in PowerShell:\n` +
     `powershell -ExecutionPolicy Bypass -File "$HOME\\Downloads\\${name}.ps1" -Hash ${hash} -Commit ${commit}`
 } finally {
-  clean()
+  // A file that is still in use must not hide the next command or the real error.
+  try { clean() } catch (error) {
+    console.error(`Could not delete ${dir} yet. The next run deletes it.`, error.message)
+  }
 }
 console.log(next)
