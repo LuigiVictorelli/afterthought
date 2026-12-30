@@ -3065,6 +3065,72 @@ for (const [screen, half] of [['import', true], ['import'], ['search', true], ['
   })
 }
 
+playthrough('review', 'every board shows its squares and pieces in forced colors', { timeout: 60000 }, async t => {
+  const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-forced-')))
+  const { page, window, close } = app
+  await resize(window, page, [1366, 768])
+  await page.locator('#sample').click()
+  await page.locator('#clockButton').click()
+  await page.locator('#times button').last().click()
+  await page.locator('#start').click()
+  await page.locator('#ring').waitFor()
+  await checkForcedBoard(app, 'timed')
+  await board(app, 'b').tap('f6', 'e4')
+  await page.locator('#calculate').waitFor()
+  await checkForcedBoard(app, 'calculate')
+  await close()
+
+  const recorded = await openRecordedGame(t, recordedGames[0])
+  await checkForcedBoard(recorded, 'review')
+  await recorded.page.locator('#openAnalysis').click()
+  await recorded.page.locator('#analysis').waitFor()
+  await checkForcedBoard(recorded, 'analysis')
+  await recorded.close()
+})
+
+// Squares are counted from the top left.
+async function checkForcedBoard({ app, page }, screen) {
+  const clip = await page.locator('#surface').boundingBox()
+  const indexes = selector => page.locator(selector).evaluateAll((all, board) => all.map(el => {
+    const { x, y, width, height } = el.getBoundingClientRect()
+    const [column, row] = [x + width / 2 - board.x, y + height / 2 - board.y].map(n => Math.floor(8 * n / board.width))
+    return 8 * row + column
+  }), clip)
+  const pieces = await indexes('.pieces [data-square]')
+  const marked = await indexes('.mark')
+  assert.ok(pieces.length > 2, `The ${screen} screen shows its pieces`)
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme })
+    await shot(page, `forced-${colorScheme}-board-${screen}`)
+    const png = await page.screenshot({ clip, animations: 'disabled' })
+    const squares = await app.evaluate(({ nativeImage }, png) => {
+      const image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'))
+      const pixels = image.toBitmap()
+      const { width } = image.getSize()
+      const side = width / 8
+      const read = (x, y) => [...pixels.subarray(4 * (Math.floor(y) * width + Math.floor(x))).subarray(0, 3)].reverse()
+      return Array.from({ length: 64 }, (_, i) => {
+        const [left, top] = [i % 8 * side, Math.floor(i / 8) * side]
+        const ink = []
+        for (let y = 6; y < side - 6; y++) for (let x = 6; x < side - 6; x++) ink.push(read(left + x, top + y))
+        // The corner beside the coordinates is always bare.
+        return { bare: read(left + side - 4, top + 4), darkest: ink.sort((a, b) => a[0] + a[1] + a[2] - b[0] - b[1] - b[2])[0] }
+      })
+    }, png.toString('base64'))
+    const where = `on the ${screen} screen in the ${colorScheme} palette`
+    for (let i = 0; i < 64; i++) {
+      // A highlighted square differs from its neighbors in hue more than in contrast.
+      if (i % 8 === 7 || marked.includes(i) || marked.includes(i + 1)) continue
+      assert.ok(contrast(squares[i].bare, squares[i + 1].bare) >= 1.5, `Squares ${i} and ${i + 1} differ ${where}`)
+    }
+    // Every piece is edged in black, so its full shape shows where black stands out from the square.
+    for (const i of pieces) {
+      assert.ok(contrast(squares[i].bare, squares[i].darkest) >= 3, `The piece on square ${i} stands out ${where}`)
+    }
+  }
+  await page.emulateMedia({ forcedColors: null, colorScheme: null })
+}
+
 async function sampleBar({ app, page }, bar) {
   const { x, y, width, height } = await bar.boundingBox()
   const clip = { x: Math.round(x), y: Math.round(y) - 4, width: Math.round(width), height: Math.round(height) + 4 }

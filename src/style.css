@@ -2553,6 +2553,8 @@ body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
 }
 
 @media (forced-colors: active) {
+  /* Pieces are black and white, so no system background suits both. */
+  #surface { forced-color-adjust: none; }
   #tabs [aria-pressed=true],
   #moves [aria-current=true],
   #moves [aria-current=true] :is(small, .icon) { forced-color-adjust: none; color: HighlightText; background: Highlight; }
