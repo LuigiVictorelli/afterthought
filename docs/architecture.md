@@ -22,7 +22,7 @@ These are decisions. Do not add what they leave out.
 
 - The page never shows winning chances as a number.
 - **Best** has no grade. **Compare** never mixes search depths.
-- Stockfish does not analyze a drill before **Compare**. **Analysis** and **Ask Claude** need a completed review.
+- Review analysis never starts before **Compare**. **Analysis** and **Ask Claude** need a completed review.
 - Illegal moves and a canceled promotion never pause the clock. A late move counts as no move.
 - Review opens on the starting position with no line selected. Playback controls stay hidden until one is selected. A selected line plays once, then stops. New analysis never replaces a line while it plays. The game never plays by itself.
 - Jumps, resets and restored boards make no sound. Sounds never overlap, and a delayed one is dropped. Muting works even while other controls are locked.
