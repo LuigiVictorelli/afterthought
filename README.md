@@ -4,9 +4,9 @@ Practice positions from your own chess games on Windows x64. Play a move against
 
 ## Install
 
-There is no ready-made download yet, so you build the app once.
+There is no ready-made download yet.
 
-1. Install [Node.js 24.24.0](https://nodejs.org/dist/v24.24.0/node-v24.24.0-x64.msi). It includes the right version of npm.
+1. Install [Node.js 24.24.0](https://nodejs.org/dist/v24.24.0/node-v24.24.0-x64.msi). It includes the right npm.
 2. On this GitHub page, choose **Code**, then **Download ZIP**. Extract it.
 3. Open the extracted folder that contains `package.json`. On Windows 11, right-click an empty area and choose **Open in Terminal**. On Windows 10, hold Shift, right-click and open PowerShell.
 4. Run these commands in order. Stop if one fails.
@@ -65,7 +65,7 @@ Your games and results stay on this PC. There is no telemetry. The app goes onli
 
 ## Develop
 
-Install the tools with the first two commands above. `npm.cmd start` builds and opens the app. For analysis there, put the Stockfish file in `node_modules/electron/dist`, and remove it before you run tests. Tests need a Git clone, not the downloaded ZIP. `npm.cmd test` runs the checks and tests, also on a Mac as `npm test`. `npm.cmd run verify` also builds and tests the ZIP. Read [AGENTS.md](AGENTS.md) before you change anything.
+Install tools with the first two commands above. `npm.cmd start` builds and opens the app. For analysis there, put the Stockfish file in `node_modules/electron/dist`, and remove it before testing. Tests need a Git clone, not the downloaded ZIP. `npm.cmd test`, or `npm test` on a Mac, runs the checks and tests. `npm.cmd run verify` also builds and tests the ZIP. `npm.cmd run deploy -- <PC>` tests `main` and sends it to another PC. Read [AGENTS.md](AGENTS.md) before changing anything.
 
 ## Credits
 
