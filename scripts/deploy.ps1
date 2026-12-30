@@ -12,6 +12,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# PowerShell 7 passes its own modules on through npm, and Windows PowerShell then misses commands such as Get-FileHash.
+$env:PSModulePath = "$PSHOME\Modules"
 # Windows PowerShell leaves $PSCommandPath empty inside param.
 if (-not $Zip) { $Zip = [IO.Path]::ChangeExtension($PSCommandPath, 'zip') }
 $engine = 'stockfish-windows-x86-64-universal.exe'

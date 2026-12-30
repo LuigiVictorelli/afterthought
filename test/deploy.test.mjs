@@ -104,36 +104,36 @@ test('an install changes nothing while the app is open', options, async t => {
 test('a failed install leaves the old app and its data', options, t => {
   const { app, data, zip, files, install } = setUp(t)
   const before = files()
-  const fails = () => {
-    assert.equal(install().status, 1)
+  const fails = (reason, ...args) => {
+    const { status, stderr } = install(...args)
+    assert.equal(status, 1)
+    assert.match(stderr, reason)
     assert.deepEqual(files(), before)
   }
-  for (const args of [['0'], [undefined, 'newer']]) {
-    assert.equal(install(...args).status, 1)
-    assert.deepEqual(files(), before)
-  }
+  fails(/The ZIP changed on its way here/, '0')
+  fails(/no longer the newest main/, undefined, 'newer')
 
   // The data moves first, so a file held in the app's folder fails the install halfway.
   for (const path of [join(app, engine), join(data, 'games.sqlite')]) {
     const held = openSync(path)
-    try { fails() } finally { closeSync(held) }
+    try { fails(/Exception calling "Move"/) } finally { closeSync(held) }
   }
 
   const notes = join(app, 'notes.txt')
   writeFileSync(notes, 'mine')
   before['Afterthought/notes.txt'] = 'mine'
-  fails()
+  fails(/Move these out of the app's folder/)
   rmSync(notes, { recursive: true, maxRetries: 8 })
   delete before['Afterthought/notes.txt']
 
   writeFileSync(zip, 'damaged')
-  fails()
+  fails(/Could not extract the ZIP/)
 })
 
 test('the next run undoes or finishes an interrupted install', options, t => {
   const { app, data, files, install } = setUp(t)
   const before = files()
-  const settle = () => assert.equal(install('0').status, 1)
+  const settle = () => assert.match(install('0').stderr, /The ZIP changed on its way here/)
 
   renameSync(data, data + '.old')
   write(app + '.new', { 'Afterthought.exe': 'new' })
