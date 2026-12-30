@@ -1,22 +1,29 @@
 # Afterthought
 
-- Follow the [architecture](docs/architecture.md). Keep the Windows x64 app offline except for player-started imports from Chess.com or Lichess and Claude Code when a player connects or asks a question. Use only the player's Claude subscription. Never read credentials or enable paid usage. Keep the renderer sandboxed, context-isolated, and free of Node and network access.
-- Follow the [verification skill](.agents/skills/verify-afterthought/SKILL.md) to test both source and the extracted app.
-- T3 runs the actions in `t3.json`. A new worktree starts with its tools installed. When its thread settles, `scripts/clean.mjs` deletes `node_modules`, `build`, `dist` and the checkout's `test-*` folders in the temp folder. If you resume a settled thread, run `npm ci` and `npm run setup` again. Keep anything worth saving outside those folders.
+**Goals**
+- Players stop repeating the same mistakes in their real games, by practicing positions from them.
+- Their intuition improves, so they find good moves faster.
+
+**Principles**
+- Never call a bad move good. A quick score can come first, then get more accurate.
+- Practice feels like a real game, so the board and clocks work like Chess.com's. Copy only the parts that were asked for.
+- Keep the screen nearly empty, with only the board while the clock runs.
+- Lines only play when clicked, and nothing moves abruptly.
+- Explain why a move is good or bad. Don't narrate the moves.
+- Remember the player's choices, so they don't set the same thing twice.
+- AI runs on the player's own subscription, never API keys or credits.
+- Extra code has to be worth what it brings. 1,300 lines for a small speedup wasn't.
+- Make wrong states impossible.
+
+**Who decides**
+- Ask the owner about anything they'd see or hear that these principles or Chess.com don't already settle, removing something, their data, and money.
+- Decide yourself how it's built, tested, reviewed and merged, within the rules already set.
+
+**Rules**
+- Read the [architecture](docs/architecture.md) before you change `src`. Follow the [verification skill](.agents/skills/verify-afterthought/SKILL.md) to test your change.
+- Keep the Windows x64 app offline except for player-started imports from Chess.com or Lichess, and Claude Code when a player connects or asks a question. Never read credentials or enable paid usage.
+- Keep the renderer sandboxed, context-isolated, and free of Node and network access.
 - Use synthetic data only. Automated tests use a fake Claude and never contact a live provider. Keep credentials, games, databases, handoffs, builds, and proof out of source and history.
-- Review each new file before listing its exact path in `.gitignore`. Check the source inventory before staging.
-
-## Checks
-
-`npm run check` takes about ten seconds and also runs at the start of `npm test`, on your machine and on GitHub. Run it as you write. When a mistake comes back, add a check for it here instead of a written rule.
-
-| Mistake | What catches it |
-| --- | --- |
-| A property or reply that does not exist | `npm run typecheck` |
-| The wrong Node.js or npm version | `devEngines` in `package.json`, which stops every `npm` command that installs or runs a script |
-| A promise that nothing waits for, or an unused or undefined name | `npm run lint` |
-| A test folder that `scripts/clean.mjs` cannot find | `npm run lint` |
-| A file deleted without retries while Windows may still hold it | `npm run lint` |
-| A draw decided by a chess.js board, which forgets the moves before its own start | `npm run lint` |
-| A header status or drawing hint that wraps at some window width | `npm test` |
-| A name, username, email address or home folder in a file, commit or pull request description | `npm run personal` |
+- Git ignores every file that `.gitignore` does not name. Review each new file, then list its exact path there.
+- When a T3 thread settles, `scripts/clean.mjs` deletes `node_modules`, `build`, `dist` and this checkout's temporary test folders. Keep anything worth saving elsewhere. If you resume a settled thread, run `npm ci` and `npm run setup`.
+- Run `npm run check` as you write. When a mistake comes back, add a check for it instead of a written rule.

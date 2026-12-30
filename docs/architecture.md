@@ -1,113 +1,65 @@
 # Architecture
 
-The Electron main process owns one Windows x64 window and a local profile. The private origin serves the HTML, stylesheet and renderer bundle. The build embeds the piece sprite in the HTML so a redraw can paint every piece in the same frame. A sandboxed preload exposes one request method each for the drill, imports, practice, analysis and review questions. `src/bridge.ts` types every request and its reply. The renderer has no Node, network, filesystem or database access. The main process accepts requests only from its window's main frame. It denies navigation, popups and permissions.
+This page gives the reasons and limits that the code cannot show. The types in `src/bridge.ts` define every request, and the tests define the exact rules.
 
-## Decisions
+## Processes
 
-The session in `src/session.ts` owns the active position, attempt, and clock. A position is either a claimed board or a Black-to-move sample. chess.js supplies legal moves, notation, and resulting positions. cm-chessboard draws the board from the player's side. The renderer owns pointer gestures, visual timing, and editable reflection.
+- **Main** owns the window, the open attempt, its clock and the sample in `drill.sqlite`. It timestamps the timed move when the move arrives, so slow work in main could turn a legal move into a timeout.
+- **The import worker** owns fetching, parsing, `games.sqlite` and the search for practice positions. Keep long work and library access there. The separate database keeps import locks away from the sample. Never hold a write transaction while Stockfish runs, because imports and practice share the library.
+- **The renderer** draws and handles input. It gets a file name or a player's name, but never chooses a path or URL for main. Main opens the file picker itself, and the worker builds each provider URL from fixed routes.
 
-Pure TypeScript rules in `src/drill.ts` take the legal moves, current state, request and time. The first legal move locks only if main receives it strictly before the monotonic deadline. Late releases count as no move. The calculation view omits the timed choice. The player can revisit it through the Intuitive stage. Compare requires a legal second move and a confidence value, including zero. Only Compare and recovery of a saved comparison can start drill analysis.
+A review runs its own Stockfish processes in main while the worker keeps scanning.
 
-## Sound
+The build embeds the piece sprite in the HTML so that a redraw paints every piece in the same frame. It embeds the sounds in the renderer bundle so that they need no request or change to the content policy. The audio context suspends when idle, because an open stream can keep Windows awake.
 
-`src/sound.ts` in the renderer owns all sound. The code that draws an accepted or stepped move calls `playMove(san)` in the same tick, and the notation picks one of four sounds. A step back plays the sound of the move it undoes. Jumps, resets and restored boards never call it. esbuild embeds the WAV files in the renderer bundle, so they need no request, content policy change or extra ZIP entry.
+## What the player must not learn early
 
-Only one sound plays at a time. A new one fades the previous one out over 5 ms. Starts are at least 70 ms apart. A move that comes sooner waits for its turn, and a newer move replaces it. Holding an arrow key therefore stays clear and ends with the last move's sound.
+Before **Start**, the page knows only the side to play and whether it is the sample. Until **Compare** saves the choices, it must not receive the game move, the analysis, the rest of the game, or whether the position is a mistake or a good move. A change in search progress can give that away too, so progress stays frozen after a pick.
 
-The audio context starts suspended and suspends again 30 seconds after the last sound, because an open stream can keep Windows awake. If the audio clock is not running, for example without an audio device, a sound is dropped after one second so it cannot play late. The mute setting is stored with the other renderer preferences. Muting also stops the current sound. The button works at any moment, even while a landing move, a save or an opening position locks the other controls.
+## Left out on purpose
 
-## Comparison
+These are decisions. Do not add what they leave out.
 
-The sample uses the existing `drill.sqlite` row in main. Practice uses the worker's `games.sqlite`. Compare commits both moves, confidence, note, and the local calendar date before starting analysis. An unavailable engine or failed result write leaves a retryable comparison. A saved review opens without an engine.
+- The page never shows winning chances as a number.
+- **Best** has no grade. **Compare** never mixes search depths.
+- Review analysis never starts before **Compare**. **Analysis** and **Ask Claude** need a completed review.
+- Illegal moves and a canceled promotion never pause the clock. A late move counts as no move.
+- Review opens on the starting position with no line selected. Playback controls stay hidden until one is selected. A selected line plays once, then stops. New analysis never replaces a line while it plays. The game never plays by itself.
+- Jumps, resets and restored boards make no sound. Sounds never overlap, and a delayed one is dropped. Muting works even while other controls are locked.
+- The calculation view omits the timed choice. The player can return to it through **Intuitive**.
+- The app never guesses a clock or move time. If the game has no reliable time, it shows none. Times are cut, never rounded up, and show tenths only below ten seconds.
+- A comparison from an earlier run keeps its scores and labels.
+- Practice uses only the player's own moves. It leaves out undated games when a date range is set. It also leaves out positions with one legal move or at most 10% winning chances, good moves on the first turn or between nearly equal choices, boards already used, and positions within two half-moves of a used one. Routine recaptures come last.
+- A lone interrupted position waits until the player chooses **Play again**.
+- An import has no limit on the number of games. Once stopped, it never resumes by itself. It never sends credentials, follows redirects, uploads games or changes a saved game that conflicts. A PGN name is never sent to a site.
+- The window denies navigation, popups and permissions.
+- Ask saves only the model, effort and connection choice, never the chat. It never uses fast mode. **Disconnect** leaves Claude Code signed in, and the app never changes account settings.
+- The header hides **Offline** in Analysis.
+- The ZIP does not include Stockfish.
 
-Stockfish 19 runs in main for the open review while the worker keeps scanning. Both verify the digest of `stockfish-windows-x86-64-universal.exe` beside the executable and use UCI over pipes. `src/analyst.ts` starts one search to depth 30 for the three best lines and, at the practice position, a second search limited to the player's and the game's moves. A depth counts only when both searches have finished it, so every row of Compare has the same depth. Past ten million nodes Stockfish also prints rankings it has not finished, so a depth then counts only once the next one starts. A move outside the three lines cannot outrank them. Compare opens at depth 14 and the same searches go on. Each line includes up to eight half-moves. Stored scores favor the mover. The review converts scores to White's perspective and grades moves from the mover's side.
+## Saved work
 
-Each deeper comparison is saved with its depth in the existing column, so neither SQLite schema changes. A failed write is tried again before the player moves on. Only a comparison finished in this run improves. A saved one keeps its scores and labels, and one without a depth counts as depth 14.
+- Save the player's choices before analysis starts. A missing engine, a locked database or a crash must leave them ready to retry.
+- An interrupted clock is never a draft or a result. Nothing replaces an unsaved draft.
+- A library upgrade keeps all games, attempts and claims. Refuse a version you do not know without changing the file.
+- An import retry reads the whole source again, because correspondence games can finish late.
+- Never guess who played or which rematch a copy belongs to. Skip the game or keep a separate copy, and count the reason.
 
-The board's size is a multiple of eight screen pixels, so every square covers whole pixels at any display scaling. A square that ends partway through a pixel leaves a blended line along its edge.
+## Choosing positions
 
-Review opens on the original position with no line selected. Selecting Intuitive, Calculated or Best plays that line alone, then stops. The page can pause, resume, replay or step through it. New scores, labels and the best move replace the old ones in place. An open line takes its new moves only at its start. Intuitive, Calculated and Game show grades. The page never shows winning chances as a number.
+Practice aims for one well-played move to every two mistakes. The order stays random, so that the player cannot predict which comes next. Even after a streak, either kind can come.
 
-## Analysis
+Games come in a saved random order. A new selection shuffles its games again, so that games the last selection left out get an equal chance. During a scan, claims stop at the first unchecked game in that order. Otherwise a queue built under a narrower selection would fill the first draws.
 
-`src/analysis.ts` fills the panel with the Analysis screen. Game opens it at the practice position and the Analysis button at the position on the board. The board walks along one sequence: the game up to the move where a tried line leaves it, then that line. An open line in Compare, a move played on the board and Claude's answer all become the tried line. Back returns to Compare as it was. The sample has no game, so it shows only tried lines.
+Two rules come from outside:
 
-A position is a half-move of the real game plus the moves tried from there. `addressOf` in the page and `locate` in main both move tried moves that repeat the game into the game, so one position has one address. The same board after other moves has another address, because it can be a draw by repetition.
-
-`src/evaluation.ts` keeps the deepest reply for each address and draws the bar, the depth and the three lines from it together. It shows `…` until the displayed position has a score. `place()` in the renderer takes the bar off the board unless the draw says which review position it shows. Main refuses the `analysis` channel in every phase but a completed review.
-
-The page asks with `watch` and the depth it has. Main answers when it knows a deeper result, and the page asks again for as long as the board stays there, so main always knows the position on it. At the practice position of an improving comparison, the reply also carries the rows, from the same result as the lines. A new `watch` moves Stockfish to that position and settles the previous request. Opening another page or leaving the review stops the processes, even ones still starting. A dead engine answers with an error, and the next position starts a new one. The scan stops Stockfish after 30 silent seconds. A deep search in the review can be silent for longer, so nothing times it out.
-
-Main checks for the end of the game before searching. Tried moves that repeat a board for the third time count as a draw, including repeats earlier in the game. The real game counts as a draw only at its last move, and only if its result was a draw. The bar's height follows the winning chance curve.
-
-The worker replays the saved moves and reads `[%clk]` comments from the saved PGN each time it returns a finished attempt. It adds them as `record`, so older libraries need no new import. An unfinished attempt carries no record, because the real move stays private until Compare. A clock shows what a side had left after its latest move. From ten seconds up it leaves out decimals. Below that it shows tenths if the game recorded them. It cuts the time and never rounds up. If that move has no time, that side's clock stays hidden. Copies merged into the game fill times its own PGN lacks. Before a side's first move, its clock shows the base of a plain time control only if that side's first recorded clock agrees with it. Neither side's may exceed the base plus the increment. Lichess does not mark a berserk game, which halves the clock. So unless the game is known to be from Chess.com, the first recorded clock must equal the base.
-
-The record also names the player and gives the time each move took: that side's previous clock plus the increment, minus its clock after the move. Without both clocks there is no time. A side whose start is not confirmed gets none when the game has an increment. A first move has a time only in Chess.com games, because Lichess does not run the clock on it. Times are cut like clocks.
+- Winning chances use the [Lichess curve](https://lichess.org/page/accuracy).
+- Speeds use the limits of [Chess.com](https://support.chess.com/en/articles/8705367-why-are-there-different-ratings-in-live-chess) and [Lichess](https://lichess.org/faq#time-controls).
 
 ## Ask Claude
 
-Main accepts coach requests only during a completed review. Ask Claude is the other half of the Analysis screen, so the board, bar and lines stay in view. A question is about the position on the board, and a suggested one is about the practice position, wherever the board is. Its root is the practice position if the board is there or up to 48 half-moves further. Otherwise it is the real game's position. Main replays every requested branch from that root and says in its reply where the answer starts. Claude receives the lines Stockfish has for the board, the comparison and Stockfish's line for the game move, never the game record. Claude's own board requests run at depth 14 in a process that ends with them. Scores favor White. Closing the screen stops Claude and the searches it asked for. Switching to Moves does not.
+Claude Code runs only when the player chooses **Connect Claude** or asks a question. It gets no tools, MCP servers, saved session or inherited environment beyond a short list. It receives positions, lines, scores and the chat. Main never adds names, notes, dates or the saved PGN.
 
-Only Connect and Ask start the player's native Claude Code. Each process uses safe mode, an environment allowlist, no tools or MCP servers, no session persistence and standard speed. At connection and before each question, main asks for structured `get_usage` with `skip_behaviors`. It requires a subscription, current plan data and confirmation that credits cannot pay or are explicitly disabled when that field is absent. One check covers the question when Claude reports credits off and either explicitly disabled by the user or never enabled. Otherwise a fresh Claude Code process rechecks before sending board results because auto-reload or a monthly reset can make credits spendable. That process receives no chess data. An overage signal stops the answer. Missing or incompatible details stop the request. Account settings stay under the player's control.
+An answer must not cost money. Before each question, main requires a subscription and proof that usage credits cannot pay. If credits are enabled but empty, an automatic reload or a monthly reset can make them spendable during the answer. In that case a fresh process, which receives no chess data, checks again before each set of board results goes out. If the usage reply is missing or unclear, stop.
 
-The prompt includes the question, the last twelve completed exchanges, the root, the displayed branch, Stockfish's current lines and four review lines when available. Claude can request two rounds of local checks. Main validates each complete playback line with chess.js before returning text and moves. The renderer escapes both sides of the chat. Closing aborts the CLI and its searches. Changing attempts clears both in-memory histories. The profile stores only the model, effort and connection preference for Ask.
-
-## Imports
-
-Main validates each request down to a provider and a username that matches a fixed pattern, or to a trimmed player name for PGN files. A request never carries both. Main opens the PGN picker itself, after it accepts the name. The page cannot supply a URL or path, and it receives only file names and the name or username of the latest import.
-
-The first import or practice request starts one worker thread. The worker owns fetching, parsing and `games.sqlite`. Main timestamps the timed move on receipt, so a long replay there could turn a legal move into a timeout. A separate database keeps import locks away from drill saves.
-
-The worker builds every provider URL from fixed routes, with Node's `fetch`. It sends no credentials and follows no redirects. For Chess.com it takes only the year and month from each listed archive and reads one month at a time, newest first. Lichess is one NDJSON stream and includes clocks only when the request asks for them. A request fails after 60 seconds of silence, however long the whole export takes. A 429 pauses that provider for at least a minute, or longer if `Retry-After` says so. The pause is saved and applies to later imports.
-
-On Windows, the worker opens a PGN file only if its path starts with a drive letter. On other systems, where only the tests run, the path must start with a single slash. It refuses any other path, including one that starts with a network server name, before reading it.
-
-Files and streams are split into records of at most 1 MiB. A PGN game's size is its text in the file's own encoding. Each line ending counts as one byte, so a game gets the same answer with Windows or Unix line endings. A Chess.com PGN is measured in UTF-8. The worker replays mainlines with chess.js. It can reuse validation from the current import and the most recent earlier import that cached a line. An offline retry leaves that earlier generation intact. A key is the normalized move text, a space and the result marker. Only moves that already match the replay output and fit in 2,048 characters qualify. Each generation holds at most 8,192 distinct keys totaling at most 1,052,672 characters. Repeats count once per generation. It checks headers, provider claims and player identity on every record. A game must be standard, start from the ordinary position, and end with a result that agrees with its tags, provider record and final position. Every other record is counted under one reason.
-
-Every saved game has `user_sides`, constrained to 1 for White, 2 for Black or 3 for both. A name matches only if it is identical after Unicode composition, lowercasing and whitespace cleanup. Chess.com names come from `white.username` and `black.username`, and Lichess names from the `name` and `id` of each `players` user. The PGN `White` and `Black` tags must agree with them, and they stand in when a provider name is missing. Tags such as `?`, `NN`, `Unknown` and `Anonymous` identify nobody. Two different names for one side, or a provider account on both sides, count as `playerConflict`. A PGN game with the requested name on both sides is saved as 3. For Chess.com and Lichess, the worker reports `noPlayer` only after validating the moves and result. For local PGNs with moves and a finished result consistent with the tags, it reports `noPlayer` before replay if neither side matches. This takes precedence over illegal moves or a final position that contradicts the result.
-
-A provider game ID, from the API or a PGN `Link` or `Site` tag, identifies a game. Without one, players, date, result and moves must match. A known ID, start time, time control or round that differs keeps rematches apart. If the same ID arrives with different moves, a different result or a different known player, the library leaves the saved game unchanged and reports the conflict. A unique match or an exact match on all rematch details adds its side to the saved game. If several candidates fit, a new ID, side or rematch detail stays separate. A plain copy without those details counts as a duplicate if any candidate already has its side.
-
-When a linked game gains a missing date or player, its new fingerprint may match an unlinked copy. If exactly one copy matches and the known rematch details agree, the linked row takes its sides and any missing details. The same transaction saves the other row's source and original text in `merged_pgn` before removing the duplicate. Multiple candidates stay separate.
-
-Each batch commits games, counts and run state in one transaction. A run ends as `done`, `partial` or `interrupted`. A run found `running` when the worker starts was cut off, so it becomes `interrupted`. Retry is explicit and rescans the whole source with new counts, because correspondence games can finish late. Copies already saved count as duplicates.
-
-`PRAGMA user_version` holds the library version. The worker checks it on every open inside one write transaction. Only an empty database gets a new library. The worker refuses existing versions 0 through 2 without changing the file. Upgrading from version 3 to version 4 gives each saved game a random rank and keeps all practice work. Version 5 rechecks turns previously marked forced or decided and those after at least six quiet half-moves. A third occurrence takes at least eight half-moves, and the opponent can complete it on the next turn. It preserves games, claims, attempts, and shuffle ranks. Unknown versions are refused. `drill.sqlite` has no part in this.
-
-## Practice
-
-Use `window.practice.send({ kind: 'start', filter: { from: '2024-01-01', to: '2024-12-31', speeds: ['rapid', 'classical'] } })`. The three filter fields are optional. Dates are inclusive calendar days. A bound requires a valid game date and a speed list requires a known matching speed. Without those restrictions the scan includes undated or unclassified games.
-
-The import worker prefers Chess.com `time_class` and Lichess `speed`, even when a provider enriches an earlier PGN. Otherwise it uses exported labels or the initial seconds plus forty increments. [Chess.com](https://support.chess.com/en/articles/8705367-why-are-there-different-ratings-in-live-chess) switches at 180 and 600 seconds. [Lichess](https://lichess.org/faq#time-controls) switches at 180, 480 and 1500 seconds, with games under 30 seconds in a separate UltraBullet class. For clocks without a known site, use the four bands with the Lichess boundaries, including short games in bullet.
-
-The worker groups games by month and speed for `facets`. Changing the range only sums local counts. All time includes undated games. Other includes unclassified games.
-
-Call `{ kind: 'next' }` for a matching draft or a fresh attempt, or `{ kind: 'status' }` to check progress without claiming. Main holds the proposed position until the renderer sends `{ kind: 'accept' }` through the drill channel. A canceled request leaves the active calculation available for edits. An empty queue returns status with the state, matching game count and completed count. While scanning, wait at least half a second between status checks on large libraries. A new start replaces the filter. After `{ kind: 'stop' }`, relaunch or an engine failure, start again to reuse all committed work. The worker cancels the current engine search before replacing the process or exiting. Imports and practice share the worker and database. Neither holds a write transaction while Stockfish runs.
-
-Changing the selection after a claim shuffles matching games within each round. Reopening the same selection keeps the ready queue. This gives unplayed games from the previous selection an equal chance when the filter widens. Background refills keep the order. It scans matching games in rank order and skips checked ones. When practice next needs a game, it shuffles matching imports into the remaining games of the selection. Other imports wait for a selection that includes them. Clearing progress reshuffles the library.
-
-During a scan, the reserve and new claims use only games up to the first matching unchecked game. That keeps a queue built under a narrower filter or an older version from taking over the first draws. Compare moves its game to the next round of the shuffle. Larger mistakes still come first within a game. When the scan ends or the engine fails, all checked games are available.
-
-The worker reuses a digest-checked Stockfish process with one thread. Each position starts with a fresh search. Practice and Compare replay the moves leading to the board so Stockfish sees repetitions. Stockfish ranks two moves from the player's side. If the game move is outside the pair, a restricted search scores it at the same root. The first pass uses depth 10. The worker verifies candidates and apparent single winning moves at depth 14.
-
-The [Lichess winning chance curve](https://lichess.org/page/accuracy) converts a centipawn score into a percentage for the mover. A forced mate scores 0 or 100. The shared `goodEnough` rule in `src/practice.ts` accepts a loss of less than five percentage points against the best move. A position with only one legal move or at most 10% winning chances stays out. When Stockfish finds mate in one, practice and review accept any immediate checkmate and mark every other move as a mistake. Otherwise, if the runner-up loses at least five points, finding the best move counts as well played and losing at least five points counts as a mistake.
-
-A loss of at least 15 percentage points counts as a mistake even within one band. A smaller loss of at least five points must lose an advantage above 55% or give the opponent an advantage by falling below 45% from at least 45%. For a well-played example, the player must find the best move after the first full turn. The next best move must cost at least one point. This leaves out routine choices between nearly equal moves. Well-played captures back on the same square have priority -1 unless they give mate. They fill a gap only after scanning ends and other good moves run out.
-
-SQLite saves each decision or rejection by game and one-based ply. A pick waits until the next turn of the same color has been checked or the game ends. Larger neighboring mistakes take precedence. The scanner pauses with at least four distinct mistakes across four games and two distinct well-played moves across two games in reserve. Taking picks resumes scanning. The API reports `scanning` during both phases. After a pick, `status` repeats the snapshot from that claim until the next `next`, `start` or `stop`. The worker can refill without giving away the verdict through a progress change. Completed sides are tracked separately so a newly gained side remains eligible. Copy merges carry checkpoints and claims to the surviving game.
-
-A claim draws at random when both kinds are available. A well-played move starts with a one-in-three chance. The last twelve claims shift that chance toward the target mix across restarts and filter changes. After two well-played moves or five mistakes in a row, the other kind has a 95% chance when available. Either kind can still come next.
-
-During a scan the queue waits for both kinds unless four distinct mistakes are ready. Once scanning ends, remaining mistakes can still be claimed. If only good moves remain, the queue releases one after two mistakes. At Ready the renderer receives only the side and whether the drill is a sample. Starting the clock reveals the board, last move, and legal moves. The game move, analysis, and verdict stay private until Compare.
-
-The claim transaction skips positions within two plies of a previous claim in that game. The first four FEN fields identify the same board across games and filters. Claiming also writes a ready attempt in the same transaction. The clock starts after the worker records the timed stage. A lock saves the first move or a real timeout. Later draft saves keep the calculated move, confidence, and note. Merges retain the same position key.
-
-The session tracks whether storage has confirmed the newest draft. When a save fails, the page shows a notice and asks main to try again every second until it succeeds. The request carries no draft. Main always writes the newest one, and the worker handles writes in order, so a retry cannot restore an older edit. Every first move, draft and comparison names its position, and main refuses one made for any position other than the open one. Main saves the current draft before claiming another position. Until the draft is saved, opening the sample or another position returns to it. Closing the window waits for the save. After one second, a message offers **Keep open** or **Close anyway** and closes the app by itself if the save succeeds. **Close anyway** can lose changes made since the last confirmed save.
-
-The worker reads the finished comparison before it commits Compare, so a lock taken after the commit cannot look like a failed save. If the worker stops before it answers, main starts another and asks the library every half second whether the comparison was saved. The page stays on **Comparing** with its controls locked until the library can be read. Then it opens the saved comparison, or says that the choices were not saved and unlocks the draft.
-
-Leaving during the clock drops the active session. An interrupted turn never counts as a draft or result. Its claim excludes the board until a replacement is chosen, then the worker releases it back into the pool. A lone interrupted position requires an explicit replay. Closing during calculation retains the draft. Clear progress deletes attempts and claims together, preserving imports, scan checkpoints, and the independent sample.
-
-## Packaging
-
-The local ZIP contains named Electron runtime files, the main, import worker and renderer bundles, preload, local assets, manifest and licenses. Verification checks the exact inventory and every extracted byte before launching the executable. The engine stays external.
+Claude's moves are untrusted. Main replays each line with chess.js before the page shows it.
