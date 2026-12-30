@@ -57,7 +57,7 @@ After each command, the driver prints an accessibility snapshot and the path of 
 
 Use **Connect Claude** or send a question only if the task asks for a live check.
 
-If something looks wrong, use `look`, then `reopen`. Check each feature in the [feature map](features/README.md). Finish with `quit`, even after a failure, and check for exit 0. Report only what you tried. Separate driver failures from app behavior.
+If something looks wrong, use `look`, then `reopen`. Check each feature in the [feature map](features/README.md). Finish with `quit`, even after a failure, and check for exit 0. The printed evidence folder must still hold the screenshots. Report only what you tried. Separate driver failures from app behavior.
 
 ## Scripted checks
 

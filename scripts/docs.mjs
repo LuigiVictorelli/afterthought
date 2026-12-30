@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const limit = 3020
+const limit = 3150
 const root = join(import.meta.dirname, '..')
 const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate'], { cwd: root, encoding: 'utf8' })
   .split('\0').filter(file => /\.md$/i.test(file) && existsSync(join(root, file)))

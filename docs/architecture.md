@@ -21,24 +21,26 @@ Before **Start**, the page knows only the side to play and whether it is the sam
 These are decisions. Do not add what they leave out.
 
 - The page never shows winning chances as a number.
-- **Best** has no grade.
-- Review opens on the starting position with no line selected. A selected line plays once, then stops. The game never plays by itself.
-- Jumps, resets and restored boards make no sound. Muting works even while other controls are locked.
+- **Best** has no grade. **Compare** never mixes search depths.
+- Stockfish does not analyze a drill before **Compare**. **Analysis** and **Ask Claude** need a completed review.
+- Illegal moves and a canceled promotion never pause the clock. A late move counts as no move.
+- Review opens on the starting position with no line selected. Playback controls stay hidden until one is selected. A selected line plays once, then stops. New analysis never replaces a line while it plays. The game never plays by itself.
+- Jumps, resets and restored boards make no sound. Sounds never overlap, and a delayed one is dropped. Muting works even while other controls are locked.
 - The calculation view omits the timed choice. The player can return to it through **Intuitive**.
-- The app never guesses a clock or move time. If the game has no reliable time, it shows none. Times are cut, never rounded up.
+- The app never guesses a clock or move time. If the game has no reliable time, it shows none. Times are cut, never rounded up, and show tenths only below ten seconds.
 - A comparison from an earlier run keeps its scores and labels.
-- Practice uses only the player's own moves. It leaves out positions with one legal move or at most 10% winning chances, routine choices between nearly equal moves, boards already used, and positions within two half-moves of a used one. Routine recaptures come last.
+- Practice uses only the player's own moves. It leaves out undated games when a date range is set. It also leaves out positions with one legal move or at most 10% winning chances, good moves on the first turn or between nearly equal choices, boards already used, and positions within two half-moves of a used one. Routine recaptures come last.
 - A lone interrupted position waits until the player chooses **Play again**.
-- An import has no limit on the number of games. It never resumes by itself, sends credentials, follows redirects or uploads games. A PGN name is never sent to a site.
+- An import has no limit on the number of games. Once stopped, it never resumes by itself. It never sends credentials, follows redirects, uploads games or changes a saved game that conflicts. A PGN name is never sent to a site.
 - The window denies navigation, popups and permissions.
-- Ask saves only the model, effort and connection choice, never the chat. **Disconnect** leaves Claude Code signed in, and the app never changes account settings.
+- Ask saves only the model, effort and connection choice, never the chat. It never uses fast mode. **Disconnect** leaves Claude Code signed in, and the app never changes account settings.
 - The header hides **Offline** in Analysis.
 - The ZIP does not include Stockfish.
 
 ## Saved work
 
 - Save the player's choices before analysis starts. A missing engine, a locked database or a crash must leave them ready to retry.
-- An interrupted clock is never a result.
+- An interrupted clock is never a draft or a result. Nothing replaces an unsaved draft.
 - A library upgrade keeps all games, attempts and claims. Refuse a version you do not know without changing the file.
 - An import retry reads the whole source again, because correspondence games can finish late.
 - Never guess who played or which rematch a copy belongs to. Skip the game or keep a separate copy, and count the reason.
