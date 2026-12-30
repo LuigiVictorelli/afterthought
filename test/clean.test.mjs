@@ -56,8 +56,8 @@ test('settling deletes one checkout’s test files and keeps its work and other 
   symlinkSync(other.path, join(ownTemp, 'test-proof-linked'), 'junction')
   const interrupted = join(ownTemp, 'test-run-interrupted')
   mkdirSync(join(interrupted, 'Afterthought [1] ~'), { recursive: true })
-  const baseline = join(ownTemp, 'test-proof-clone', 'baseline')
-  mkdirSync(join(baseline, '.git'), { recursive: true })
+  const repositories = [join(ownTemp, 'test-clone'), join(ownTemp, 'test-proof-clone', 'baseline')]
+  for (const path of repositories) mkdirSync(join(path, '.git'), { recursive: true })
   const notes = join(ownTemp, 'test-notes.md')
   writeFileSync(notes, '')
 
@@ -73,7 +73,7 @@ test('settling deletes one checkout’s test files and keeps its work and other 
     assert.match(readFileSync(join(root, 'src/main.ts'), 'utf8'), /\/\/ (not committed|edited in the copy)\n$/)
     assert.ok(existsSync(join(root, 'src/unlisted.ts')))
   }
-  for (const path of [notes, baseline, join(committed.copy, 'src/main.ts')]) assert.ok(existsSync(path), path)
+  for (const path of [notes, ...repositories, join(committed.copy, 'src/main.ts')]) assert.ok(existsSync(path), path)
   for (const root of [running, other.copy]) {
     for (const name of ['node_modules', 'build', 'dist']) assert.ok(existsSync(join(root, name, 'output')))
   }

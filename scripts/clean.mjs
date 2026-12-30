@@ -30,7 +30,7 @@ function cleanTemp(path) {
   if (!isFolder(path)) return
   const copy = join(path, 'Afterthought [1] ~')
   const isCopy = basename(path).startsWith('test-proof-') && isFolder(copy)
-  const hasRepository = readdirSync(path).some(name => existsSync(join(path, name, '.git')))
+  const hasRepository = ['.', ...readdirSync(path)].some(name => existsSync(join(path, name, '.git')))
   if (!hasRepository && !(isCopy && isEdited(path, copy))) return remove(path)
   if (isCopy) for (const name of outputs) remove(join(copy, name))
   console.log('Kept work in', path)
