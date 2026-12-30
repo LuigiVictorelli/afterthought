@@ -2,14 +2,15 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFile, constants, copyFile, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as pause } from 'node:timers/promises'
 import { _electron } from 'playwright-core'
+import { makeTemp } from '../../../scripts/temp.mjs'
 
-const proof = await mkdtemp(join(tmpdir(), 'afterthought-explore-'))
+const proof = makeTemp('explore')
 const runtime = await mkdtemp(join(proof, 'runtime-'))
+Object.assign(process.env, { TEMP: runtime, TMP: runtime })
 const profile = join(runtime, 'profile')
 const engine = join(runtime, 'stockfish-windows-x86-64-universal.exe')
 const input = createInterface({ input: process.stdin, terminal: false })

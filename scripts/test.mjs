@@ -1,8 +1,8 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { makeTemp } from './temp.mjs'
 
 const overallLimitMs = 420_000
 const shutdownReserveMs = 10_000
@@ -54,7 +54,7 @@ function stopTree(child) {
 
 export async function runTests(executable) {
   const deadline = performance.now() + overallLimitMs - shutdownReserveMs
-  const root = mkdtempSync(join(tmpdir(), 'afterthought-tests-'))
+  const root = makeTemp('run')
   const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root }
 
   // Overlap unit tests with the longer ZIP playthroughs. Live Stockfish needs the full ZIP timeout.
@@ -99,7 +99,7 @@ export async function runTests(executable) {
 
     const files = ['test/window.test.mjs']
     if (executable ? unitsWithZip : !unitsWithZip) {
-      files.push('test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs')
+      files.push('test/clean.test.mjs', 'test/drill.test.mjs', 'test/import.test.mjs', 'test/practice.test.mjs')
     }
     await run(executable ? 'extracted-app tests' : 'source tests', [...testArgs, ...files])
   } finally {

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
@@ -13,6 +12,7 @@ import { replay } from '../build/position.js'
 import { reviewRows } from '../build/review.js'
 import { weigh } from '../build/engine.js'
 import { createPractice, scanGame } from '../build/selector.js'
+import { makeTemp } from '../scripts/temp.mjs'
 
 const start = filter => ({ kind: 'start', filter })
 const rapid = { from: '2024-02-29', to: '2024-02-29', speeds: ['rapid'] }
@@ -29,7 +29,7 @@ function game({ site = chesscom, player = 'Ada', white = 'Ada', black = 'Bo', da
 }
 
 function profile(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'afterthought-picks-'))
+  const dir = makeTemp('picks')
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8 }))
   return join(dir, 'games.sqlite')
 }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, openAsBlob, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, openAsBlob, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import pkg from '../package.json' with { type: 'json' }
+import { makeTemp } from './temp.mjs'
 import { runTests } from './test.mjs'
 
 assert.equal(process.platform, 'win32')
@@ -72,7 +72,7 @@ async function verify(dir) {
   await runTests(join(dir, 'Afterthought.exe'))
 }
 
-const root = mkdtempSync(join(tmpdir(), 'afterthought-zip-'))
+const root = makeTemp('zip')
 try {
   if (process.argv[2] === '--verify') {
     const dir = join(root, 'Afterthought [1] ~')

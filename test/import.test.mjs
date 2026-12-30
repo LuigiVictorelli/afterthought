@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
@@ -12,6 +11,7 @@ import { parseRequest } from '../build/import.js'
 import { createImporter, isLocalFile } from '../build/importer.js'
 import { openLibrary } from '../build/library.js'
 import { MainlineCache, readClocks, readLines, splitGames } from '../build/pgn.js'
+import { makeTemp } from '../scripts/temp.mjs'
 
 const mate = '1. f3 e5 2. g4 Qh4#'
 function pgn(tags = {}, movetext = mate + ' 0-1') {
@@ -38,7 +38,7 @@ const states = run => run.units.map(({ state }) => state)
 // Windows cannot remove a profile while SQLite holds its file.
 const databases = new Set()
 async function profile(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'afterthought-import-'))
+  const dir = makeTemp('import')
   t.after(async () => {
     for (const close of databases) close()
     await rm(dir, { recursive: true, force: true, maxRetries: 8 })

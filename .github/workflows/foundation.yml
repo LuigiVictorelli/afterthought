@@ -26,8 +26,9 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - run: npm.cmd ci
-      - run: npm.cmd run setup
+      - name: Install tools with the T3 action
+        shell: powershell
+        run: Invoke-Expression (Get-Content t3.json -Raw | ConvertFrom-Json).scripts[0].command
       - if: matrix.suite == 'source'
         run: npm.cmd test -- --startup-only
         env:
@@ -40,3 +41,10 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
           AFTERTHOUGHT_ZIP_SUITE: ${{ matrix.suite }}
+      - if: matrix.suite == 'source'
+        name: Delete test files with the T3 action
+        shell: powershell
+        run: |
+          Invoke-Expression (Get-Content t3.json -Raw | ConvertFrom-Json).scripts[1].command
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Test-Path node_modules, build) -contains $true) { throw 'Test files remain' }

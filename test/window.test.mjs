@@ -5,7 +5,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { access, constants, copyFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { dirname, join, parse } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test, { after } from 'node:test'
@@ -17,6 +16,7 @@ import { openLibrary } from '../build/library.js'
 import { readGame } from '../build/pgn.js'
 import { openStore } from '../build/storage.js'
 import { replay } from '../build/position.js'
+import { makeTemp } from '../scripts/temp.mjs'
 import { killTree } from '../scripts/test.mjs'
 
 const packagedPath = process.env.AFTERTHOUGHT_EXE
@@ -24,7 +24,7 @@ const target = packagedPath ? 'packaged' : 'development'
 const screenshot = process.env.AFTERTHOUGHT_SCREENSHOT
 const title = 'Afterthought'
 const plyTime = 1500
-const profiles = await mkdtemp(join(tmpdir(), 'afterthought-'))
+const profiles = makeTemp('window')
 after(() => rm(profiles, { recursive: true, force: true, maxRetries: 8 }))
 
 function measureExpectedLabelInk(label) {
