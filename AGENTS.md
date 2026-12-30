@@ -16,4 +16,5 @@
 | The wrong Node.js or npm version | `devEngines` in `package.json`, which stops every `npm` command that installs or runs a script |
 | A promise that nothing waits for, or an unused or undefined name | `npm run lint` |
 | A test folder that `scripts/clean.mjs` cannot find | `npm run lint` |
+| A file deleted without retries while Windows may still hold it | `npm run lint` |
 | A name, username, email address or home folder in a file, commit or pull request description | `npm run personal` |
