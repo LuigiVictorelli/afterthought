@@ -1,0 +1,40 @@
+import js from '@eslint/js'
+import { defineConfig } from 'eslint/config'
+import ts from 'typescript-eslint'
+
+export default defineConfig(
+  { ignores: ['build/', 'dist/'] },
+  { linterOptions: { reportUnusedDisableDirectives: 'error' } },
+  js.configs.recommended,
+  {
+    // Type-aware rules read the same settings as `npm run typecheck`.
+    languageOptions: { parser: ts.parser, parserOptions: { project: ['tsconfig.json', 'tsconfig.lint.json'] } },
+    plugins: { '@typescript-eslint': ts.plugin },
+    rules: {
+      // Tests pass functions to the page, where other globals exist. TypeScript checks the names in src.
+      'no-undef': 'off',
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      '@typescript-eslint/no-floating-promises': ['error', {
+        allowForKnownSafeCalls: [{ from: 'package', package: 'node:test', name: ['test', 'default'] }]
+      }],
+      '@typescript-eslint/await-thenable': 'error',
+      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: false }]
+    }
+  },
+  {
+    files: ['src/**/*.ts'],
+    extends: [ts.configs.recommendedTypeChecked],
+    rules: {
+      // Functions made by closures do not use `this`, and async functions here often only fit an interface.
+      '@typescript-eslint/unbound-method': 'off',
+      '@typescript-eslint/require-await': 'off',
+      '@typescript-eslint/no-empty-object-type': ['error', { allowInterfaces: 'with-single-extends' }]
+    }
+  },
+  {
+    // Claude Code publishes no types for its messages. `read` in this file returns them as `any`.
+    files: ['src/claude.ts'],
+    rules: Object.fromEntries(['argument', 'assignment', 'call', 'member-access', 'return'].map(name =>
+      [`@typescript-eslint/no-unsafe-${name}`, 'off']))
+  }
+)

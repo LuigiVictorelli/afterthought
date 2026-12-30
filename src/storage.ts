@@ -18,7 +18,7 @@ function readScore(text: string): Score {
 }
 
 function readAnalysis(text: string): Evaluation[] {
-  const rows: unknown = JSON.parse(text)
+  const rows = JSON.parse(text) as { uci: string; score: string; line: string; depth?: number }[]
   if (!Array.isArray(rows) || !rows.length) throw Error('Missing analysis')
   return rows.map(({ uci, score, line, depth }) => ({
     uci, score: readScore(score), line: replay(sample.fen, line.split(' ')).map(move => move.uci), ...depth && { depth }

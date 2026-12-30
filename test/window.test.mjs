@@ -262,8 +262,8 @@ async function listen(page) {
 }
 
 function playthrough(group, ...args) {
-  if (process.env.AFTERTHOUGHT_WINDOW_TESTS === 'startup') return test.skip(...args)
-  windowTest(group, ...args)
+  if (process.env.AFTERTHOUGHT_WINDOW_TESTS === 'startup') void test.skip(...args)
+  else windowTest(group, ...args)
 }
 
 for (const input of ['click', 'drag']) {

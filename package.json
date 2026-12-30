@@ -13,20 +13,25 @@
   "scripts": {
     "setup": "install-electron",
     "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "check": "npm run typecheck && npm run lint",
     "build": "tsc && node scripts/build.mjs",
     "start": "npm run build && set \"ELECTRON_RUN_AS_NODE=\" && electron .",
-    "test": "node scripts/test.mjs",
+    "test": "npm run check && node scripts/test.mjs",
     "package": "npm run build && node scripts/package.mjs",
     "verify:zip": "node scripts/package.mjs --verify",
     "verify": "node scripts/test.mjs --packaging && node scripts/package.mjs && npm run verify:zip -- --packaging"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@types/node": "24.19.5",
     "chess.js": "1.4.0",
     "cm-chessboard": "8.15.8",
     "electron": "45.8.2",
     "esbuild": "0.27.7",
+    "eslint": "10.16.0",
     "playwright-core": "1.66.1",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
   }
 }

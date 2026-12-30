@@ -153,7 +153,7 @@ async function session() {
 try {
   execFileSync(join(process.env.SystemRoot, 'System32', 'tar.exe'),
     ['-xf', resolve('dist/Afterthought-win32-x64.zip'), '-C', runtime])
-  while (await session()) {}
+  while (await session()) continue
 } finally {
   input.close()
   await rm(runtime, { recursive: true, maxRetries: 8 })
