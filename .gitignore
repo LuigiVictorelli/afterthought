@@ -70,12 +70,14 @@
 !/test/clean.test.mjs
 !/test/drill.test.mjs
 !/test/import.test.mjs
+!/test/personal.test.mjs
 !/test/practice.test.mjs
 !/test/window.test.mjs
 !/scripts/
 !/scripts/build.mjs
 !/scripts/clean.mjs
 !/scripts/package.mjs
+!/scripts/personal.mjs
 !/scripts/test.mjs
 !/scripts/test-progress.mjs
 !/scripts/temp.mjs

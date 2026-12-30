@@ -113,9 +113,9 @@ For interactive development with analysis, put the same Stockfish executable bes
 
 | Command | Result |
 | --- | --- |
-| `npm.cmd run typecheck` | Strict TypeScript checks without output |
+| `npm.cmd run check` | Strict TypeScript checks, the linter, and a search for names, emails and home folders |
 | `npm.cmd run build` | App bundles and preload in `build/` |
-| `npm.cmd test` | Build, then test the rules, imports and development window |
+| `npm.cmd test` | Run `check`, build, then test the rules, imports and development window |
 | `npm.cmd run package` | Unsigned local `dist/Afterthought-win32-x64.zip` |
 | `npm.cmd run verify:zip` | Compare the ZIP with the local build, extract, launch, and verify exit |
 
@@ -129,7 +129,7 @@ The four sounds are cut from [Chess Pieces](https://freesound.org/people/MattyCa
 
 Use the [verification skill](.agents/skills/verify-afterthought/SKILL.md) for an isolated source copy and local screenshots. The literal file entries in `.gitignore` define the public inventory. Add each intended source file there. Keep local evidence outside the repository. Use synthetic data only.
 
-The **Windows foundation** checks run in parallel on every pull request targeting `main` and every push to `main`. Require all five checks in branch rules. The source job runs the rules and development startup tests. Each of the drill, imports, practice and review jobs builds and verifies its own ZIP before running its share of the extracted window tests. The workflow has read-only contents access and uploads nothing.
+The **Windows foundation** checks run in parallel on every pull request targeting `main` and every push to `main`. Require all five checks in branch rules. The source job runs `check`, the rules and the development startup tests. Each of the drill, imports, practice and review jobs builds and verifies its own ZIP before running its share of the extracted window tests. The workflow has read-only contents access and uploads nothing.
 
 See the [architecture](docs/architecture.md) for scope and process boundaries.
 
