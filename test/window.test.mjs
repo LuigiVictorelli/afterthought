@@ -2577,6 +2577,24 @@ playthrough('review', 'a draw by repetition stays with the moves that made it', 
   await close()
 })
 
+playthrough('review', 'a practice position that is already a third repetition scores as a draw', { timeout: 60000 }, async t => {
+  const shuffle = 'Nf3 Nf6 Ng1 Ng8'.split(' ')
+  const app = await openRecordedGame(t, { name: 'third', side: 'w', ply: 9, control: '600', start: '10:00', clock: () => '', sans: [...shuffle, ...shuffle, 'e4', 'e5'] })
+  const { page, close } = app
+  const { stopped } = await installFakeStockfish(app.app)
+  await app.game()
+  await checkBar(page, '½')
+  await page.waitForFunction(() => document.getElementById('engineNote').textContent === 'Draw')
+  // The game went on from here, so the player can still try a move.
+  await board({ page }, 'w').tap('d2', 'd4')
+  await checkScores(page, 'rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b KQkq - 0 5')
+  await page.locator('#backToGame').click()
+  await checkBar(page, '½')
+  await page.locator('#library').click()
+  await stopped()
+  await close()
+})
+
 for (const scale of [1, 1.25, 1.5]) {
   playthrough('drill', `the arrow keys resize the board by the same step both ways at ${scale * 100}% scaling`, async t => {
     const { window, page, close } = await launch(t, await mkdtemp(join(profiles, 'afterthought-keys-')), undefined, scale)
