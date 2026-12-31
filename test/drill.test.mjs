@@ -701,7 +701,7 @@ test('Claude’s line stops at a draw that ended the game', async t => {
   const moves = `${knights} ${knights}`
   const repeated = knights.split(' ')
   const lines = async asked => (await askInGame(t, { moves, practice: 4, ...asked })).lines
-  assert.deepEqual(await lines({ ply: 8, show: knights + ' e4' }), [repeated], 'after the real game')
+  assert.deepEqual(await lines({ show: knights + ' e4' }), [repeated], 'after the real game')
   assert.deepEqual(await lines({ show: 'Nc3 Nf6 Nb1 Ng8 e4 | e4 e5' }), [['Nc3', 'Nf6', 'Nb1', 'Ng8'], ['e4', 'e5']], 'after tried moves')
   assert.deepEqual((await askInGame(t, { moves, practice: 4, play: [knights + ' e4'], show: 'e4' })).scores, ['Draw'])
   // The players went on in one game, and one of them lost on time in the other.
@@ -714,4 +714,18 @@ test('Claude’s lines that part only after a draw appear once', async t => {
   const lines = async show => (await askInGame(t, { moves: `${knights} ${knights}`, practice: 4, show })).lines
   assert.deepEqual(await lines(`${knights} e4 | ${knights} d4 d5`), [knights.split(' ')])
   assert.deepEqual(await lines(`${knights} e4 | Nf3 Nf6 e4`), [knights.split(' '), ['Nf3', 'Nf6', 'e4']], 'lines that part before the draw')
+})
+
+test('Claude’s line that only goes on from a draw on the board is left out', async t => {
+  // King and knight against king, too far from the practice position to start there.
+  const moves = 'Na3 e6 c4 Bxa3 c5 Bxc5 a3 h6 h4 Bxf2+ Kxf2 Qxh4+ Kf3 Qxh1 Kf4 Qxg2 Bxg2 Kd8 Bxb7 Na6 Bxc8 Rxc8 b4 d5 d4 Nxb4 axb4 Ra8 b5 Ne7 '
+    + 'Rxa7 Rxa7 Qd3 Kc8 Qh3 Kb8 Qxh6 Rxh6 Kg3 f5 Bxh6 gxh6 e3 Ra5 Kf3 Ra7 Ne2 Nc6 Nf4 Nxd4+ exd4 Ra4 Nxd5 Rxd4 Nxc7 Re4 Nxe6 Rf4+ '
+    + 'Kxf4 Ka7 Kxf5 h5 Ng7 h4 Ke4 Kb6 Nf5 Kxb5 Nxh4'
+  const far = async show => (await askInGame(t, { moves, practice: 12, drawn: false, ply: 69, show })).lines
+  assert.deepEqual(await far('Nxh4 Kc5 Ng6'), [])
+  assert.deepEqual(await far('Nxh4 Kc5 Ng6 | Kd3 Kc5'), [['Kd3', 'Kc5']], 'the other line stays')
+  assert.deepEqual(await far('Nxh4'), [['Nxh4']], 'a line that ends on the board is complete')
+  const near = async asked => (await askInGame(t, { moves: `${knights} ${knights}`, practice: 4, ...asked })).lines
+  assert.deepEqual(await near({ ply: 8, show: knights + ' e4' }), [])
+  assert.deepEqual(await near({ path: ['Nc3', 'Nf6', 'Nb1', 'Ng8'], show: 'Nc3 Nf6 Nb1 Ng8 e4' }), [], 'after tried moves')
 })

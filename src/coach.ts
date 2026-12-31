@@ -42,7 +42,7 @@ function answer(text: string, playable: (path: string[]) => string[]) {
     || /[a-h][1-8][+#]?\s+(?:[KQRBN][a-h1-8]?x?|[a-h]x)?[a-h][1-8]\b/.test(prose)) throw Error('invalid')
   // Two lines that part only after a draw are the same once they stop there.
   const shown = new Map(lines.map(line => playable(line.trim().split(/\s+/))).map(line => [line.join(' '), line]))
-  return { answer: prose, lines: [...shown.values()] }
+  return { answer: prose, lines: [...shown.values()].filter(line => line.length) }
 }
 
 // A question starts at the practice position when the board follows closely from it, otherwise at the real game's position.
@@ -87,10 +87,11 @@ export function createCoach(engine: string, linesAt: (place: Place) => Lines | u
       const place = locate(game, request)
       const { ply, root, path } = startOf(review, place)
       const follow = (path: string[]) => locate(game, { ply, path })
-      // Claude's line as far as it can be played.
+      // Claude's line as far as it can be played. Nothing is left of one that only goes on from a draw already on the board.
       function playable(line: string[]) {
         const end = follow(line)
-        return [...(record?.steps ?? []).slice(ply, end.ply).map(({ san }) => san), ...end.path]
+        const moves = [...(record?.steps ?? []).slice(ply, end.ply).map(({ san }) => san), ...end.path]
+        return moves.length < line.length && end.key === place.key ? [] : moves
       }
       const stockfish = linesAt(place) ?? (place.home ? { depth: review.depth, lines: review.lines } : undefined)
       const prompt = JSON.stringify({
