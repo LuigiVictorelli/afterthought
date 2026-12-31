@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { assertTested } from '../scripts/github.mjs'
 import { makeTemp } from '../scripts/temp.mjs'
 
 const script = readFileSync('scripts/deploy.ps1')
@@ -307,11 +309,39 @@ test('the same command still finishes the cleanup if only its own script was in 
   assert.deepEqual(Object.keys(files()).filter(file => file.includes('deploy-')), [])
 })
 
-test('the laptop prints the install command even if it cannot delete its files yet', options, t => {
+const suites = (drill, review) => [
+  { name: 'source', conclusion: 'success' }, { name: 'drill', conclusion: drill }, { name: 'review', conclusion: review }
+]
+const passed = { runs: [{ id: 7, conclusion: 'success', html_url: 'run 7' }], jobs: suites('success', 'success') }
+const failed = { runs: [{ id: 7, conclusion: 'failure', html_url: 'run 7' }], jobs: suites('failure', 'success') }
+const running = { runs: [{ id: 7, conclusion: null, html_url: 'run 7' }], jobs: suites('success', null) }
+
+test('only a commit that passed the tests on GitHub can be built', async t => {
+  let answer
+  t.mock.method(globalThis, 'fetch', async address => {
+    const { pathname, searchParams } = new URL(address)
+    if (pathname.endsWith('/runs/7/jobs')) return Response.json({ jobs: answer.jobs })
+    assert.deepEqual(Object.fromEntries(searchParams), { branch: 'main', event: 'push', head_sha: 'abc' })
+    return answer.runs ? Response.json({ workflow_runs: answer.runs }) : new Response('', { status: 403 })
+  })
+  const refuses = async (next, ...lines) => {
+    answer = next
+    await assert.rejects(assertTested('abc'), { message: lines.join('\n') })
+  }
+  const reason = "GitHub's tests have not passed on abc, so nothing was built."
+  await refuses(failed, reason, 'drill: failure', 'run 7')
+  await refuses(running, reason, 'review: still running', 'run 7')
+  await refuses({ runs: [] }, reason, 'They have not started.')
+  await refuses({}, 'GitHub answered 403 when asked about its tests.')
+  answer = passed
+  await assertTested('abc')
+})
+
+test('the laptop sends only a tested build, and prints the install command even if it cannot delete its files yet', options, t => {
   const dir = makeTemp('deploy')
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8 }))
   const checkout = join(dir, 'checkout')
-  for (const name of ['clean.mjs', 'deploy.mjs', 'deploy.ps1', 'temp.mjs']) {
+  for (const name of ['clean.mjs', 'deploy.mjs', 'deploy.ps1', 'github.mjs', 'temp.mjs']) {
     write(checkout, { [`scripts/${name}`]: readFileSync(join('scripts', name)) })
   }
   // Made-up npm and Tailscale. Tailscale is Node, which runs the file its first argument names.
@@ -334,10 +364,25 @@ test('the laptop prints the install command even if it cannot delete its files y
   git('commit', '--quiet', '--message=made-up')
   git('remote', 'add', 'origin', checkout)
 
+  const github = join(dir, 'github.mjs')
+  const answer = ({ runs, jobs }) => writeFileSync(github, `globalThis.fetch = async address =>
+    Response.json(address.endsWith('/jobs') ? ${JSON.stringify({ jobs })} : ${JSON.stringify({ workflow_runs: runs })})`)
   // Windows may spell it Path or PATH, and only one of the two would count.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^path$/i.test(key)))
-  Object.assign(env, { PATH: `${dir};${process.env.PATH}`, TEMP: dir, TMP: dir, npm_execpath: join(dir, 'npm.cjs') })
-  const { status, stdout, stderr } = spawnSync(process.execPath, ['scripts/deploy.mjs', 'other-pc'], { cwd: checkout, env, encoding: 'utf8' })
+  Object.assign(env, { PATH: `${dir};${process.env.PATH}`, TEMP: dir, TMP: dir, npm_execpath: join(dir, 'npm.cjs'), NODE_OPTIONS: `--import=${pathToFileURL(github)}` })
+  const deploy = () => spawnSync(process.execPath, ['scripts/deploy.mjs', 'other-pc'], { cwd: checkout, env, encoding: 'utf8' })
+
+  for (const [result, reason] of [[failed, /drill: failure/], [running, /review: still running/]]) {
+    answer(result)
+    const { status, stdout, stderr } = deploy()
+    assert.equal(status, 1)
+    assert.match(stderr, reason)
+    assert.doesNotMatch(stdout, /Building|WARNING/)
+    assert.ok(!existsSync(join(dir, 'holder')))
+  }
+
+  answer(passed)
+  const { status, stdout, stderr } = deploy()
   process.kill(Number(readFileSync(join(dir, 'holder'), 'utf8')))
   assert.equal(status, 0, stderr)
   assert.match(stderr, /Could not delete .*test-deploy yet/)

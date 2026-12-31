@@ -1,13 +1,13 @@
 ---
 name: verify-afterthought
-description: Explore the packaged Afterthought chess drill interactively with Playwright or verify the Windows x64 Electron window, offline isolation, source inventory and ZIP.
+description: Explore the packaged Afterthought chess drill interactively with Playwright or verify its Windows window with the real Stockfish.
 ---
 
 # Verify Afterthought
 
-On a Mac, run `npm test`. It covers the development app. Packaging needs Windows, so rely on GitHub's checks for the extracted app and say that you did.
+GitHub runs the full tests on Windows. Locally, run only `npm run check` and the tests you are writing or fixing: `npm run build`, then `node --test --test-name-pattern "<name>" <file>`.
 
-On Windows, launch from a copy. Then choose **Drive** for a playtest or **Scripted checks** for regression evidence.
+On Windows, launch from a copy. Then choose **Drive** for a playtest or **Scripted checks** for the real Stockfish.
 
 ## Launch
 
@@ -62,7 +62,7 @@ If something looks wrong, use `look`, then `reopen`. Check each feature in the [
 
 ## Scripted checks
 
-Run once without `AFTERTHOUGHT_VERIFY_ENGINE`. Then run again with it in a fresh copy.
+Run these only with `AFTERTHOUGHT_VERIFY_ENGINE` set, because GitHub has no Stockfish.
 
 ```powershell
 $env:AFTERTHOUGHT_SCREENSHOT = Join-Path $proof 'window.png'
@@ -70,7 +70,7 @@ npm.cmd run verify
 if ($LASTEXITCODE) { throw 'Verification failed' }
 ```
 
-The full window tests run on the extracted app. The development app gets them only with the engine or through `npm.cmd test`, and it always skips the practice scan.
+The window tests run on the development app and the extracted app. The development app skips the practice scan.
 
 Open every `window-*.png` in the proof folder. Check for clipped or overlapping text and a cropped board or evaluation bar. Promotion buttons overlay the practice board and sit above it in Analysis. Check square and piece visibility in forced colors.
 

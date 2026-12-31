@@ -34,7 +34,7 @@
     "package": "npm run build && node scripts/package.mjs",
     "deploy": "node scripts/deploy.mjs",
     "verify:zip": "node scripts/package.mjs --verify",
-    "verify": "node scripts/test.mjs --packaging && node scripts/package.mjs && npm run verify:zip -- --packaging"
+    "verify": "node scripts/test.mjs && node scripts/package.mjs && npm run verify:zip"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
