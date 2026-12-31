@@ -37,6 +37,7 @@
     "verify": "node scripts/test.mjs && node scripts/package.mjs && npm run verify:zip"
   },
   "devDependencies": {
+    "@eslint/css": "2.0.1",
     "@eslint/js": "10.0.1",
     "@types/node": "24.19.5",
     "chess.js": "1.4.0",

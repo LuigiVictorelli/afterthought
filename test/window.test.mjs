@@ -3113,6 +3113,74 @@ async function checkForcedButton({ app, page }, selector, state) {
   await page.emulateMedia({ forcedColors: null, colorScheme: null })
 }
 
+playthrough('review', 'forced colors show what is selected, the date chart, the scale and the board themes', { timeout: 60000 }, async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-selected-'))
+  seedCheckedLibrary(profile)
+  const app = await launch(t, profile)
+  const { page, window, close } = app
+  await resize(window, page, [1366, 768])
+  await page.locator('#filters').waitFor()
+  await page.locator('#presets button').first().click()
+  await checkForcedPairs(app, 'choose', [
+    ['#presets [aria-pressed=true]', '#presets [aria-pressed=false]'],
+    ['#library', '.stages .step:last-child'],
+    ['#hist .selected[style*="100%"]', '#hist'],
+    ['#from', '#chart', { x: 0.2, y: 0.5 }, { x: 0, y: 0 }],
+    ['.swatch', '.swatch', { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.25 }]
+  ])
+  await page.locator('#clockButton').click()
+  await checkForcedPairs(app, 'clock', [['#times [aria-pressed=true]', '#times [aria-pressed=false]']])
+  await page.keyboard.press('Escape')
+  await page.locator('#openImports').click()
+  await checkForcedPairs(app, 'imports', [['#sources .option:has(:checked)', '#sources .option:not(:has(:checked))']])
+  await close()
+
+  const { page: review, close: closeReview, ...recorded } = await openRecordedGame(t, recordedGames[0])
+  await review.locator('#rows button').first().click()
+  await review.locator('#play').click()
+  await checkForcedPairs({ ...recorded, page: review }, 'line', [
+    ['#rows [aria-pressed=true]', '#rows [aria-pressed=false]'],
+    ['#line [aria-current=true]', '#line [aria-current=false]']
+  ])
+  await closeReview()
+
+  const sample = await launch(t, await mkdtemp(join(profiles, 'afterthought-scale-')))
+  await resize(sample.window, sample.page, [1366, 768])
+  await sample.page.locator('#sample').click()
+  await sample.page.locator('#start').click()
+  await sample.page.locator('#ring').waitFor()
+  await board(sample, 'b').tap('f6', 'e4')
+  await sample.page.locator('#calculate').waitFor()
+  await board(sample, 'b').tap('c5', 'c4')
+  await sample.page.locator('#scale button').nth(2).click()
+  const dot = await sample.page.locator('#scale button').first().evaluate(el => 15.5 / el.offsetHeight)
+  await checkForcedPairs(sample, 'scale', [
+    ['#scale .past', '#scale .past', { x: 0.5, y: dot }, { x: 0.5, y: 0 }],
+    ['#scale button:last-child', '#scale .past', { x: 0.5, y: dot }]
+  ])
+  await sample.close()
+})
+
+// Compares one point in each element, given as a share of its size. The default point is beside its text.
+async function checkForcedPairs({ app, page }, screen, pairs) {
+  const place = async (selector, { x, y } = { x: 0.04, y: 0.5 }) => {
+    const box = await page.locator(selector).first().boundingBox()
+    return [box.x + x * box.width, box.y + y * box.height].map(Math.floor)
+  }
+  const points = []
+  for (const [shown, other, at, otherAt = at] of pairs) points.push(await place(shown, at), await place(other, otherAt))
+  await page.mouse.move(0, 0)
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme })
+    await shot(page, `forced-${colorScheme}-${screen}`)
+    const pixels = await samplePixels(app, await page.screenshot({ animations: 'disabled' }), points)
+    for (const [i, [shown, other]] of pairs.entries()) {
+      assert.ok(contrast(pixels[2 * i], pixels[2 * i + 1]) >= 1.5, `${shown} differs from ${other} in the ${colorScheme} palette`)
+    }
+  }
+  await page.emulateMedia({ forcedColors: null, colorScheme: null })
+}
+
 playthrough('review', 'every board shows its squares and pieces in forced colors', { timeout: 60000 }, async t => {
   const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-forced-')))
   const { page, window, close } = app
