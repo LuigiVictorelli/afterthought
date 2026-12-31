@@ -176,9 +176,9 @@ header {
 }
 
 /* What does not fit here moves whole to a second line, which stays hidden. */
+.lead,
 .title,
 .tagline,
-#completed,
 #drawingHelp {
   display: flex;
   flex-wrap: wrap;
@@ -186,6 +186,22 @@ header {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+}
+
+/* The daily count moves down first. The name and the status then have this row to themselves. */
+.lead {
+  flex: 1;
+  align-items: center;
+  gap: inherit;
+  height: 32px;
+}
+
+.lead > div {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  min-width: 0;
 }
 
 /* The name asks for its own width only, and the tagline shows if enough is left over. */
@@ -198,15 +214,10 @@ header {
 
 /* An empty first item lets even the first word move down. */
 .title::before,
-.tagline::before,
-#completed::before {
+.tagline::before {
   content: "";
   align-self: flex-start;
   height: 100%;
-}
-
-#completed::before {
-  margin-right: -13px;
 }
 
 h1 {
@@ -226,6 +237,7 @@ h1 {
 
 #offline {
   display: flex;
+  flex: none;
   white-space: nowrap;
   align-items: center;
   gap: 7px;
@@ -264,10 +276,7 @@ h1 {
   flex: 1;
 }
 
-/* The count gives way before the name does. */
 #completed {
-  flex-shrink: 1000000;
-  height: 1lh;
   color: #ccc;
   border-right: 1px solid #383838;
   padding-right: 14px;
@@ -1973,7 +1982,7 @@ body.focusMode {
   }
 
   .tagline,
-  :is(#openImports, #restart) .icon {
+  :is(#quickChoose, #openImports, #restart) .icon {
     display: none;
   }
 
@@ -2175,8 +2184,7 @@ body.focusMode {
 }
 
 @media (max-width: 700px) {
-  #completed,
-  :is(#quickChoose, .replay) .icon {
+  .replay .icon {
     display: none;
   }
 
@@ -2309,7 +2317,7 @@ body.focusMode {
   transition: opacity .22s, transform .26s, visibility .26s;
   overflow: hidden;
 }
-body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
+body:has(#panel.analyzing) #offline:not(.busy) { display: none; }
 #panel.analyzing { overflow: hidden; height: 100%; }
 #panel.analyzing #analysis { visibility: inherit; opacity: 1; transform: none; transition: opacity .22s .065s, transform .26s .065s; }
 #openAnalysis { border: 1px solid #645636; color: var(--gold); height: 40px; width: 100%; background: #302b20; margin: 1px 0 9px; font-weight: 600; }

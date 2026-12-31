@@ -227,7 +227,7 @@ function findSqueezed() {
     }
     if (lines.length) shown.add(parent)
     // Beside a clock the hint has two short lines on purpose.
-    const row = parent.closest('.brand, .step, header > *, figcaption, #drawingHelp:not(:has(~ #yourClock:not([hidden])))')
+    const row = parent.closest('.brand, .step, header > :not(.lead), .title, #offline, #completed, figcaption, #drawingHelp:not(:has(~ #yourClock:not([hidden])))')
     if (row) rows.set(row, [...rows.get(row) ?? [], ...lines])
   }
   for (const [row, lines] of rows) {
@@ -241,11 +241,18 @@ function findSqueezed() {
     const other = parts.slice(0, i).find(part => shown.has(document.querySelector(part)))
     if (other && !shown.has(document.querySelector(kept))) found.add(`${kept} is hidden while ${other} shows`)
   }
+  // Room that shows nothing is missing elsewhere in the row.
+  for (const el of document.querySelectorAll('#offline, #completed')) {
+    const [box, row] = [el, el.parentElement].map(el => el.getBoundingClientRect())
+    if (box.width && box.top < row.bottom && !shown.has(el)) found.add(`#${el.id} is hidden but keeps its room`)
+  }
   return [...found]
 }
 
 // Every size in the stylesheet grows with the window, so a layout is tightest where its range of widths begins.
 async function checkFits({ window, page }, screen) {
+  // "Asking Claude" is the longest status, and no answer has to be awaited for it here.
+  const statuses = { Offline: '', 'Asking Claude': 'busy' }
   await window.evaluate(window => window.setMinimumSize(300, 300))
   const starts = await page.evaluate(() => {
     const conditions = rules => [...rules].flatMap(rule => rule.media ? [rule.media.mediaText, ...conditions(rule.cssRules)] : [])
@@ -260,8 +267,14 @@ async function checkFits({ window, page }, screen) {
   for (const width of widths) {
     // Windows allows a content height of 521, which leaves the smallest board at any width.
     await resize(window, page, [width, 521])
-    const found = await page.evaluate(findSqueezed)
-    if (found.length) squeezed[`${screen} at ${width}`] = found
+    for (const [status, state] of Object.entries(statuses)) {
+      await page.locator('#offline').evaluate((el, [status, state]) => {
+        el.textContent = status
+        el.className = state
+      }, [status, state])
+      const found = await page.evaluate(findSqueezed)
+      if (found.length) squeezed[`${screen} at ${width}, ${status}`] = found
+    }
   }
   return squeezed
 }
@@ -3052,7 +3065,7 @@ playthrough('review', 'each move in Analysis, a line and an answer plays its own
 })
 
 async function checkHeader(page, name) {
-  const boxes = await page.locator('header').evaluate(header => [header, ...header.children].filter(el => el.checkVisibility()).map(el => {
+  const boxes = await page.locator('header').evaluate(header => [header, ...header.querySelectorAll(':scope > :not(.lead), .title, #offline, #completed')].filter(el => el.checkVisibility()).map(el => {
     const { left, width } = el.getBoundingClientRect()
     // A squeezed title keeps its narrow box while its text runs on.
     return { id: el.id || el.className, left, right: left + (el.matches('.title') ? Math.max(width, el.scrollWidth) : width) }
@@ -3164,11 +3177,6 @@ playthrough('review', 'every screen fits the narrowest window of each layout', {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const squeezed = {}
   async function check(screen) {
-    // The longest status, which no answer has to be awaited for.
-    await page.locator('#offline').evaluate(el => {
-      el.textContent = 'Asking Claude'
-      el.className = 'busy'
-    })
     Object.assign(squeezed, await checkFits(app, screen))
     await resize(window, page, [1366, 768])
   }
