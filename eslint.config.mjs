@@ -1,14 +1,23 @@
+import css from '@eslint/css'
 import js from '@eslint/js'
 import { defineConfig } from 'eslint/config'
 import ts from 'typescript-eslint'
+import forcedColors from './scripts/forced-colors.mjs'
 
 const names = list => Object.fromEntries(list.split(' ').map(name => [name, 'readonly']))
 
 export default defineConfig(
   { ignores: ['build/', 'dist/'] },
   { linterOptions: { reportUnusedDisableDirectives: 'error' } },
-  js.configs.recommended,
+  { files: ['**/*.{mjs,ts}'], ...js.configs.recommended },
   {
+    files: ['src/**/*.css'],
+    language: 'css/css',
+    plugins: { css, afterthought: { rules: { 'forced-colors': forcedColors } } },
+    rules: { 'afterthought/forced-colors': 'error' }
+  },
+  {
+    files: ['**/*.{mjs,ts}'],
     // Type-aware rules read the same settings as `npm run typecheck`.
     languageOptions: { parser: ts.parser, parserOptions: { project: ['tsconfig.json', 'tsconfig.lint.json'] } },
     plugins: { '@typescript-eslint': ts.plugin },
