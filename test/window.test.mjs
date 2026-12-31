@@ -2463,6 +2463,40 @@ playthrough('review', 'Compare keeps improving at one shared depth without movin
   await close()
 })
 
+playthrough('review', 'a long line keeps its scores, its moves and Claude’s answer', { timeout: 60000 }, async t => {
+  const sans = madeUpGame(53, 1)
+  const app = await openRecordedGame(t, { name: 'long', side: 'w', ply: 3, control: '600', start: '10:00', clock: () => '', sans: sans.slice(0, 4) })
+  const { page, close } = app
+  const { stopped } = await installFakeStockfish(app.app)
+  await app.app.evaluate(({ ipcMain }, line) => {
+    ipcMain.removeHandler('coach')
+    ipcMain.handle('coach', (event, { kind }) => kind !== 'ask' ? { kind: 'connected' }
+      : { kind: 'answer', answer: 'Develop first.', ply: 4, lines: [line] })
+  }, sans.slice(4, -1))
+  const click = id => page.locator('#' + id).click()
+  await app.game()
+  await click('askTab')
+  await click('connect')
+  await click('applySettings')
+  await page.locator('#message').fill('And then?')
+  await page.locator('#message').press('Enter')
+  await page.locator('.replayAnswer').waitFor()
+  await page.keyboard.press('End')
+  const chess = new Chess()
+  for (const san of sans.slice(0, -1)) chess.move(san)
+  assert.deepEqual((await app.shown()).pieces, piecesIn(chess.fen()))
+  await checkScores(page, chess.fen())
+  const { from, to } = chess.move(sans.at(-1))
+  await board({ page }, 'w').tap(from, to)
+  await page.waitForFunction(count => document.querySelectorAll('#triedMoves button').length === count, 49, { timeout: 5000 })
+  assert.deepEqual((await app.shown()).pieces, piecesIn(chess.fen()))
+  await checkScores(page, chess.fen())
+  await shot(page, 'long-line')
+  await page.locator('#library').click()
+  await stopped()
+  await close()
+})
+
 playthrough('review', 'an answer waits while the player holds a promotion', { timeout: 60000 }, async t => {
   const sans = 'a4 b5 axb5 a6 bxa6 Bb7 axb7 Nc6 bxa8=N Nf6 Nc3 e5 Nf3 d5'.split(' ')
   const app = await openRecordedGame(t, { name: 'promotion', side: 'w', ply: 7, control: '600', start: '10:00', clock: () => '', sans })

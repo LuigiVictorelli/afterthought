@@ -1,7 +1,7 @@
 import type { Chess } from 'chess.js'
 import { claude } from './claude'
 import { verifiedDepth, withEngine } from './engine'
-import { isDrawn, locate, maxPlies, play, replay, type Place } from './position'
+import { isDrawn, locate, play, replay, type Place } from './position'
 import { whiteScore, type reviewLines, type reviewRows } from './review'
 import type { GameRecord } from './practice'
 
@@ -15,12 +15,13 @@ export type Reply =
 const models = new Map([['Opus', 'claude-opus-5-6'], ['Sonnet', 'claude-sonnet-5-6'], ['Haiku', 'claude-haiku-5-5']])
 const efforts = ['Low', 'Medium', 'High', 'XHigh', 'Max']
 
-async function evaluate(engine: string, games: (Chess | null | 'tooLong')[], signal: AbortSignal) {
+const farFromHome = 48
+
+async function evaluate(engine: string, games: (Chess | null)[], signal: AbortSignal) {
   const live: { game: Chess; index: number }[] = []
-  const results: ({ tooLong: true; maxPlies: number } | { illegal: true } | { fen: string; score: string; reply: string[] })[] = []
+  const results: ({ illegal: true } | { fen: string; score: string; reply: string[] })[] = []
   for (const [index, game] of games.entries()) {
-    if (game === 'tooLong') results[index] = { tooLong: true, maxPlies }
-    else if (!game) results[index] = { illegal: true }
+    if (!game) results[index] = { illegal: true }
     // These boards start at the question's position, so repetitions with earlier moves are missed (#69).
     else if (game.isCheckmate() || isDrawn(game, [])) {
       results[index] = { fen: game.fen(), score: game.isCheckmate() ? 'Checkmate' : 'Draw', reply: [] }
@@ -46,13 +47,13 @@ function answer(root: string, text: string) {
   return { answer: prose, lines: lines.map(line => play(root, line.trim().split(/\s+/)).history()) }
 }
 
-// A question starts at the practice position when the board follows from it, otherwise at the real game's position.
+// A question starts at the practice position when the board follows closely from it, otherwise at the real game's position.
 // Nothing can be played after the end of the game, so a question there starts one move earlier.
 function startOf({ root, record }: Review, { ply, path, base, over }: Place) {
   const home = record?.ply ?? 0
   const steps = record?.steps ?? []
   const onward = [...steps.slice(home, ply).map(({ san }) => san), ...path]
-  if (ply >= home && onward.length <= maxPlies) return { ply: home, root, path: onward }
+  if (ply >= home && onward.length <= farFromHome) return { ply: home, root, path: onward }
   return over && !path.length ? { ply: ply - 1, root: steps[ply - 2]!.fen, path: onward.slice(-1) } : { ply, root: base, path }
 }
 
@@ -96,7 +97,6 @@ export function createCoach(engine: string, linesAt: (place: Place) => Lines | u
       function check(lines: string[]) {
         const games = lines.map(sequence => {
           const moves = sequence === 'ROOT' ? [] : sequence.split(/\s+/)
-          if (moves.length > maxPlies) return 'tooLong'
           try { return play(root, moves) }
           catch { return null }
         })

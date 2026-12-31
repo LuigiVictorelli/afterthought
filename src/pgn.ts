@@ -448,24 +448,34 @@ export function fingerprint({ white, black, date, result, moves }: Pick<Game, 'w
   return createHash('sha256').update(JSON.stringify([normalName(white), normalName(black), date, result, moves])).digest('hex')
 }
 
+// Only the player's side has to be clear. A provider gives everyone's current name, but the PGN keeps the names from
+// when the game was played, so those are the ones to save.
 function identify({ player, accounts }: Claims, names: Names) {
-  const evidence = (color: keyof Names) => {
-    const tags = names[color]
-    const knownTags = tags.every(tag => tag === '?') ? [] : tags
-    return [...accounts?.[color] ?? [], ...knownTags]
-  }
-  const white = evidence('white')
-  const black = evidence('black')
-  if ([white, black].some(side => new Set(side.map(normalName)).size > 1)) return 'playerConflict'
   const requested = normalName(player)
-  const mine = (side: string[]) => side.length > 0 && side.every(name =>
-    (!accounts || accountPattern.test(name)) && normalName(name) === requested)
-  const asWhite = mine(white)
-  const asBlack = mine(black)
-  if (!asWhite && !asBlack) return 'noPlayer'
-  if (asWhite && asBlack && accounts) return 'playerConflict'
-  const sides = asWhite && asBlack ? userSides.both : asWhite ? userSides.white : userSides.black
-  return { white: white[0] ?? '?', black: black[0] ?? '?', sides }
+  const isPlayer = (name: string) => (!accounts || accountPattern.test(name)) && normalName(name) === requested
+  function read(color: keyof Names) {
+    const current = accounts?.[color] ?? []
+    const played = names[color].every(tag => tag === '?') ? [] : names[color]
+    const all = [...current, ...played]
+    const then = played.find(tag => tag !== '?')
+    const same = new Set(all.map(normalName)).size === 1
+    return {
+      current, played, linked: same && current.length > 0 && played.length > 0,
+      some: all.some(isPlayer), every: all.length > 0 && all.every(isPlayer),
+      name: (same ? all[0] : then ?? all[0]) ?? '?'
+    }
+  }
+  const white = read('white')
+  const black = read('black')
+  if (!white.some && !black.some) return 'noPlayer'
+  const saved = { white: white.name, black: black.name }
+  if (white.some && black.some) return white.every && black.every && !accounts ? { ...saved, sides: userSides.both } : 'playerConflict'
+  const [mine, other] = white.some ? [white, black] : [black, white]
+  // The player may have changed their own name too. The opponent's name then shows that both sources mean the same sides.
+  const renamed = mine.current.length > 0 && mine.current.every(isPlayer)
+    && mine.played.length === 1 && mine.played.every(name => accountPattern.test(name)) && other.linked
+  if (!mine.every && !renamed) return 'playerConflict'
+  return { ...saved, sides: white.some ? userSides.white : userSides.black }
 }
 
 export function readGame(pgn: string, claims: Claims, lines = new MainlineCache()): Game | Skip {

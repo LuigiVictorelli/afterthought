@@ -880,7 +880,7 @@ test('a placeholder name gives way to the real name in a later copy', async t =>
   assert.deepEqual([players(dir), reasons(run.skipped)], [[['Ada', 'Bo', 2]], { duplicate: 6 }])
 })
 
-test('provider games are saved only when every source agrees on the requested player', async t => {
+test('provider games are saved only when the requested player’s side is clear', async t => {
   const swapped = { White: 'Bo', Black: 'Ada' }
   const bare = { White: null, Black: '?' }
   const cases = [
@@ -890,7 +890,7 @@ test('provider games are saved only when every source agrees on the requested pl
     [[], swapped, ['Bo', 'Ada', 2]],
     [[undefined, 'Bo'], {}, ['Ada', 'Bo', 1]],
     [['Ada', 'Bo'], swapped, 'playerConflict'],
-    [['Ada', 'Bo'], { Black: 'Cy' }, 'playerConflict'],
+    [['Ada', 'Bo'], { Black: 'Cy' }, ['Ada', 'Cy', 1]],
     [[], { White: 'Ada"]\n[White "?' }, 'playerConflict'],
     [[], { White: 'Bo', Black: '?"]\n[Black "Ada' }, 'playerConflict'],
     [['Bo'], {}, 'playerConflict'],
