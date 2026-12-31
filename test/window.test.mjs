@@ -3129,6 +3129,9 @@ playthrough('review', 'forced colors show what is selected, the date chart, the 
     ['#from', '#chart', { x: 0.2, y: 0.5 }, { x: 0, y: 0 }],
     ['.swatch', '.swatch', { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.25 }]
   ])
+  await checkForcedHover(app, ['#presets [aria-pressed=true]', '#library'])
+  await checkForcedFocus(app, '#presets [aria-pressed=true]')
+  await checkForcedFocus(app, '#from')
   await page.locator('#clockButton').click()
   await checkForcedPairs(app, 'clock', [['#times [aria-pressed=true]', '#times [aria-pressed=false]']])
   await page.keyboard.press('Escape')
@@ -3139,10 +3142,24 @@ playthrough('review', 'forced colors show what is selected, the date chart, the 
   const { page: review, close: closeReview, ...recorded } = await openRecordedGame(t, recordedGames[0])
   await review.locator('#rows button').first().click()
   await review.locator('#play').click()
-  await checkForcedPairs({ ...recorded, page: review }, 'line', [
+  const line = { ...recorded, page: review }
+  await checkForcedPairs(line, 'line', [
     ['#rows [aria-pressed=true]', '#rows [aria-pressed=false]'],
     ['#line [aria-current=true]', '#line [aria-current=false]']
   ])
+  await checkForcedHover(line, ['#rows [aria-pressed=true]', '#line [aria-current=true]', '.step[aria-current]'])
+  await checkForcedFocus(line, '#rows [aria-pressed=true]')
+  await recorded.game()
+  await review.locator('#analysis').waitFor()
+  await checkForcedHover(line, ['#moves [aria-current=true]'])
+  await checkForcedFocus(line, '#moves [aria-current=true]', 1, 5)
+  await review.emulateMedia({ forcedColors: 'active', colorScheme: 'dark' })
+  const textColor = () => review.locator('#moves [aria-current=true]').evaluate(el => getComputedStyle(el).color)
+  const color = await textColor()
+  await review.keyboard.press('Home')
+  await review.locator('#gameMoves > tr:first-child [aria-current=true]').waitFor()
+  await shot(review, 'forced-dark-start-row')
+  await review.waitForFunction(color => getComputedStyle(document.querySelector('#moves [aria-current=true]')).color === color, color)
   await closeReview()
 
   const sample = await launch(t, await mkdtemp(join(profiles, 'afterthought-scale-')))
@@ -3162,6 +3179,38 @@ playthrough('review', 'forced colors show what is selected, the date chart, the 
   ])
   await sample.close()
 })
+
+// A hover rule can put its own color under the system's text, so nothing in the element may change.
+async function checkForcedHover({ page }, selectors) {
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme })
+    for (const selector of selectors) {
+      const item = page.locator(selector).first()
+      const capture = () => item.screenshot({ animations: 'disabled' })
+      await page.mouse.move(0, 0)
+      const before = await capture()
+      await item.hover()
+      assert.ok(before.equals(await capture()), `${selector} keeps its highlight under the pointer in the ${colorScheme} palette`)
+    }
+  }
+  await page.mouse.move(0, 0)
+  await page.emulateMedia({ forcedColors: null, colorScheme: null })
+}
+
+// The ring is 2 pixels wide. `ring` and `beside` are distances down from the element's top edge.
+async function checkForcedFocus({ app, page }, selector, ring = -4, beside = -2) {
+  await page.keyboard.press('Tab')
+  const item = page.locator(selector).first()
+  await item.focus()
+  const box = await item.boundingBox()
+  const points = [ring, beside].map(down => [Math.floor(box.x + box.width / 2), Math.round(box.y) + down])
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme })
+    const pixels = await samplePixels(app, await page.screenshot({ animations: 'disabled' }), points)
+    assert.ok(contrast(...pixels) >= 3, `The focus ring of ${selector} stands out in the ${colorScheme} palette`)
+  }
+  await page.emulateMedia({ forcedColors: null, colorScheme: null })
+}
 
 // Compares one point in each element, given as a share of its size. The default point is beside its text.
 async function checkForcedPairs({ app, page }, screen, pairs) {

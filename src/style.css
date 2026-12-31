@@ -2576,7 +2576,18 @@ body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
   .step[aria-current],
   .replay[aria-pressed=true],
   .effortOptions input:checked + span,
-  :is(#line, #moves) [aria-current=true] { forced-color-adjust: none; color: HighlightText; background: Highlight; }
+  :is(#line, #moves) [aria-current=true] {
+    forced-color-adjust: none;
+    /* The hover rules are more specific, and their own colors would show here. */
+    color: HighlightText !important;
+    background: Highlight !important;
+  }
+  /* These would keep the gold ring where the colors above are kept. The promotion menu has its own dark background. */
+  :focus-visible:not(#promotion *),
+  :is(.option, .model):has(:focus-visible),
+  .effortOptions input:focus-visible + span,
+  #scale button:hover::before { outline-color: Highlight !important; }
+  #moves [aria-current=true]:focus-visible { outline-color: HighlightText !important; }
   .replay[aria-pressed=true] :is(b, .score, .icon, small),
   #moves [aria-current=true] :is(small, .icon) { color: HighlightText; }
   .step[aria-current]::after { background: HighlightText; }
