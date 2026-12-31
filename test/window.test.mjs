@@ -1867,7 +1867,7 @@ function readRecorded(pgn, start) {
 }
 const piecesIn = fen => new Chess(fen).board().flat().filter(Boolean).map(({ square, color, type }) => square + color + type).sort()
 
-function seedRecordedGame(profile, { side, plies, ply, control, start, gap, clock, sans = madeUpGame(plies, ply), result = '1/2-1/2' }) {
+function seedRecordedGame(profile, { side, plies, ply, control, start, gap, clock, sans = madeUpGame(plies, ply), result = '1/2-1/2', top }) {
   const text = sans.map((san, i) => (i % 2 ? '' : i / 2 + 1 + '. ') + san + (i === gap ? '' : clock(i))
     + (i === ply ? ` (${i % 2 ? i / 2 + .5 + '...' : i / 2 + 1 + '.'} ${san} {[%clk 0:00:01]})` : '')).join(' ')
   const pgn = drawnGame(side, 'https://www.chess.com/game/live/7', '2026.06.10', control, text).replaceAll('1/2-1/2', result)
@@ -1881,7 +1881,7 @@ function seedRecordedGame(profile, { side, plies, ply, control, start, gap, cloc
     const lines = new Chess(fen).moves({ verbose: true }).filter(move => !move.promotion).map(({ lan, after }) =>
       ({ uci: lan, line: [lan, ...new Chess(after).moves({ verbose: true }).slice(0, 1).map(move => move.lan)] }))
     const played = positions[ply].from + positions[ply].to
-    const [best, other] = lines.filter(({ uci }) => uci !== played)
+    const [best, other] = lines.filter(({ uci }) => uci !== played).sort((a, b) => (b.uci === top) - (a.uci === top))
     const option = uci => ({ uci, san: '', chance: 0 })
     practice.checkpoint(game, ply, fen, {
       gameId: game.id, ply, side, fen, verdict: 'mistake', loss: 40,
@@ -2723,6 +2723,20 @@ playthrough('review', 'a draw by repetition stays with the moves that made it', 
   assert.equal(await page.locator('#evaluation').evaluate(el => getComputedStyle(el, '::before').transitionDuration), '0s')
   await page.locator('#library').click()
   await page.locator('#sample').click()
+  await stopped()
+  await close()
+})
+
+playthrough('review', 'a suggested line that repeats the real game says it is a draw', { timeout: 60000 }, async t => {
+  const sans = 'Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1 e5 e4'.split(' ')
+  const app = await openRecordedGame(t, { name: 'suggested', side: 'b', ply: 8, control: '600', start: '10:00', clock: () => '', sans, top: 'f6g8' })
+  const { page, close } = app
+  const { stopped } = await installFakeStockfish(app.app)
+  await page.locator('#rows button').nth(3).click()
+  await page.locator('#line button').first().click()
+  await checkBar(page, '½')
+  assert.equal(await page.locator('#turn').innerText(), 'Draw')
+  await page.locator('#library').click()
   await stopped()
   await close()
 })

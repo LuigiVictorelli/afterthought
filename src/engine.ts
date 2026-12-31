@@ -9,7 +9,8 @@ import type { Score } from './practice'
 const stockfish19 = '45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0'
 
 export type Line = Score & { uci: string; pv: string[] }
-type Root = { fen: string; depth: number; history?: string }
+// `history` holds every move from the start of the game, or nothing when the game is unknown. Stockfish needs it to see repetitions.
+type Root = { fen: string; depth: number; history: string }
 type Query = Root & { count: number; only?: string[]; signal?: AbortSignal; onDepth?: (depth: number, lines: Line[]) => void }
 export type Search = (query: Query) => Promise<Line[]>
 export type Engine = { search: Search; quit(): Promise<unknown> }

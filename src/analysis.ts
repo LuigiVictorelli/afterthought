@@ -5,22 +5,22 @@ import { cancelWork, connectChat, escapeChat, focusChat, openChat, resetChat, sh
 import type { Move } from './drill'
 import { addressOf, keyOf } from './evaluation'
 import { openedLine, pausePlayer, plyTime, redrawPly, showLine, type Draw, type Drop } from './player'
-import { isDrawn } from './position'
-import type { Clocks, MoveTime } from './practice'
+import { locate } from './position'
+import type { GameRecord, MoveTime } from './practice'
 import { playMove } from './sound'
 import { $, find, icon, moveNumber, select, type Timer } from './ui'
 
 type Tab = 'moves' | 'chat'
 type Board = { attempt: () => Attempt | null; settle: () => void; setMoves: (moves: Move[]) => void; draw: Draw }
 type Screen = { opener: HTMLElement; kept: () => void; playing: boolean; scroll: number }
-type Game = { start: string; home: number; steps: Move[]; clocks: Clocks[]; drawn: boolean }
+type Game = { start: string; home: number; steps: Move[]; record: GameRecord | undefined }
 
 const answerDelay = 720
 const drawingHelp = $('drawingHelp').textContent
 
 let board: Board
 let screen: Screen | null = null
-const noGame: Game = { start: DEFAULT_POSITION, home: 0, steps: [], clocks: [], drawn: false }
+const noGame: Game = { start: DEFAULT_POSITION, home: 0, steps: [], record: undefined }
 let game = noGame
 // The board walks along one sequence: the game up to `base`, then the tried moves, or the whole game without any.
 let base = 0
@@ -56,11 +56,6 @@ function setLine(ply: number, path: string[], name = '') {
   author = name
   showTried()
 }
-// The game can go on after a repetition that nobody claimed. A tried line cannot.
-function drawn(chess: Chess) {
-  const counts = inLine() || game.drawn && cursor === game.steps.length
-  return counts && isDrawn(chess, [game.start, ...sequence().slice(0, cursor).map(({ fen }) => fen)])
-}
 
 // Everything the player does on the board or in the chat comes through here.
 function stop() {
@@ -74,11 +69,11 @@ function moveTo(next: number, animated: boolean, dropped?: Drop) {
   cursor = next
   const at = standing()
   const chess = new Chess(fenAt(cursor))
-  const over = drawn(chess)
+  const { ended } = locate({ root: game.start, record: game.record }, at)
   board.settle()
-  board.setMoves(over ? [] : chess.moves({ verbose: true }).map(({ lan, san, after }) => ({ uci: lan, san, fen: after })))
+  board.setMoves(ended ? [] : chess.moves({ verbose: true }).map(({ lan, san, after }) => ({ uci: lan, san, fen: after })))
   board.draw(steps[cursor - 1] ?? { fen: game.start }, moveNumber(game.start, cursor - 1),
-    { animated, dropped, at, drawn: over, clocks: inLine() ? undefined : game.clocks[cursor] })
+    { animated, dropped, at, clocks: inLine() ? undefined : game.record?.clocks[cursor] })
   if (animated && passed) playMove(passed)
   if (cursor === until) stop()
   refresh()
@@ -232,8 +227,7 @@ function open(opener: HTMLElement, { sans, ply, name }: { sans: string[]; ply: n
   if (game === noGame) {
     const { record, root } = attempt
     game = {
-      start: record ? DEFAULT_POSITION : root, home: record?.ply ?? 0, steps: record?.steps ?? [],
-      clocks: record?.clocks ?? [], drawn: record?.drawn ?? false
+      start: record ? DEFAULT_POSITION : root, home: record?.ply ?? 0, steps: record?.steps ?? [], record
     }
     showGame(attempt)
   }

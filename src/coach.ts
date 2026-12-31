@@ -1,7 +1,6 @@
-import type { Chess } from 'chess.js'
 import { claude } from './claude'
 import { verifiedDepth, withEngine } from './engine'
-import { isDrawn, locate, play, replay, type Place } from './position'
+import { locate, replay, type Place } from './position'
 import { whiteScore, type reviewLines, type reviewRows } from './review'
 import type { GameRecord } from './practice'
 
@@ -17,34 +16,31 @@ const efforts = ['Low', 'Medium', 'High', 'XHigh', 'Max']
 
 const farFromHome = 48
 
-async function evaluate(engine: string, games: (Chess | null)[], signal: AbortSignal) {
-  const live: { game: Chess; index: number }[] = []
+async function evaluate(engine: string, places: (Place | null)[], signal: AbortSignal) {
+  const live: { place: Place; index: number }[] = []
   const results: ({ illegal: true } | { fen: string; score: string; reply: string[] })[] = []
-  for (const [index, game] of games.entries()) {
-    if (!game) results[index] = { illegal: true }
-    // These boards start at the question's position, so repetitions with earlier moves are missed (#69).
-    else if (game.isCheckmate() || isDrawn(game, [])) {
-      results[index] = { fen: game.fen(), score: game.isCheckmate() ? 'Checkmate' : 'Draw', reply: [] }
-    } else live.push({ game, index })
+  for (const [index, place] of places.entries()) {
+    if (!place) results[index] = { illegal: true }
+    else if (place.over) results[index] = { fen: place.fen, score: place.over, reply: [] }
+    else live.push({ place, index })
   }
   if (live.length) await withEngine(engine, signal, async search => {
-    for (const { game, index } of live) {
-      const fen = game.fen()
-      const [best] = await search({ fen, depth: verifiedDepth, count: 1 })
+    for (const { place: { fen, history, side }, index } of live) {
+      const [best] = await search({ fen, history, depth: verifiedDepth, count: 1 })
       if (!best) throw Error('engine')
-      results[index] = { fen, score: whiteScore(best, game.turn()), reply: replay(fen, best.pv.slice(0, 7)).map(m => m.san) }
+      results[index] = { fen, score: whiteScore(best, side), reply: replay(fen, best.pv.slice(0, 7)).map(m => m.san) }
     }
   }).catch(() => { throw Error('engine') })
   return results
 }
 
-function answer(root: string, text: string) {
+function answer(text: string, playable: (path: string[]) => string[]) {
   const [, prose, show] = /^ANSWER:?\s+([\s\S]+?)\s*\nSHOW:?\s+([^\n]+)$/.exec(text) ?? []
   const lines = show?.split('|')
   if (!prose || prose.length > 1800 || !lines || lines.length > 2
     || /^(?:PLAY|ANSWER|SHOW)\b/m.test(prose) || /\d/.test(prose.replace(/(?:[KQRBN][1-8]x?)?[a-h][1-8]\b/g, ''))
     || /[a-h][1-8][+#]?\s+(?:[KQRBN][a-h1-8]?x?|[a-h]x)?[a-h][1-8]\b/.test(prose)) throw Error('invalid')
-  return { answer: prose, lines: lines.map(line => play(root, line.trim().split(/\s+/)).history()) }
+  return { answer: prose, lines: lines.map(line => playable(line.trim().split(/\s+/))) }
 }
 
 // A question starts at the practice position when the board follows closely from it, otherwise at the real game's position.
@@ -84,8 +80,16 @@ export function createCoach(engine: string, linesAt: (place: Place) => Lines | u
       const model = typeof request.model === 'string' && models.get(request.model)
       if (!model || typeof effort !== 'string' || !efforts.includes(effort)
         || typeof question !== 'string' || !question.trim() || question.length > 800) throw Error('invalid')
-      const place = locate(review, request)
+      const { record } = review
+      const game = { root: review.root, record }
+      const place = locate(game, request)
       const { ply, root, path } = startOf(review, place)
+      const follow = (path: string[]) => locate(game, { ply, path })
+      // Claude's line as far as it can be played.
+      function playable(line: string[]) {
+        const end = follow(line)
+        return [...(record?.steps ?? []).slice(ply, end.ply).map(({ san }) => san), ...end.path]
+      }
       const stockfish = linesAt(place) ?? (place.home ? { depth: review.depth, lines: review.lines } : undefined)
       const prompt = JSON.stringify({
         root, playerSide: review.root.split(' ')[1] === 'w' ? 'White' : 'Black',
@@ -95,16 +99,16 @@ export function createCoach(engine: string, linesAt: (place: Place) => Lines | u
         path, displayed: place.fen, stockfish, question
       }).replaceAll('@', '\\u0040')
       function check(lines: string[]) {
-        const games = lines.map(sequence => {
+        const places = lines.map(sequence => {
           const moves = sequence === 'ROOT' ? [] : sequence.split(/\s+/)
-          try { return play(root, moves) }
+          try { return follow(moves) }
           catch { return null }
         })
-        return evaluate(engine, games, signal)
+        return evaluate(engine, places, signal)
       }
       const result = await claude(signal, { model, effort: effort.toLowerCase(), prompt, check })
       signal.throwIfAborted()
-      const reply = answer(root, result)
+      const reply = answer(result, playable)
       history.push({ root, question, path, ...reply })
       return { kind: 'answer', ply, ...reply }
     } catch (error) {

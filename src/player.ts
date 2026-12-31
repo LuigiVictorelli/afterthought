@@ -12,7 +12,6 @@ export type Look = {
   animated: boolean
   at: Position
   dropped?: Drop | undefined
-  drawn?: boolean
   clocks?: Clocks | undefined
 }
 // The start of a game is a step without a move.
