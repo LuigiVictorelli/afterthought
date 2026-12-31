@@ -1607,6 +1607,156 @@ playthrough('review', 'new games reach practice from a review and from the exhau
   }
 })
 
+// Holds the real reply to one request until `release`.
+async function holdReply({ app }, channel, kind) {
+  await app.evaluate(({ ipcMain }, [channel, kind]) => {
+    const answer = ipcMain._invokeHandlers.get(channel)
+    const held = globalThis.heldReplies ??= {}
+    const asked = Promise.withResolvers(), released = Promise.withResolvers()
+    held[kind] = { asked: asked.promise, release: released.resolve }
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, async (event, command) => {
+      if (command.kind === kind) {
+        asked.resolve()
+        await released.promise
+      }
+      return answer(event, command)
+    })
+  }, [channel, kind])
+  return {
+    asked: () => app.evaluate((_, kind) => globalThis.heldReplies[kind].asked, kind),
+    release: () => app.evaluate((_, kind) => globalThis.heldReplies[kind].release(), kind)
+  }
+}
+
+// `inert` alone stops neither a key on the document nor a pointer that is held down.
+async function openLockedReview(t) {
+  const profile = await mkdtemp(join(profiles, 'afterthought-opening-'))
+  seedCheckedLibrary(profile, practice => {
+    const { fen } = practice.claim({ speeds: ['rapid'] })
+    const act = command => practice.attempt({ fen, ...command }, '2026-01-01')
+    act({ action: 'start' })
+    act({ action: 'compare', first: 'a2a4', second: 'h7g8n', confidence: 75, note: '' })
+    act({ action: 'complete', analysis: [
+      [400, 'h7g8q h8g8 a2a4'], [-100, 'a2a3 h8h7'], [-120, 'a2a4 h8h7'], [50, 'h7g8n h8g8']
+    ].map(([value, line]) => ({ uci: line.split(' ')[0], score: { unit: 'cp', value }, line: line.split(' ') })) })
+  })
+  const run = await launch(t, profile)
+  await resize(run.window, run.page, [1366, 768])
+  await run.page.locator('#from').press('Home')
+  await run.page.locator('#resume').click()
+  await checkWaiting(run.page, 'h7')
+  return { ...run, opening: await holdReply(run, 'drill', 'accept') }
+}
+
+playthrough('review', 'arrow keys do nothing while the next position opens', async t => {
+  const { page, close, opening } = await openLockedReview(t)
+  const count = page.locator('#guideCount')
+  await page.locator('#rows button').nth(3).click()
+  await page.locator('#play').click()
+  await page.keyboard.press('End')
+  assert.equal(await count.textContent(), '3 / 3')
+  await page.locator('#next').click()
+  await opening.asked()
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await count.textContent(), '3 / 3', 'the old line must not step back')
+  await opening.release()
+  await page.locator('#ring.live').waitFor()
+  await close()
+})
+
+playthrough('review', 'a piece held in Analysis cannot be played while the next position opens', async t => {
+  const run = await openLockedReview(t)
+  const { page, close, opening } = run
+  const search = await holdReply(run, 'practice', 'next')
+  await page.locator('#next').click()
+  await search.asked()
+  await page.locator('#openAnalysis').click()
+  const box = await page.locator('#surface').boundingBox()
+  await page.mouse.move(...squarePoint(box, 'a2', 'w'))
+  await page.mouse.down()
+  await page.mouse.move(...squarePoint(box, 'a3', 'w'), { steps: 5 })
+  assert.equal(await page.locator('.held').count(), 1)
+  await search.release()
+  await opening.asked()
+  await page.mouse.move(...squarePoint(box, 'a4', 'w'), { steps: 5 })
+  await page.mouse.up()
+  assert.equal(await page.locator('#triedMoves button').count(), 0, 'the old game must not gain a move')
+  await opening.release()
+  await page.locator('#ring.live').waitFor()
+  await close()
+})
+
+playthrough('practice', 'a held date slider lets go when a position opens', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-opening-'))
+  seedCheckedLibrary(profile)
+  const run = await launch(t, profile)
+  const { window, page, close } = run
+  await resize(window, page, [1366, 768])
+  await page.locator('#filters').waitFor()
+  const opening = await holdReply(run, 'drill', 'sample')
+  const dates = () => page.locator('#dates').textContent()
+  const [handle, plot] = [await page.locator('#from').boundingBox(), await page.locator('#plot').boundingBox()]
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + 5)
+  await page.mouse.down()
+  await page.locator('#sample').press('Enter')
+  await opening.asked()
+  await page.mouse.move(plot.x + 5, handle.y + 5, { steps: 5 })
+  assert.equal(await dates(), 'Jan 2026 – Jun 2026', 'the dates hold still while the sample opens')
+  await opening.release()
+  await page.locator('#start').waitFor()
+  await page.mouse.move(plot.x + plot.width / 2, handle.y + 5, { steps: 5 })
+  assert.equal(await dates(), 'Jan 2026 – Jun 2026', 'the drag must not go on over the sample')
+  await page.mouse.up()
+  await close()
+})
+
+playthrough('practice', 'Clear progress cannot be confirmed while a position opens', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-opening-'))
+  seedCheckedLibrary(profile)
+  const run = await launch(t, profile)
+  const { page, close } = run
+  await page.locator('#filters').waitFor()
+  const search = await holdReply(run, 'practice', 'next')
+  const opening = await holdReply(run, 'drill', 'accept')
+  await page.locator('#practice').click()
+  await search.asked()
+  await page.locator('#clearProgress').click()
+  await search.release()
+  await opening.asked()
+  const confirm = await page.locator('#confirmClear').boundingBox()
+  await page.mouse.click(confirm.x + confirm.width / 2, confirm.y + confirm.height / 2)
+  // The worker answers in order, so a clear would come before this reply.
+  await page.evaluate(() => window.practice.send({ kind: 'facets' }))
+  assert.equal(query(profile, 'SELECT count(*) claims FROM claimed')[0].claims, 1, 'the offered position must not be cleared')
+  await opening.release()
+  await page.waitForFunction(() => document.getElementById('start').checkVisibility())
+  assert.equal((await drill(page, { kind: 'load' })).kind, 'ready', 'the offered position still opens')
+  await page.locator('#confirmClear').click()
+  await page.locator('#clearDialog').waitFor({ state: 'hidden' })
+  assert.equal((await drill(page, { kind: 'load' })).kind, 'none', 'Clear progress works again once the position is open')
+  await close()
+})
+
+playthrough('practice', 'clearing a position that opened behind the dialog returns to Choose games', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-opening-'))
+  seedCheckedLibrary(profile)
+  const run = await launch(t, profile)
+  const { page, close } = run
+  await page.locator('#filters').waitFor()
+  const search = await holdReply(run, 'practice', 'next')
+  await page.locator('#practice').click()
+  await search.asked()
+  await page.locator('#clearProgress').click()
+  await search.release()
+  await page.waitForFunction(() => document.getElementById('start').checkVisibility())
+  await page.locator('#confirmClear').click()
+  await page.locator('#filters').waitFor()
+  assert.ok(await page.locator('#start').isHidden(), 'Start would do nothing without a position')
+  assert.ok(await page.locator('#practice').isEnabled())
+  await close()
+})
+
 playthrough('review', 'a finished comparison waits for a line and follows the player', { timeout: 60000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-replay-'))
   seedCheckedLibrary(profile, practice => {

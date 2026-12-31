@@ -10,6 +10,7 @@ import { cancelSeek, connectChooser, groups, refreshLibrary, seek } from './choo
 import type { Move } from './drill'
 import { leaveEvaluation, onImproved, resetEvaluation, resumeEvaluation, showEvaluation } from './evaluation'
 import './import-view'
+import { setLock } from './lock'
 import { go, onPage, page } from './pages'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly, refreshRows, type Drop, type Look, type Step } from './player'
 import type { Clocks } from './practice'
@@ -716,6 +717,7 @@ const writeErrors = {
 
 function hold() {
   phase = 'waiting'
+  setLock('waiting', true)
   // The inert attribute would hide the Compare progress bar from screen readers. CSS locks the controls around it.
   const comparing = $('comparing').checkVisibility()
   $('calculate').classList.toggle('locked', comparing)
@@ -727,6 +729,7 @@ async function send(command: { kind: 'retry' | 'analyze' } | Extract<DrillReques
   const state = await window.drill.send(command)
   if (state.kind !== 'writeFailed') return enter(state)
   phase = attempt?.kind ?? 'none'
+  setLock('waiting', false)
   body.classList.remove('focusMode')
   for (const el of surroundings) el.inert = false
   restCompare()
@@ -745,6 +748,7 @@ function enter(state: State) {
   attempt = state.kind === 'none' ? null : state
   $('resume').hidden = !attempt
   phase = state.kind
+  setLock('waiting', false)
   resetEvaluation(attempt)
   live = phase === 'calculate' ? 1 : phase === 'review' || phase === 'failed' ? 2 : 0
   root = 'root' in state ? state.root : FEN.empty
@@ -820,7 +824,11 @@ connectChooser({
     enter(state)
     if (autostart && phase === 'ready') $('start').click()
   },
-  cleared() { if (attempt?.sample === false) enter({ kind: 'none' }) }
+  cleared() {
+    if (attempt?.sample !== false) return
+    enter({ kind: 'none' })
+    if (page() === 'drill') go('choose')
+  }
 })
 
 orient(side)
