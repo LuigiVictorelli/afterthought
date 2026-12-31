@@ -3071,6 +3071,48 @@ for (const [screen, half] of [['import', true], ['import'], ['search', true], ['
   })
 }
 
+playthrough('review', 'the main buttons show their edge, state and focus in forced colors', async t => {
+  const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-buttons-')))
+  const { page, window, close } = app
+  await resize(window, page, [1366, 768])
+  await page.locator('#sample').click()
+  await checkForcedButton(app, '#start', 'enabled')
+  await page.locator('#start').click()
+  await page.locator('#ring').waitFor()
+  await board(app, 'b').tap('f6', 'e4')
+  await page.locator('#calculate').waitFor()
+  await checkForcedButton(app, '#compare', 'disabled')
+  await board(app, 'b').tap('c5', 'c4')
+  await page.locator('#scale button').last().click()
+  await checkForcedButton(app, '#compare', 'enabled')
+  await page.keyboard.press('Tab')
+  await page.locator('#compare').focus()
+  await checkForcedButton(app, '#compare', 'focused')
+  await close()
+})
+
+async function checkForcedButton({ app, page }, selector, state) {
+  const box = await page.locator(selector).boundingBox()
+  const [x, y, width] = [box.x, box.y, box.width].map(Math.round)
+  const clip = { x, y: y - 8, width, height: 16 }
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme })
+    await shot(page, `forced-${colorScheme}-${selector.slice(1)}-${state}`)
+    const png = await page.screenshot({ clip, animations: 'disabled' })
+    const across = Array.from({ length: width - 40 }, (_, i) => i + 20)
+    const points = [0, 8, 4].flatMap(down => across.map(x => [x, down]))
+    const pixels = await samplePixels(app, png, points)
+    const drawn = pixels.map(pixel => contrast(pixel, pixels[0]) >= 3)
+    const [edge, ring] = [1, 2].map(row => drawn.slice(row * across.length, (row + 1) * across.length))
+    const where = `around the ${state} ${selector} in the ${colorScheme} palette`
+    assert.ok(edge.includes(true), `An edge shows ${where}`)
+    // The light palette's disabled color is too close to its text color to tell them apart.
+    assert.equal(edge.includes(false), state === 'disabled', `Only a disabled edge has gaps ${where}`)
+    assert.ok(ring.every(shown => shown === (state === 'focused')), `Only a focused button has a ring ${where}`)
+  }
+  await page.emulateMedia({ forcedColors: null, colorScheme: null })
+}
+
 playthrough('review', 'every board shows its squares and pieces in forced colors', { timeout: 60000 }, async t => {
   const app = await launch(t, await mkdtemp(join(profiles, 'afterthought-forced-')))
   const { page, window, close } = app
@@ -3143,6 +3185,10 @@ async function sampleBar({ app, page }, bar) {
   // Disabling animations centers the indeterminate highlight.
   const png = await page.screenshot({ clip, animations: 'disabled' })
   const points = [[0.5, 0], [0.9, 4], [0.45, 7], [0.95, 7]].map(([across, down]) => [Math.round(across * clip.width), down])
+  return samplePixels(app, png, points)
+}
+
+function samplePixels(app, png, points) {
   return app.evaluate(({ nativeImage }, [png, points]) => {
     const image = nativeImage.createFromBuffer(Buffer.from(png, 'base64'))
     const pixels = image.toBitmap()
