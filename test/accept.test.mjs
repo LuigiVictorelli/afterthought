@@ -101,12 +101,12 @@ function longLine(length) {
   return chess.history()
 }
 // Answers as Claude, after `play` was sent to be checked.
-function ask(t, { path = [], play, show }) {
+function ask(t, { path = [], play, say = 'Develop first.', show }) {
   const checked = []
   t.mock.restoreAll()
   t.mock.method(claude, 'claude', async (_signal, { check }) => {
     if (play) checked.push(...await check([play.join(' ')]))
-    return 'ANSWER Develop first.\nSHOW ' + show.join(' ')
+    return `ANSWER ${say}\nSHOW ${show.join(' ')}`
   })
   const coach = createCoach('', () => undefined)
   return coach.send({ root: start, rows: [], depth: 14, lines: [] },
@@ -138,4 +138,12 @@ test('a legal move counts however fully Claude names its square', async t => {
     ['d4 d5 Nf3 Nf6 Nd2', 'two knights reach d2'], ['e4 e5 Nf3 Nc6 Bb5 d6 d4 Nce7', 'the knight on c6 is pinned'],
     ['e4 d5 d5', 'the pawn can only capture'], ['--', 'a pass is not a move']
   ]) assert.equal((await ask(t, { show: line.split(' ') })).reason, 'invalid', why)
+})
+
+test('Claude’s explanation can name moves in a row, but its line must be legal', async t => {
+  const say = 'White trades with Bxc6 dxc6, and Nxe5 Qd4 only wins the pawn back.'
+  const show = 'e4 e5 Nf3 Nc6 Bb5 a6 Bxc6 dxc6 Nxe5 Qd4'.split(' ')
+  const { answer, lines } = await ask(t, { say, show })
+  assert.deepEqual([answer, lines], [say, [show]])
+  assert.equal((await ask(t, { say, show: [...show, 'Nxe5'] })).reason, 'invalid')
 })
