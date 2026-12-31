@@ -2559,7 +2559,7 @@ body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
 }
 
 @media (forced-colors: active) {
-  /* These show a color itself. Pieces are black and white, so no system background suits both. */
+  /* Most of these show a color itself. Pieces are black and white, so no system background suits both. */
   #surface,
   #board,
   #evaluation,
@@ -2569,7 +2569,9 @@ body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
   .swatch,
   #turn::before,
   :is(#whiteName, #blackName)::before,
-  #engineLines :is(.score, .black) { forced-color-adjust: none; }
+  #engineLines :is(.score, .black),
+  #scale button::before,
+  #hist i { forced-color-adjust: none; }
   .option:is([aria-pressed=true], :has(:checked)),
   .step[aria-current],
   .replay[aria-pressed=true],
@@ -2591,15 +2593,19 @@ body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
   #offline.busy::before,
   .stages [data-state=locked]::after,
   #scale::before,
-  #scale button::before,
-  #hist i,
   #track { forced-color-adjust: none; background: CanvasText; }
-  #scale::before { background: linear-gradient(to right, Highlight var(--progress,0%), CanvasText var(--progress,0%)); }
-  #scale button::before { box-shadow: 0 0 0 3px Canvas; }
+  /* Highlight can be close to CanvasText, so only what is selected is filled or thick. */
+  #scale::before {
+    background:
+      linear-gradient(Highlight, Highlight) 0 / var(--progress,0%) 100% no-repeat,
+      linear-gradient(CanvasText, CanvasText) center / 100% 1px no-repeat;
+  }
+  #scale button::before { background: Canvas; box-shadow: inset 0 0 0 2px CanvasText, 0 0 0 3px Canvas; }
+  #hist i { background: Canvas; box-shadow: inset 0 0 0 2px CanvasText; }
   #track { background: linear-gradient(CanvasText, CanvasText) center / 100% 1px no-repeat; }
   .swatch[aria-pressed=true] { outline-color: Highlight; }
   #scale button:is(.past, [aria-pressed=true])::before,
-  #hist .selected,
+  #hist .selected { background: Highlight; box-shadow: none; }
   #range,
   #track button,
   #track button:is(:hover, .moving) { background: Highlight; }

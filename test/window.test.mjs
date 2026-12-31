@@ -3124,7 +3124,8 @@ playthrough('review', 'forced colors show what is selected, the date chart, the 
   await checkForcedPairs(app, 'choose', [
     ['#presets [aria-pressed=true]', '#presets [aria-pressed=false]'],
     ['#library', '.stages .step:last-child'],
-    ['#hist .selected[style*="100%"]', '#hist'],
+    ['#hist .selected[style*="100%"]', '#hist i[style*="100%"]:not(.selected)', { x: 0.5, y: 0.5 }],
+    ['#hist i[style*="100%"]:not(.selected)', '#hist i[style="height: 0%;"]', { x: 0.03, y: 0.5 }],
     ['#from', '#chart', { x: 0.2, y: 0.5 }, { x: 0, y: 0 }],
     ['.swatch', '.swatch', { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.25 }]
   ])
@@ -3153,10 +3154,11 @@ playthrough('review', 'forced colors show what is selected, the date chart, the 
   await sample.page.locator('#calculate').waitFor()
   await board(sample, 'b').tap('c5', 'c4')
   await sample.page.locator('#scale button').nth(2).click()
-  const dot = await sample.page.locator('#scale button').first().evaluate(el => 15.5 / el.offsetHeight)
+  const [dot, rim] = await sample.page.locator('#scale button').first().evaluate(el => [15.5, 11.5].map(y => y / el.offsetHeight))
   await checkForcedPairs(sample, 'scale', [
     ['#scale .past', '#scale .past', { x: 0.5, y: dot }, { x: 0.5, y: 0 }],
-    ['#scale button:last-child', '#scale .past', { x: 0.5, y: dot }]
+    ['#scale button:last-child', '#scale .past', { x: 0.5, y: dot }],
+    ['#scale button:last-child', '#scale button:last-child', { x: 0.5, y: rim }, { x: 0.5, y: 0 }]
   ])
   await sample.close()
 })
