@@ -29,51 +29,55 @@ function findFullyNamed(board: Chess, san: unknown) {
   return found.length === 1 ? found[0]?.san : undefined
 }
 
-export function play(root: string, path: unknown) {
-  if (!Array.isArray(path)) throw Error('invalid')
-  const board = new Chess(root)
-  for (const san of path) {
-    const legal = board.moves().find(move => names(move, san)) ?? findFullyNamed(board, san)
-    if (!legal) throw Error('invalid')
-    board.move(legal)
-  }
-  return board
+function findMove(board: Chess, san: unknown) {
+  const legal = board.moves().find(move => names(move, san)) ?? findFullyNamed(board, san)
+  if (!legal) throw Error('invalid')
+  return legal
 }
 
 const squares = (fen: string) => fen.split(' ', 4).join(' ')
 // `fens` holds every position so far, because the board only knows the moves played on it.
-export function isDrawn(board: Chess, fens: string[]) {
+function isDrawn(board: Chess, fens: string[]) {
   const seen = fens.map(squares)
   return board.isDraw() || seen.filter(fen => fen === seen.at(-1)).length >= 3
 }
 
 // Finds a position of a review: `ply` half-moves into the real game, then the tried moves in `path`.
-// Tried moves that follow the game count as the game, so each position has one address.
-export function locate({ root, record }: { root: string; record?: GameRecord }, request: object) {
+// Tried moves that follow the game count as the game, so each position has one address. A path stops at a draw.
+// `record` has to be given, even as undefined, because without the real game its repetitions are missed.
+export function locate({ root, record }: { root: string; record: GameRecord | undefined }, request: object) {
   const game = record?.steps ?? []
   if (!('ply' in request && 'path' in request)) throw Error('invalid')
-  let { ply } = request
-  if (typeof ply !== 'number' || !Number.isInteger(ply) || ply < 0 || ply > game.length) throw Error('invalid')
+  const { ply: from, path } = request
+  if (typeof from !== 'number' || !Number.isInteger(from) || from < 0 || from > game.length || !Array.isArray(path)) throw Error('invalid')
+  let ply = from
   const start = record ? DEFAULT_POSITION : root
-  const board = play(game[ply - 1]?.fen ?? start, request.path)
-  const tried = board.history({ verbose: true }).map(toMove)
-  while (tried[0] && tried[0].uci === game[ply]?.uci) {
-    tried.shift()
-    ply++
+  const board = new Chess(game[ply - 1]?.fen ?? start)
+  const tried: Move[] = []
+  const line = () => [...game.slice(0, ply), ...tried]
+  function standing() {
+    const home = !tried.length && ply === (record?.ply ?? 0)
+    const wentOn = !tried.length && ply < game.length
+    // The real game can go on after a draw that nobody claimed, or end in a win on time. That excuses only its other positions,
+    // and never a stalemate or too few pieces to mate, which nobody has to claim.
+    const unclaimed = !tried.length && !home && (wentOn || !record?.drawn)
+    const drawn = board.isStalemate() || board.isInsufficientMaterial()
+      || !unclaimed && isDrawn(board, [start, ...line().map(({ fen }) => fen)])
+    const over = board.isCheckmate() ? 'Checkmate' as const : drawn ? 'Draw' as const : null
+    // Nothing can be played after a draw, except where the real game went on.
+    return { home, over, ended: over === 'Draw' && !wentOn }
   }
-  const path = tried.map(({ san }) => san)
-  const line = [...game.slice(0, ply), ...tried]
-  const home = !path.length && ply === (record?.ply ?? 0)
-  // The real game can go on after a draw that nobody claimed, or end in a win on time. That excuses only its other positions,
-  // and never a stalemate or too few pieces to mate, which nobody has to claim.
-  const unclaimed = !path.length && !home && (ply < game.length || !record?.drawn)
-  const drawn = board.isStalemate() || board.isInsufficientMaterial()
-    || !unclaimed && isDrawn(board, [start, ...line.map(({ fen }) => fen)])
-  const over = board.isCheckmate() ? 'Checkmate' as const : drawn ? 'Draw' as const : null
+  for (const san of path) {
+    if (standing().ended) break
+    const move = toMove(board.move(findMove(board, san)))
+    if (!tried.length && move.uci === game[ply]?.uci) ply++
+    else tried.push(move)
+  }
+  const sans = tried.map(({ san }) => san)
   return {
-    ply, path, over, key: [ply, ...path].join(' '), base: game[ply - 1]?.fen ?? start,
+    ...standing(), ply, path: sans, key: [ply, ...sans].join(' '), base: game[ply - 1]?.fen ?? start,
     fen: board.fen(), side: board.turn(), legal: board.moves().length,
-    home, history: record ? line.map(({ uci }) => uci).join(' ') : ''
+    history: record ? line().map(({ uci }) => uci).join(' ') : ''
   }
 }
 export type Place = ReturnType<typeof locate>

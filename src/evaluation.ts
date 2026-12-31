@@ -31,7 +31,7 @@ export function resetEvaluation(attempt: Attempt | null) {
   showEvaluation(null)
   if (review?.kind === 'review') {
     const { record, depth, lines } = review
-    const { key, over } = locate(review, { ply: record?.ply ?? 0, path: [] })
+    const { key, over } = locate({ root: review.root, record }, { ply: record?.ply ?? 0, path: [] })
     results.set(key, over ? { lines: [], over } : { depth, lines })
   }
 }

@@ -13,6 +13,7 @@ import './import-view'
 import { setLock } from './lock'
 import { go, onPage, page } from './pages'
 import { closePlayer, openPlayer, pausePlayer, playerKey, redrawPly, refreshRows, type Drop, type Look, type Step } from './player'
+import { locate } from './position'
 import type { Clocks } from './practice'
 import { playMove } from './sound'
 import { $, button, buttonsIn, find, icon, one, pause, preferences, remember, select, sideName, under, type Timer } from './ui'
@@ -627,14 +628,16 @@ for (const i of [0, 1, 2] as const) {
 }
 $('returnLive').onclick = showLive
 
-function drawPly(step: Step | undefined, number: string, { animated, drawn, ...position }: Look) {
+function drawPly(step: Step | undefined, number: string, { animated, ...position }: Look) {
+  const record = attempt && 'record' in attempt ? attempt.record : undefined
+  const { ended } = locate({ root, record }, position.at)
   const game = new Chess(step?.fen ?? root)
   const next = game.turn()
   if (animated) show(step ?? null, position)
   else place(step ?? null, position)
   $('turn').classList.toggle('white', next === COLOR.white)
   $('turn').textContent = game.isCheckmate() ? 'Checkmate' : game.isStalemate() ? 'Stalemate'
-    : drawn || game.isInsufficientMaterial() ? 'Draw' : `${sideName(next)} to move${game.inCheck() ? ' · Check' : ''}`
+    : ended || game.isInsufficientMaterial() ? 'Draw' : `${sideName(next)} to move${game.inCheck() ? ' · Check' : ''}`
   $('tempo').textContent = step?.san ? `${number} ${step.san}` : 'Starting position'
 }
 

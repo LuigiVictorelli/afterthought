@@ -13,7 +13,7 @@ export type Reply =
   | { kind: 'passed' | 'error' }
 type Comparison = { moves: string[]; improve: (analysis: Evaluation[]) => void }
 
-const gameOf = (root: string, { record }: Played) => ({ root, ...record && { record } })
+const gameOf = (root: string, { record }: Played) => ({ root, record })
 const depthOf = (analysis: Evaluation[] | undefined) => analysis?.[0] ? analysis[0].depth ?? verifiedDepth : 0
 
 // Owns the engines of the open review and the deepest result for each of its positions.

@@ -9,7 +9,7 @@ import claude from '../build/claude.js'
 import { createAnalyst } from '../build/analyst.js'
 import { createCoach } from '../build/coach.js'
 import { advance, decide, present, restore } from '../build/drill.js'
-import { startEngine, withEngine } from '../build/engine.js'
+import engine, { startEngine, withEngine } from '../build/engine.js'
 import { locate, positionAt, replay, sample } from '../build/position.js'
 import { reviewRows, whiteScore } from '../build/review.js'
 import { createSession } from '../build/session.js'
@@ -665,4 +665,67 @@ test('Ask starts at the practice position or the open game position and sends no
   assert.equal(home.playerSide, 'White')
   assert.doesNotMatch(JSON.stringify(prompts), /Secret|75/)
   assert.equal((await ask(7)).reason, 'invalid')
+})
+
+// Answers as Claude in a review of a real game, after the lines in `play` were sent to be checked.
+async function askInGame(t, { moves, practice, drawn = true, ply = practice, path = [], play = [], show }) {
+  t.mock.restoreAll()
+  const steps = replay(undefined, moves.split(' '))
+  const checked = [], searched = []
+  t.mock.method(claude, 'claude', async (_signal, { check }) => {
+    if (play.length) checked.push(...await check(play))
+    return 'ANSWER Look here.\nSHOW ' + show
+  })
+  t.mock.method(engine, 'withEngine', (_exe, _signal, work) => work(async query => {
+    searched.push(query.history)
+    return [{ unit: 'cp', value: 29, uci: 'a2a3', pv: [] }]
+  }))
+  const review = {
+    root: steps[practice - 1].fen, rows: [], depth: 14, lines: [],
+    record: { ply: practice, steps, clocks: [], times: [], name: null, drawn }
+  }
+  const reply = await createCoach('', () => undefined).send(review, { kind: 'ask', ply, path, question: 'Why?', model: 'Opus', effort: 'Low' })
+  return { ...reply, scores: checked.map(({ score }) => score), searched }
+}
+const knights = 'Nf3 Nf6 Ng1 Ng8'
+
+test('Claude’s check counts the repetitions from before the practice position', async t => {
+  const moves = `${knights} e4 e5`
+  const { scores, searched } = await askInGame(t, { moves, practice: 4, play: ['Nc3 Nf6 Nb1 Ng8', 'Nc3 Nf6 Nb1', 'ROOT'], show: 'e4' })
+  assert.deepEqual(scores, ['Draw', '-0.29', '+0.29'])
+  const before = 'g1f3 g8f6 f3g1 f6g8'
+  assert.deepEqual(searched, [before + ' b1c3 g8f6 c3b1', before], 'Stockfish gets every move so far')
+})
+
+test('Claude’s line stops at a draw that ended the game', async t => {
+  const moves = `${knights} ${knights}`
+  const repeated = knights.split(' ')
+  const lines = async asked => (await askInGame(t, { moves, practice: 4, ...asked })).lines
+  assert.deepEqual(await lines({ show: knights + ' e4' }), [repeated], 'after the real game')
+  assert.deepEqual(await lines({ show: 'Nc3 Nf6 Nb1 Ng8 e4 | e4 e5' }), [['Nc3', 'Nf6', 'Nb1', 'Ng8'], ['e4', 'e5']], 'after tried moves')
+  assert.deepEqual((await askInGame(t, { moves, practice: 4, play: [knights + ' e4'], show: 'e4' })).scores, ['Draw'])
+  // The players went on in one game, and one of them lost on time in the other.
+  assert.deepEqual(await lines({ moves: moves + ' d4 d5', show: knights + ' e4' }), [[...repeated, 'e4']])
+  assert.deepEqual(await lines({ moves: moves + ' d4 d5', practice: 8, show: 'e4' }), [['e4']])
+  assert.deepEqual(await lines({ drawn: false, ply: 8, show: knights + ' e4' }), [[...repeated, 'e4']])
+})
+
+test('Claude’s lines that part only after a draw appear once', async t => {
+  const lines = async show => (await askInGame(t, { moves: `${knights} ${knights}`, practice: 4, show })).lines
+  assert.deepEqual(await lines(`${knights} e4 | ${knights} d4 d5`), [knights.split(' ')])
+  assert.deepEqual(await lines(`${knights} e4 | Nf3 Nf6 e4`), [knights.split(' '), ['Nf3', 'Nf6', 'e4']], 'lines that part before the draw')
+})
+
+test('Claude’s line that only goes on from a draw on the board is left out', async t => {
+  // King and knight against king, too far from the practice position to start there.
+  const moves = 'Na3 e6 c4 Bxa3 c5 Bxc5 a3 h6 h4 Bxf2+ Kxf2 Qxh4+ Kf3 Qxh1 Kf4 Qxg2 Bxg2 Kd8 Bxb7 Na6 Bxc8 Rxc8 b4 d5 d4 Nxb4 axb4 Ra8 b5 Ne7 '
+    + 'Rxa7 Rxa7 Qd3 Kc8 Qh3 Kb8 Qxh6 Rxh6 Kg3 f5 Bxh6 gxh6 e3 Ra5 Kf3 Ra7 Ne2 Nc6 Nf4 Nxd4+ exd4 Ra4 Nxd5 Rxd4 Nxc7 Re4 Nxe6 Rf4+ '
+    + 'Kxf4 Ka7 Kxf5 h5 Ng7 h4 Ke4 Kb6 Nf5 Kxb5 Nxh4'
+  const far = async show => (await askInGame(t, { moves, practice: 12, drawn: false, ply: 69, show })).lines
+  assert.deepEqual(await far('Nxh4 Kc5 Ng6'), [])
+  assert.deepEqual(await far('Nxh4 Kc5 Ng6 | Kd3 Kc5'), [['Kd3', 'Kc5']], 'the other line stays')
+  assert.deepEqual(await far('Nxh4'), [['Nxh4']], 'a line that ends on the board is complete')
+  const near = async asked => (await askInGame(t, { moves: `${knights} ${knights}`, practice: 4, ...asked })).lines
+  assert.deepEqual(await near({ ply: 8, show: knights + ' e4' }), [])
+  assert.deepEqual(await near({ path: ['Nc3', 'Nf6', 'Nb1', 'Ng8'], show: 'Nc3 Nf6 Nb1 Ng8 e4' }), [], 'after tried moves')
 })
