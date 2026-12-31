@@ -2916,12 +2916,18 @@ playthrough('review', 'a drawn arrow waits for release and its head covers the b
   await page.locator('#calculate').waitFor()
   const clip = await page.locator('#surface').boundingBox()
   const point = square => squarePoint(clip, square)
-  const capture = () => page.screenshot({ clip, animations: 'disabled' })
+  // Passing clip to page.screenshot can end a drag, because Chromium then reports the real mouse with no button held.
+  const capture = async () => {
+    const png = await page.screenshot({ animations: 'disabled' })
+    const area = { ...clip, x: Math.round(clip.x), y: Math.round(clip.y) }
+    return app.evaluate(({ nativeImage }, [png, area]) =>
+      nativeImage.createFromBuffer(Buffer.from(png, 'base64')).crop(area).toPNG().toString('base64'), [png.toString('base64'), area])
+  }
   // Chromium sometimes repaints a few scattered edge pixels differently. An arrow or mark changes thousands of values.
   const same = (...pictures) => app.evaluate(({ nativeImage }, pictures) => {
     const [a, b] = pictures.map(png => nativeImage.createFromBuffer(Buffer.from(png, 'base64')).toBitmap())
     return a.length === b.length && a.filter((value, i) => Math.abs(value - b[i]) > 32).length < 500
-  }, pictures.map(png => png.toString('base64')))
+  }, pictures)
   const press = async (from, to) => {
     await page.mouse.move(...point(from))
     await page.mouse.down({ button: 'right' })
@@ -2969,7 +2975,7 @@ playthrough('review', 'a drawn arrow waits for release and its head covers the b
         if (pixels[i + 2] > 215 && pixels[i] < 95) found.push([i / 4 % width + .5, Math.floor(i / 4 / width) + .5])
       }
       return found
-    }, (await capture()).toString('base64'))
+    }, await capture())
     const [start, end] = [point(from), point(to)].map(([x, y]) => [x - clip.x, y - clip.y])
     const [dx, dy] = [end[0] - start[0], end[1] - start[1]]
     // A knight arrow turns after its long leg, so its head follows the short one.
