@@ -147,7 +147,7 @@ function addRow(index: number, { review, openGame }: NonNullable<typeof open>) {
   el.className = 'replay'
   el.disabled = !data
   el.innerHTML = `<span>${names[index]}</span><em></em><b></b><i class="score"></i>${data ? icon(game ? 'step' : 'play') : ''}`
-  if (index === 1) el.firstElementChild?.append(Object.assign(document.createElement('small'), { textContent: review.confidence + '%' }))
+  if (index === 1) el.firstElementChild?.append(' ', Object.assign(document.createElement('small'), { textContent: review.confidence + '%' }))
 }
 export function refreshRows() {
   if (!open) return

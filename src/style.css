@@ -155,11 +155,16 @@ header {
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -.35px;
+  white-space: nowrap;
 }
 
 .brand svg {
   width: 25px;
   height: 27px;
+}
+
+header > * {
+  flex: none;
 }
 
 header {
@@ -169,12 +174,31 @@ header {
   gap: 10px;
 }
 
-.title {
+/* What does not fit here moves whole to a second line, which stays hidden. */
+.title,
+#completed,
+#drawingHelp {
   display: flex;
-  align-items: baseline;
-  gap: 13px;
+  flex-wrap: wrap;
+  gap: 10px 13px;
   min-width: 0;
+  overflow: hidden;
   white-space: nowrap;
+}
+
+.title {
+  flex-shrink: 1;
+  align-items: baseline;
+  height: 32px;
+}
+
+/* An empty first item lets even the first word move down. */
+.title::before,
+#completed::before {
+  content: "";
+  align-self: flex-start;
+  height: 100%;
+  margin-right: -13px;
 }
 
 h1 {
@@ -185,13 +209,10 @@ h1 {
 .tagline {
   color: var(--soft);
   font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 #offline {
   display: flex;
-  flex: none;
   white-space: nowrap;
   align-items: center;
   gap: 7px;
@@ -230,11 +251,13 @@ h1 {
   flex: 1;
 }
 
+/* The count gives way before the name does. */
 #completed {
+  flex-shrink: 1000000;
+  height: 1lh;
   color: #ccc;
-  white-space: nowrap;
   border-right: 1px solid #383838;
-  padding: 1px 14px 1px 0;
+  padding-right: 14px;
 }
 
 #completed:empty,
@@ -447,10 +470,11 @@ figure {
 
 #drawingHelp {
   flex: 1;
-  min-width: 0;
-  /* One line needs more room than a small board has. */
-  margin: 7px -15px 0;
-  text-align: center;
+  column-gap: .3em;
+  justify-content: center;
+  height: 1lh;
+  /* One line needs more room than a small board has, so it borrows from the gutters. */
+  margin: 7px calc(4px - var(--gutter)) 0;
   font-size: 12px;
   color: #ababab;
 }
@@ -491,9 +515,12 @@ figcaption:has(#theirClock:not([hidden])) #tempo {
 }
 
 #drawingHelp:has(~ #yourClock:not([hidden])) {
+  justify-content: flex-start;
+  row-gap: 0;
+  height: auto;
   margin: 0;
   line-height: 1.3;
-  text-align: left;
+  white-space: normal;
 }
 
 figure:has(#conceal:not([hidden])) #drawingHelp {
@@ -1156,7 +1183,7 @@ textarea {
   color: #999;
   font-weight: 400;
   font-size: 12px;
-  margin-left: 6px;
+  margin-left: 2px;
 }
 
 .replay:disabled,
@@ -1927,6 +1954,7 @@ body.focusMode {
     padding: 18px;
   }
 
+  .brand,
   #themes {
     padding-inline: 15px;
   }
@@ -1984,11 +2012,6 @@ body.focusMode {
 
   header {
     padding: 0 10px;
-  }
-
-  #offline {
-    flex: initial;
-    white-space: normal;
   }
 
   h1 {
@@ -2132,13 +2155,24 @@ body.focusMode {
     margin-top: 9px;
     padding-top: 9px;
   }
+
+  .replay {
+    gap: 6px;
+  }
 }
 
-@media (max-width: 600px) {
-  .title {
+@media (max-width: 700px) {
+  #completed,
+  :is(#quickChoose, .replay) .icon {
     display: none;
   }
 
+  .replay {
+    grid-template-columns: 1fr auto auto 49px;
+  }
+}
+
+@media (max-width: 600px) {
   textarea {
     font-size: 16px;
   }
@@ -2270,7 +2304,7 @@ body:has(#panel.analyzing) #offline:not(.busy) { visibility: hidden; }
 #openAnalysis .icon { width: 16px; }
 #analysis .top { padding: 10px 17px 10px 9px; display: flex; align-items: center; justify-content: space-between; flex: none; }
 #back { height: 30px; padding: 0 8px; }
-#engine { font: 12px Consolas, "Courier New", monospace; color: var(--soft); white-space: nowrap; }
+#engine { font: 12px Consolas, "Courier New", monospace; color: var(--soft); text-align: right; }
 #engineBox { position: relative; flex: none; height: 81px; margin: 0 17px; }
 #engineLines { margin: 0; padding: 0; list-style: none; }
 #engineLines li { display: flex; align-items: center; gap: 9px; height: 27px; font-size: 13px; }

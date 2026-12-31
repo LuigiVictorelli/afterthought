@@ -16,7 +16,7 @@ type Screen = { opener: HTMLElement; kept: () => void; playing: boolean; scroll:
 type Game = { start: string; home: number; steps: Move[]; record: GameRecord | undefined }
 
 const answerDelay = 720
-const drawingHelp = $('drawingHelp').textContent
+const drawingHelp = $('drawingHelp').innerHTML
 
 let board: Board
 let screen: Screen | null = null
@@ -131,7 +131,7 @@ function refresh() {
   const playable = analysisPlayable()
   document.body.classList.toggle('canplay', playable)
   $('men').style.touchAction = playable ? 'none' : 'auto'
-  $('drawingHelp').textContent = playable ? 'Play a move to try your own line · ← → Step through moves' : drawingHelp
+  $('drawingHelp').innerHTML = playable ? '<span>Play a move to try your own line</span> <span>· ← → Step through moves</span>' : drawingHelp
   if (!screen) return
   $('backToGame').hidden = !tried.length
   $('toStart', HTMLButtonElement).disabled = $('stepBack', HTMLButtonElement).disabled = !cursor

@@ -191,21 +191,71 @@ async function resize(window, page, size) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
 }
 
-// A caption can fit at the usual sizes and still wrap at a width between them.
-async function checkOneLine(window, page, id, size) {
-  await window.evaluate(window => window.setMinimumSize(300, 300))
-  // Windows allows a content height of 521, which leaves the smallest board at any width.
-  const widths = Array.from({ length: 25 }, (_, i) => 924 + 24 * i)
-  // The layout changes at 1000, 1100 and 1200 pixels, and each one is tightest just above that.
-  for (const shape of [...[...widths, 1001, 1101, 1201].map(width => [width, 521]), size]) {
-    await resize(window, page, shape)
-    const lines = await page.locator('#' + id).evaluate(el => {
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      return [...range.getClientRects()].map(({ bottom }) => innerHeight - bottom)
-    })
-    assert.ok(lines.length === 1 && lines[0] >= 0, `${id} stays whole on one line at ${shape.join('x')}`)
+// What a window this wide shows wrongly: text that leaves its box or the window, and a second line in a one-line row.
+function findSqueezed() {
+  const found = new Set()
+  const rows = new Map()
+  const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  while (words.nextNode()) {
+    const text = words.currentNode
+    const parent = text.parentElement
+    if (!text.data.trim() || !parent.checkVisibility({ visibilityProperty: true }) || parent.closest('.unseen, [inert]')) continue
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    let lines = [...range.getClientRects()].filter(({ width }) => width > 1)
+    const spills = []
+    let [left, right] = [0, 0]
+    for (let el = parent; el; el = el.parentElement) {
+      const { display, position, overflowX, textOverflow, marginLeft, marginRight } = getComputedStyle(el)
+      if (display === 'inline') continue
+      const box = el.getBoundingClientRect()
+      // A row can push its last items onto a line that it hides whole.
+      if (overflowX === 'hidden') lines = lines.filter(({ top, bottom }) => bottom > box.top + 1 && top < box.bottom - 1)
+      if (textOverflow === 'ellipsis') break
+      spills.push([el, box.left - left - 1, box.right + right + 1])
+      // A negative margin is room taken on purpose.
+      left = Math.max(0, left - parseFloat(marginLeft))
+      right = Math.max(0, right - parseFloat(marginRight))
+      if (position === 'absolute') break
+    }
+    const name = JSON.stringify(text.data.trim().slice(0, 40))
+    for (const line of lines) {
+      const spill = spills.find(([, left, right]) => line.left < left || line.right > right)
+      if (spill) found.add(`${name} leaves ${spill[0].id || spill[0].className || spill[0].localName}`)
+      if (line.left < 0 || line.right > innerWidth) found.add(`${name} leaves the window`)
+    }
+    // Beside a clock the hint has two short lines on purpose.
+    const row = parent.closest('.brand, .step, header > *, figcaption, #drawingHelp:not(:has(~ #yourClock:not([hidden])))')
+    if (row) rows.set(row, [...rows.get(row) ?? [], ...lines])
   }
+  for (const [row, lines] of rows) {
+    const second = lines.some(a => lines.some(b => a.top >= b.bottom - 1))
+    if (second) found.add(`${JSON.stringify(row.textContent.trim().slice(0, 40))} takes two lines`)
+    if (lines.some(({ bottom }) => bottom > innerHeight)) found.add(`${JSON.stringify(row.textContent.trim().slice(0, 40))} is cut off below`)
+  }
+  return [...found]
+}
+
+// Every size in the stylesheet grows with the window, so a layout is tightest where its range of widths begins.
+async function checkFits({ window, page }, screen) {
+  await window.evaluate(window => window.setMinimumSize(300, 300))
+  const starts = await page.evaluate(() => {
+    const conditions = rules => [...rules].flatMap(rule => rule.media ? [rule.media.mediaText, ...conditions(rule.cssRules)] : [])
+    return [...document.styleSheets].flatMap(sheet => conditions(sheet.cssRules))
+      .flatMap(text => [...text.matchAll(/max-width: (\d+)px/g)]).map(([, width]) => Number(width) + 1)
+  })
+  assert.ok(starts.includes(871), 'the stylesheet’s breakpoints were read')
+  // A 1280-pixel screen at 200% scaling is the narrowest one worth supporting.
+  const narrowest = 640
+  const widths = [...new Set([narrowest, ...starts.filter(width => width > narrowest)])].sort((a, b) => a - b)
+  const squeezed = {}
+  for (const width of widths) {
+    // Windows allows a content height of 521, which leaves the smallest board at any width.
+    await resize(window, page, [width, 521])
+    const found = await page.evaluate(findSqueezed)
+    if (found.length) squeezed[`${screen} at ${width}`] = found
+  }
+  return squeezed
 }
 
 async function shot(page, name) {
@@ -2377,7 +2427,6 @@ playthrough('review', 'nothing about the evaluation shows until Compare finishes
     assert.deepEqual([box.y, box.height], [board8.y, board8.height])
     assert.ok(Number((await page.locator('#compared').innerText()).replace('depth ', '')) >= 14)
     await shot(page, 'bar-' + size[0])
-    await checkOneLine(window, page, 'drawingHelp', size)
     await page.locator('#retry').click()
     await page.locator('#start').waitFor()
     assert.ok(await bar.isHidden())
@@ -3062,7 +3111,6 @@ playthrough('practice', 'the mute button fits, silences everything and is rememb
   const status = page.locator('#offline')
   await status.evaluate(el => { el.textContent = 'Asking Claude' })
   await checkHeader(page, 'small-asking')
-  await checkOneLine(window, page, 'offline', sizes.small)
   await tap('c5', 'c4')
   await expect([])
   await page.locator('#change').click()
@@ -3099,6 +3147,55 @@ playthrough('practice', 'the mute button fits, silences everything and is rememb
   await second.page.locator('#calculate').waitFor()
   await later.expect([], 'still muted after a restart')
   await second.close()
+})
+
+playthrough('review', 'every screen fits the narrowest window of each layout', { timeout: 90000 }, async t => {
+  const app = await openRecordedGame(t, recordedGames[1])
+  const { window, page, close } = app
+  await installFakeStockfish(app.app)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const squeezed = {}
+  async function check(screen) {
+    // The longest status, which no answer has to be awaited for.
+    await page.locator('#offline').evaluate(el => {
+      el.textContent = 'Asking Claude'
+      el.className = 'busy'
+    })
+    Object.assign(squeezed, await checkFits(app, screen))
+    await resize(window, page, [1366, 768])
+  }
+  await check('Compare')
+  await app.game()
+  await check('Analysis')
+  await page.locator('#askTab').click()
+  await check('Ask Claude')
+  await page.locator('#library').click()
+  await page.locator('#filters').waitFor()
+  await check('Choose games')
+  await page.locator('#openImports').click()
+  await check('Import Games')
+  await page.locator('#library').click()
+  await page.locator('#sample').click()
+  await page.locator('#start').waitFor()
+  await check('Intuitive')
+  const grip = page.locator('#grip')
+  for (let i = 0; i < 40; i++) await grip.press('ArrowLeft')
+  assert.equal((await page.locator('#surface').boundingBox()).width, 280)
+  await page.locator('#start').click()
+  await page.locator('#ring.live').waitFor()
+  const { tap } = board(app, 'b')
+  await tap('f6', 'e4')
+  await page.locator('#calculate').waitFor()
+  await check('Calculated')
+  await tap('c5', 'c4')
+  await page.locator('#scale button').last().click()
+  await page.locator('#compare').click()
+  await page.locator('#rows button').nth(3).waitFor()
+  await check('Compare on the smallest board')
+  await page.locator('#openAnalysis').click()
+  await check('Analysis on the smallest board')
+  assert.deepEqual(squeezed, {})
+  await close()
 })
 
 async function checkClockRoom(page) {
