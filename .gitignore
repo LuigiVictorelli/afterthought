@@ -62,6 +62,7 @@
 !/src/sounds/castle.wav
 !/src/sounds/check.wav
 !/src/sounds/move.wav
+!/src/lock.ts
 !/src/main.ts
 !/src/index.html
 !/src/style.css

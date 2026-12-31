@@ -1,5 +1,6 @@
 import type { Asking, Library, LibraryReply, State } from './bridge'
 import { localDate, type Facets, type Filter, type PracticeRequest, type PracticeStatus, type SpeedGroup } from './practice'
+import { setLock } from './lock'
 import { go, onPage, page } from './pages'
 import { $, button, buttonsIn, count, icon, pause, preferences, remember, setLabel, under, type Icon } from './ui'
 
@@ -295,12 +296,12 @@ async function reopen() {
 
 async function openPosition(kind: 'accept' | 'sample', autostart: boolean) {
   cancelSeek()
-  document.body.classList.add('opening')
+  setLock('opening', true)
   let state: State
   try {
     state = await window.drill.send({ kind })
   } finally {
-    document.body.classList.remove('opening')
+    setLock('opening', false)
   }
   drill.open(state, autostart)
 }
