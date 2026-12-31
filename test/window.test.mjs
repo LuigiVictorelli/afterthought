@@ -1738,6 +1738,25 @@ playthrough('practice', 'Clear progress cannot be confirmed while a position ope
   await close()
 })
 
+playthrough('practice', 'clearing a position that opened behind the dialog returns to Choose games', async t => {
+  const profile = await mkdtemp(join(profiles, 'afterthought-opening-'))
+  seedCheckedLibrary(profile)
+  const run = await launch(t, profile)
+  const { page, close } = run
+  await page.locator('#filters').waitFor()
+  const search = await holdReply(run, 'practice', 'next')
+  await page.locator('#practice').click()
+  await search.asked()
+  await page.locator('#clearProgress').click()
+  await search.release()
+  await page.waitForFunction(() => document.getElementById('start').checkVisibility())
+  await page.locator('#confirmClear').click()
+  await page.locator('#filters').waitFor()
+  assert.ok(await page.locator('#start').isHidden(), 'Start would do nothing without a position')
+  assert.ok(await page.locator('#practice').isEnabled())
+  await close()
+})
+
 playthrough('review', 'a finished comparison waits for a line and follows the player', { timeout: 60000 }, async t => {
   const profile = await mkdtemp(join(profiles, 'afterthought-replay-'))
   seedCheckedLibrary(profile, practice => {

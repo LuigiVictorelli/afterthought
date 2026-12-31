@@ -824,8 +824,9 @@ connectChooser({
     enter(state)
     if (autostart && phase === 'ready') $('start').click()
   },
-  cleared() { if (attempt?.sample === false) enter({ kind: 'none' }) }
-})
+  cleared() {
+    if (attempt?.sample !== false) return
+    enter({ kind: 'none' })
     if (page() === 'drill') go('choose')
   }
 })
