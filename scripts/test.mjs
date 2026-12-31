@@ -58,10 +58,7 @@ export async function runTests(executable) {
   mkdirSync(running)
   const env = { ...process.env, TEMP: root, TMP: root, TMPDIR: root, AFTERTHOUGHT_RUNNING: running }
 
-  // Overlap unit tests with the longer ZIP playthroughs. With a live Stockfish they run with the full source tests.
-  const unitsWithZip = process.argv.includes('--packaging') && !env.AFTERTHOUGHT_VERIFY_ENGINE
-  const startupOnly = !executable && (unitsWithZip || process.argv.includes('--startup-only'))
-  env.AFTERTHOUGHT_WINDOW_TESTS = startupOnly ? 'startup' : 'full'
+  env.AFTERTHOUGHT_WINDOW_TESTS = !executable && process.argv.includes('--startup-only') ? 'startup' : 'full'
 
   async function run(label, args) {
     const child = spawn(process.execPath, args, { env, stdio: 'inherit' })
@@ -110,7 +107,8 @@ export async function runTests(executable) {
     }
 
     const files = ['test/window.test.mjs']
-    if (executable ? unitsWithZip : !unitsWithZip) {
+    // Only the window tests use Stockfish, and GitHub already runs the others.
+    if (!executable && !env.AFTERTHOUGHT_VERIFY_ENGINE) {
       files.push('test/clean.test.mjs', 'test/deploy.test.mjs', 'test/drill.test.mjs', 'test/import.test.mjs',
         'test/personal.test.mjs', 'test/practice.test.mjs')
     }

@@ -90,6 +90,7 @@
 !/scripts/deploy.mjs
 !/scripts/deploy.ps1
 !/scripts/docs.mjs
+!/scripts/github.mjs
 !/scripts/package.mjs
 !/scripts/personal.mjs
 !/scripts/test.mjs
