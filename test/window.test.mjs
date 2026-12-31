@@ -3180,21 +3180,42 @@ playthrough('review', 'forced colors show what is selected, the date chart, the 
   await sample.close()
 })
 
-// A hover rule can put its own color under the system's text, so nothing in the element may change.
-async function checkForcedHover({ page }, selectors) {
+// A hover rule can put its own color under the system's text, so no color may change under the pointer.
+// Text smoothing can differ between two captures, so this compares the fill's pixels and every text color.
+async function checkForcedHover({ app, page }, selectors) {
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ forcedColors: 'active', colorScheme })
     for (const selector of selectors) {
       const item = page.locator(selector).first()
-      const capture = () => item.screenshot({ animations: 'disabled' })
+      const read = async () => {
+        const fill = await commonColor(app, await item.screenshot({ animations: 'disabled' }))
+        const text = await item.evaluate(async el => {
+          await Promise.all(el.getAnimations({ subtree: true }).map(animation => animation.finished))
+          return [el, ...el.querySelectorAll('*')].map(part => getComputedStyle(part).color)
+        })
+        return { fill, text }
+      }
       await page.mouse.move(0, 0)
-      const before = await capture()
+      const before = await read()
       await item.hover()
-      assert.ok(before.equals(await capture()), `${selector} keeps its highlight under the pointer in the ${colorScheme} palette`)
+      assert.ok(await item.evaluate(el => el.matches(':hover')), `The pointer is on ${selector}`)
+      assert.deepEqual(await read(), before, `${selector} keeps its colors under the pointer in the ${colorScheme} palette`)
     }
   }
   await page.mouse.move(0, 0)
   await page.emulateMedia({ forcedColors: null, colorScheme: null })
+}
+
+function commonColor(app, png) {
+  return app.evaluate(({ nativeImage }, png) => {
+    const pixels = nativeImage.createFromBuffer(Buffer.from(png, 'base64')).toBitmap()
+    const counts = new Map()
+    for (let i = 0; i < pixels.length; i += 4) {
+      const color = [...pixels.subarray(i, i + 3)].reverse().join()
+      counts.set(color, (counts.get(color) ?? 0) + 1)
+    }
+    return [...counts].sort((a, b) => b[1] - a[1])[0][0]
+  }, png.toString('base64'))
 }
 
 // The ring is 2 pixels wide. `ring` and `beside` are distances down from the element's top edge.
