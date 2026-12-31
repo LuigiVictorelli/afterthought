@@ -709,3 +709,9 @@ test('Claude’s line stops at a draw that ended the game', async t => {
   assert.deepEqual(await lines({ moves: moves + ' d4 d5', practice: 8, show: 'e4' }), [['e4']])
   assert.deepEqual(await lines({ drawn: false, ply: 8, show: knights + ' e4' }), [[...repeated, 'e4']])
 })
+
+test('Claude’s lines that part only after a draw appear once', async t => {
+  const lines = async show => (await askInGame(t, { moves: `${knights} ${knights}`, practice: 4, show })).lines
+  assert.deepEqual(await lines(`${knights} e4 | ${knights} d4 d5`), [knights.split(' ')])
+  assert.deepEqual(await lines(`${knights} e4 | Nf3 Nf6 e4`), [knights.split(' '), ['Nf3', 'Nf6', 'e4']], 'lines that part before the draw')
+})

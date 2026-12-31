@@ -40,7 +40,9 @@ function answer(text: string, playable: (path: string[]) => string[]) {
   if (!prose || prose.length > 1800 || !lines || lines.length > 2
     || /^(?:PLAY|ANSWER|SHOW)\b/m.test(prose) || /\d/.test(prose.replace(/(?:[KQRBN][1-8]x?)?[a-h][1-8]\b/g, ''))
     || /[a-h][1-8][+#]?\s+(?:[KQRBN][a-h1-8]?x?|[a-h]x)?[a-h][1-8]\b/.test(prose)) throw Error('invalid')
-  return { answer: prose, lines: lines.map(line => playable(line.trim().split(/\s+/))) }
+  // Two lines that part only after a draw are the same once they stop there.
+  const shown = new Map(lines.map(line => playable(line.trim().split(/\s+/))).map(line => [line.join(' '), line]))
+  return { answer: prose, lines: [...shown.values()] }
 }
 
 // A question starts at the practice position when the board follows closely from it, otherwise at the real game's position.
