@@ -2,6 +2,7 @@ import type { Attempt, Position, Reviewed } from './bridge'
 import type { Move } from './drill'
 import { winningChance } from './practice'
 import { page } from './pages'
+import { locate } from './position'
 import { $, shownNumber, sideName } from './ui'
 
 const mate = /^#(-?)(\d+)$/
@@ -30,7 +31,8 @@ export function resetEvaluation(attempt: Attempt | null) {
   showEvaluation(null)
   if (review?.kind === 'review') {
     const { record, depth, lines } = review
-    results.set(keyOf({ ply: record?.ply ?? 0, path: [] }), { depth, lines })
+    const { key, over } = locate(review, { ply: record?.ply ?? 0, path: [] })
+    results.set(key, over ? { lines: [], over } : { depth, lines })
   }
 }
 // Stops the engine, including one that is still starting. Returning to the board asks again.

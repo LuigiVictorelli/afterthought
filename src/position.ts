@@ -63,14 +63,17 @@ export function locate({ root, record }: { root: string; record?: GameRecord }, 
   }
   const path = tried.map(({ san }) => san)
   const line = [...game.slice(0, ply), ...tried]
-  const drawn = isDrawn(board, [start, ...line.map(({ fen }) => fen)])
-  // The real game can go on after a repetition that nobody claimed, or end in a win on time. Only its own result makes it a draw.
-  const over = board.isCheckmate() ? 'Checkmate' as const
-    : drawn && (path.length || record?.drawn && ply === game.length) ? 'Draw' as const : null
+  const home = !path.length && ply === (record?.ply ?? 0)
+  // The real game can go on after a draw that nobody claimed, or end in a win on time. That excuses only its other positions,
+  // and never a stalemate or too few pieces to mate, which nobody has to claim.
+  const unclaimed = !path.length && !home && (ply < game.length || !record?.drawn)
+  const drawn = board.isStalemate() || board.isInsufficientMaterial()
+    || !unclaimed && isDrawn(board, [start, ...line.map(({ fen }) => fen)])
+  const over = board.isCheckmate() ? 'Checkmate' as const : drawn ? 'Draw' as const : null
   return {
     ply, path, over, key: [ply, ...path].join(' '), base: game[ply - 1]?.fen ?? start,
     fen: board.fen(), side: board.turn(), legal: board.moves().length,
-    home: !path.length && ply === (record?.ply ?? 0), history: record ? line.map(({ uci }) => uci).join(' ') : ''
+    home, history: record ? line.map(({ uci }) => uci).join(' ') : ''
   }
 }
 export type Place = ReturnType<typeof locate>

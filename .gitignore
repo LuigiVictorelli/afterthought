@@ -81,6 +81,7 @@
 !/test/clean.test.mjs
 !/test/deploy.test.mjs
 !/test/drill.test.mjs
+!/test/exceptions.test.mjs
 !/test/import.test.mjs
 !/test/personal.test.mjs
 !/test/practice.test.mjs
