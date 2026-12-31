@@ -170,12 +170,14 @@ header > * {
 header {
   position: relative;
   z-index: 6;
+  justify-content: flex-end;
   padding: 0 18px 0 12px;
   gap: 10px;
 }
 
 /* What does not fit here moves whole to a second line, which stays hidden. */
 .title,
+.tagline,
 #completed,
 #drawingHelp {
   display: flex;
@@ -186,18 +188,24 @@ header {
   white-space: nowrap;
 }
 
+/* The name asks for its own width only, and the tagline shows if enough is left over. */
 .title {
-  flex-shrink: 1;
-  align-items: baseline;
+  flex: 1 1 auto;
+  column-gap: 0;
+  align-items: flex-start;
   height: 32px;
 }
 
 /* An empty first item lets even the first word move down. */
 .title::before,
+.tagline::before,
 #completed::before {
   content: "";
   align-self: flex-start;
   height: 100%;
+}
+
+#completed::before {
   margin-right: -13px;
 }
 
@@ -207,6 +215,11 @@ h1 {
 }
 
 .tagline {
+  flex: 1;
+  contain: inline-size;
+  height: 1lh;
+  /* This puts the text on the baseline of the name. */
+  margin-top: 10px;
   color: var(--soft);
   font-size: 13px;
 }

@@ -195,6 +195,7 @@ async function resize(window, page, size) {
 function findSqueezed() {
   const found = new Set()
   const rows = new Map()
+  const shown = new Set()
   const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   while (words.nextNode()) {
     const text = words.currentNode
@@ -224,6 +225,7 @@ function findSqueezed() {
       if (spill) found.add(`${name} leaves ${spill[0].id || spill[0].className || spill[0].localName}`)
       if (line.left < 0 || line.right > innerWidth) found.add(`${name} leaves the window`)
     }
+    if (lines.length) shown.add(parent)
     // Beside a clock the hint has two short lines on purpose.
     const row = parent.closest('.brand, .step, header > *, figcaption, #drawingHelp:not(:has(~ #yourClock:not([hidden])))')
     if (row) rows.set(row, [...rows.get(row) ?? [], ...lines])
@@ -232,6 +234,12 @@ function findSqueezed() {
     const second = lines.some(a => lines.some(b => a.top >= b.bottom - 1))
     if (second) found.add(`${JSON.stringify(row.textContent.trim().slice(0, 40))} takes two lines`)
     if (lines.some(({ bottom }) => bottom > innerHeight)) found.add(`${JSON.stringify(row.textContent.trim().slice(0, 40))} is cut off below`)
+  }
+  // The header gives up its least useful part first.
+  const parts = ['.tagline', '#completed', 'h1']
+  for (const [i, kept] of parts.entries()) {
+    const other = parts.slice(0, i).find(part => shown.has(document.querySelector(part)))
+    if (other && !shown.has(document.querySelector(kept))) found.add(`${kept} is hidden while ${other} shows`)
   }
   return [...found]
 }
