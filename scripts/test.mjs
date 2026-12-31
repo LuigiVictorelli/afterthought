@@ -109,7 +109,7 @@ export async function runTests(executable) {
     const files = ['test/window.test.mjs']
     // Only the window tests use Stockfish, and GitHub already runs the others.
     if (!executable && !env.AFTERTHOUGHT_VERIFY_ENGINE) {
-      files.push('test/clean.test.mjs', 'test/deploy.test.mjs', 'test/drill.test.mjs', 'test/import.test.mjs',
+      files.push('test/accept.test.mjs', 'test/clean.test.mjs', 'test/deploy.test.mjs', 'test/drill.test.mjs', 'test/import.test.mjs',
         'test/personal.test.mjs', 'test/practice.test.mjs')
     }
     await run(executable ? 'extracted-app tests' : 'source tests', [...testArgs, ...files])

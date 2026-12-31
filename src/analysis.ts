@@ -16,7 +16,6 @@ type Screen = { opener: HTMLElement; kept: () => void; playing: boolean; scroll:
 type Game = { start: string; home: number; steps: Move[]; clocks: Clocks[]; drawn: boolean }
 
 const answerDelay = 720
-const longestLine = 48
 const drawingHelp = $('drawingHelp').textContent
 
 let board: Board
@@ -114,7 +113,7 @@ function playAnswer({ ply, line, asked }: Answer) {
 }
 
 export const analysisOpen = () => !!screen
-export const analysisPlayable = () => !!screen && standing().path.length < longestLine
+export const analysisPlayable = () => !!screen
 export const pauseAnalysis = stop
 export function tryMove({ san }: Move, dropped?: Drop) {
   stop()

@@ -19,13 +19,21 @@ export const sample = {
   played: { uci: 'c5d4', date: null, speed: null }
 }
 
-export const maxPlies = 48
+const names = (move: string, san: unknown) => move === san || move.replace(/[+#]$/, '') === san || move.replace(/#$/, '+') === san
+// Claude can name a piece's square when the move is already clear without it, as in Nge7.
+function findFullyNamed(board: Chess, san: unknown) {
+  const found = board.moves({ verbose: true }).filter(({ san: move, from }) => {
+    const [, piece, rest] = /^([KQRBN]).*?(x?[a-h][1-8][+#]?)$/.exec(move) ?? []
+    return piece && rest && [...from, from].some(square => names(piece + square + rest, san))
+  })
+  return found.length === 1 ? found[0]?.san : undefined
+}
 
 export function play(root: string, path: unknown) {
-  if (!Array.isArray(path) || path.length > maxPlies) throw Error('invalid')
+  if (!Array.isArray(path)) throw Error('invalid')
   const board = new Chess(root)
   for (const san of path) {
-    const legal = board.moves().find(move => move === san || move.replace(/[+#]$/, '') === san || move.replace(/#$/, '+') === san)
+    const legal = board.moves().find(move => names(move, san)) ?? findFullyNamed(board, san)
     if (!legal) throw Error('invalid')
     board.move(legal)
   }
